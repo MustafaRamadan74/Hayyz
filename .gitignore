@@ -1,0 +1,13 @@
+.local/
+.env
+**/bin/
+**/obj/
+**/node_modules/
+**/.next/
+*.tsbuildinfo
+**/test-results/
+**/playwright-report/
+.vs/
+*.user
+*.dump
+*.gdb/

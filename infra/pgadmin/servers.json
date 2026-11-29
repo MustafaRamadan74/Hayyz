@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "Hayyiz local development",
+      "Group": "Hayyiz",
+      "Host": "127.0.0.1",
+      "Port": 5439,
+      "MaintenanceDB": "hayyiz",
+      "Username": "hayyiz_owner",
+      "SSLMode": "prefer"
+    }
+  }
+}

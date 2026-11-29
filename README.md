@@ -1,0 +1,65 @@
+# Hayyiz
+
+Local Web GIS for land and asset records. Stage 01 provides a service health check, controller-generated OpenAPI and a spatial reference page. The displayed rectangle is a diagnostic feature computed by PostGIS in Egypt 1907 / Red Belt (EPSG:22992).
+
+## Start on Windows
+
+Use PowerShell 7.3 or later in the Hayyiz directory with Docker Desktop running Linux containers. The first build needs internet access to retrieve packages and images. The web page serves its own fonts and map assets.
+
+```powershell
+./scripts/Initialize-Local.ps1
+docker compose up --build -d --wait
+docker compose port db 5432
+```
+
+| Review | Local address | Expected result |
+| --- | --- | --- |
+| Spatial workspace | http://127.0.0.1:3000 | A reference rectangle and its calculated area of 2,400 m². |
+| Health | http://127.0.0.1:5080/api/v1/health | JSON with status ready when PostGIS responds. |
+| Swagger UI | http://127.0.0.1:5080/swagger/index.html | Execute the two system endpoints. |
+| OpenAPI | http://127.0.0.1:5080/openapi/v1.json | The paths and response types from the API controllers. |
+
+These stage 01 endpoints are local development diagnostics. Application logins begin in stage 06. Stop services with `docker compose --profile verify stop`. Volumes preserve data between starts.
+
+## Connect pgAdmin Desktop
+
+Use Tools → Import/Export Servers → Import and choose `infra/pgadmin/servers.json`. Select **Hayyiz local development**. The password is the value of `DB_OWNER_PASSWORD` in the private `.env` file in this folder.
+
+For manual registration use host `127.0.0.1`, port `5439`, maintenance database `hayyiz` and PostgreSQL username `hayyiz_owner`. A separate database role `hayyiz_api` serves API queries. Open Query Tool and run `SELECT postgis_full_version();` to confirm the spatial extension.
+
+## Build and verify
+
+The tool installer validates Microsoft and Node distribution checksums and places the Windows SDK and Node in `.local`. The verification script uses the pinned SDK, the package locks and Microsoft Edge for Playwright.
+
+```powershell
+./scripts/Install-LocalTools.ps1
+./scripts/Verify-Stage01.ps1
+```
+
+For individual development commands, activate the tools in the current PowerShell session first.
+
+```powershell
+. ./scripts/Use-LocalTools.ps1
+dotnet tool restore
+dotnet restore Hayyiz.sln --locked-mode
+dotnet build Hayyiz.sln --no-restore
+npm.cmd --prefix web ci
+npm.cmd --prefix web run build
+npm.cmd --prefix web run test:e2e
+```
+
+The verifier supplies `HAYYIZ_TEST_CONNECTION` to xUnit for the isolated `hayyiz_spatial_test` database on loopback port 55439. It writes a fresh rectangle, restarts that database, and checks the same row from a new EF context. The normal workspace uses a different database, volume and credentials. The local settings template is `.env.example`. On the web server, `HAYYIZ_API_ORIGIN` selects the internal API and `HAYYIZ_PUBLIC_API_ORIGIN` controls the browser-facing diagnostic links.
+
+Playwright uses the local Chromium engine in Microsoft Edge to print the reference page. Open the generated `reference.pdf` under `web/test-results` to review the compatibility sample.
+
+## Project layout
+
+| Location | Responsibility |
+| --- | --- |
+| src/Hayyiz.Api | MVC controllers, OpenAPI and Swagger UI |
+| src/Hayyiz.Application | API contracts and application types |
+| src/Hayyiz.Data | EF Core, Npgsql and spatial SQL |
+| src/Hayyiz.Seed | Entry point reserved for development fixtures |
+| tests/Hayyiz.IntegrationTests | Spatial persistence, SRID enforcement and service readiness |
+| web | Next.js App Router, Tailwind, OpenLayers, browser and PDF checks |
+| docs/phase-01.md | Local execution record and owner decision |

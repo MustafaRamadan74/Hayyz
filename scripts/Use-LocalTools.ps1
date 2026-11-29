@@ -1,0 +1,11 @@
+$projectDir = Split-Path $PSScriptRoot
+$nodeVersion = (Get-Content "$projectDir/web/.node-version" -Raw).Trim()
+$env:DOTNET_ROOT = "$projectDir/.local/dotnet"
+$env:DOTNET_CLI_HOME = "$projectDir/.local/cli"
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:ASPNETCORE_SUPPRESSSTATUSMESSAGES = 'false'
+$env:DOTNET_NOLOGO = 'true'
+$env:NUGET_PACKAGES = "$projectDir/.local/packages"
+$env:npm_config_cache = "$projectDir/.local/npm-cache"
+$env:NEXT_TELEMETRY_DISABLED = '1'
+$env:PATH = "$env:DOTNET_ROOT;$projectDir/.local/node-v$nodeVersion-win-x64;$env:PATH"
