@@ -1,6 +1,6 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([switch]$InstallDevelopment)
+param([switch]$InstallDevelopment, [scriptblock]$AdditionalChecks)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
@@ -96,6 +96,7 @@ CREATE EXTENSION postgis;
         $webProcess = Start-Process node -ArgumentList "node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port $webPort" @webLaunch
         Wait-Http "$env:HAYYIZ_PLAYWRIGHT_ORIGIN/sign-in" $webProcess
         npm.cmd --prefix web run test:e2e -- tests/auth.spec.ts
+        if ($AdditionalChecks) { & $AdditionalChecks }
     } catch {
         foreach ($log in Get-ChildItem -File -LiteralPath $scratch.FullName -Filter '*.log') {
             if ($log.Length -gt 0) { Get-Content -LiteralPath $log.FullName -Tail 12 | Write-Output }

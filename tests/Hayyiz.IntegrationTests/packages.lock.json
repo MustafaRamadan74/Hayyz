@@ -29,6 +29,11 @@
         "resolved": "4.0.1",
         "contentHash": "8CoAaZkniVekR1ycJyxn+hOz+6ZQCDPcoIsIs6ujd4WyFcBMlxGNU15Qb8Uxd4iO4UmOuETb0M6vzBbwX/mfLA=="
       },
+      "ExcelDataReader": {
+        "type": "Transitive",
+        "resolved": "3.8.0",
+        "contentHash": "kbUsldc5Fn9IKgzL2nr4VvN/mKqPqn8zGXUZpA7uL6svCA4psF+qMK519EhMvderpU4pAJoqk9DWpiSIkiZtXA=="
+      },
       "Microsoft.AspNetCore.Cryptography.Internal": {
         "type": "Transitive",
         "resolved": "11.0.0",
@@ -420,6 +425,7 @@
       "hayyiz.api": {
         "type": "Project",
         "dependencies": {
+          "ExcelDataReader": "[3.8.0, )",
           "Hayyiz.Data": "[1.0.0, )",
           "Microsoft.AspNetCore.OpenApi": "[11.0.0, )",
           "Swashbuckle.AspNetCore.SwaggerUI": "[11.0.1, )"

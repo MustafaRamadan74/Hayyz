@@ -88,3 +88,9 @@ auth.sessions stores a SHA-256 digest as its primary key, a user FK, the Identit
 auth.effective_grants exposes grants only for active users whose roles allow the action. The document-grant function now uses the same effective grants as feature API authorization. The stage 04 request publication gate continues to validate the reviewer role and scope directly.
 
 Account creation, activation changes and password changes have a restricted audit projection. Audit rows carry actor, account UUID and activity state. Passwords, hashes, security stamps and session values are excluded from that projection. The runtime login can access the authentication and scoped grant objects used by these APIs. It receives no geometry mutation permissions in this migration.
+
+## Stage 08 parcel readings and sheets
+
+catalog.feature_read provides a common read projection across the five source tables. Access queries join the registry and active grants. The geometry columns retain EPSG:22992 and use spatial indexes for bounds queries. The application account reads the view. The migration does not grant mutation privileges on source features.
+
+records.sheet_imports stores the import UUID, submitting account, layer/scope, filename, worksheet, chosen matching columns, row count and timestamp. A composite FK references the catalog field. records.staged_sheet_rows keeps the original keyed cell values and separate matching value, keyed by import and row number. The import and row writes commit together. Only the owner with a current scoped edit grant may preview the import. Candidate counts and IDs use the current View grant in the same scope. Confirmed links use the existing records.feature_sheet_rows table.

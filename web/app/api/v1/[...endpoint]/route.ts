@@ -32,6 +32,12 @@ async function proxy(request: NextRequest, { params }: ProxyContext) {
       if (value) output.set(name, value);
     }
     for (const cookie of upstream.headers.getSetCookie()) output.append("set-cookie", cookie);
+    const location = upstream.headers.get("location");
+    if (location) {
+      const redirected = new URL(location, target);
+      if (redirected.origin === target.origin && redirected.pathname.startsWith("/api/v1/"))
+        output.set("location", redirected.pathname + redirected.search);
+    }
     return new Response(upstream.body, { status: upstream.status, headers: output });
   } catch {
     return Response.json({ title: "The Hayyiz API is unavailable" }, { status: 502, headers: { "cache-control": "no-store" } });

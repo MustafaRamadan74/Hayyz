@@ -65,6 +65,13 @@ services:
     depends_on:
       prepare-dev:
         condition: service_completed_successfully
+  pdf:
+    build: ./infra/pdf
+    networks: [render]
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=134217728"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
   api:
     build:
       context: .
@@ -72,13 +79,17 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Hayyiz__KeyDirectory: /app/keys
+      Hayyiz__PdfOrigin: http://pdf:8090
       ConnectionStrings__Hayyiz: "Host=db;Database=hayyiz;Username=hayyiz_api;Password=${DB_API_PASSWORD:?Run Initialize-Local.ps1};Timeout=3;Command Timeout=5"
     ports: ["127.0.0.1:5080:8080"]
     volumes:
       - api-keys:/app/keys
+    networks: [default, render]
     depends_on:
       provision-dev:
         condition: service_completed_successfully
+      pdf:
+        condition: service_started
   web:
     build: ./web
     environment:
@@ -98,3 +109,6 @@ volumes:
   api-keys:
   db-data:
   spatial-test:
+networks:
+  render:
+    internal: true

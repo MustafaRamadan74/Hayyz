@@ -114,6 +114,14 @@ Local Compose uses development loopback HTTP. Outside Development, cookies requi
 
 `./scripts/Verify-Stage07.ps1 -InstallDevelopment` checks the API and browser with a disposable PostgreSQL database and applies verified changes to the development stack.
 
+## Parcel search, cards and exports
+
+Sign in through the local website first. In the same browser, open `/api/v1/features/search?q=MU%2020` and use an accessible result's UUID at `/api/v1/features/{uuid}`. Search is paginated and independent of the current map extent. Use `/api/v1/layers/{layer}/features?bbox=minX,minY,maxX,maxY` for the scoped visible extent in EPSG:22992. Layer dictionaries are available under `/layers/{layer}/dictionary`. Feature cards return precise EWKB and local geometry. GeoJSON exports use WGS84 longitude/latitude.
+
+Use `GET /api/v1/exports?featureId={uuid}&format=pdf|csv|geojson` for downloads. PDF uses a private Chromium worker with a local Arabic font. CSV protects text that spreadsheet software might interpret as a formula. The linked sheet rows endpoint is `/api/v1/features/{uuid}/sheets`.
+
+Stage a UTF-8 CSV or XLSX via multipart `POST /api/v1/sheets/staging` with a CSRF header and the fields `File`, `LayerId`, `ScopeId`, `SourceKey`, `CandidateField` and optional `Worksheet`. The response identifies a paginated review under `/api/v1/sheets/staging/{id}`. The API keeps original row values and shows candidates visible in the chosen scope. These staged matches await review. Development fixtures are in src/Hayyiz.Seed/Samples. Run `./scripts/Verify-Stage08.ps1 -InstallDevelopment` for the acceptance suite.
+
 ## Project directories
 
 | Location | Responsibility |

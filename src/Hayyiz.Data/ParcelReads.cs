@@ -1,0 +1,115 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+
+namespace Hayyiz.Data;
+
+public sealed record LayerSummary(string LayerId, string Label, string GeometryType, int Srid);
+public sealed record LayerField(string Name, string Label, string Type, bool Nullable, string? Domain);
+public sealed record DomainValue(string Domain, int Code, string Label);
+public sealed record FeatureSummary(Guid FeatureId, string LayerId, string Label, string? District, string? Project);
+public sealed record FeaturePage(long Total, FeatureSummary[] Items);
+public sealed record FeatureCard(Guid FeatureId, string LayerId, string Label, string? District, string? Project,
+    int Srid, JsonElement Attributes, JsonElement? Geometry, string? EwkbHex);
+public sealed record MapFeature(Guid FeatureId, JsonElement Geometry);
+public sealed record LinkedSheetRow(Guid SheetId, string SheetName, string SourceRowKey, JsonElement Values);
+public readonly record struct MapBounds(double MinX, double MinY, double MaxX, double MaxY);
+
+public sealed class ParcelReads(HayyizDbContext db)
+{
+    public Task<List<LayerSummary>> LayersAsync(Guid actor, CancellationToken token) =>
+        db.Database.SqlQuery<LayerSummary>($"""
+            SELECT l.layer_id AS "LayerId",l.label AS "Label",l.geometry_type AS "GeometryType",l.srid AS "Srid"
+            FROM catalog.layers l
+            WHERE EXISTS (SELECT FROM auth.effective_grants g
+                WHERE g.user_id={actor} AND g.layer_id=l.layer_id AND g.action='View')
+            ORDER BY l.label,l.layer_id
+            """).ToListAsync(token);
+
+    public Task<bool> VisibleAsync(Guid actor, Guid feature, CancellationToken token) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM gis.feature_registry f WHERE f.feature_id={feature} AND NOT f.archived
+                AND docs.feature_has_grant(f.feature_id,{actor},'View')) AS "Value"
+            """).SingleAsync(token);
+
+    public Task<List<LayerField>> FieldsAsync(Guid actor, string layer, CancellationToken token) =>
+        db.Database.SqlQuery<LayerField>($"""
+            SELECT field_name AS "Name",label AS "Label",field_type AS "Type",nullable AS "Nullable",domain_name AS "Domain"
+            FROM catalog.layer_fields f WHERE f.layer_id={layer} AND EXISTS (
+                SELECT FROM auth.effective_grants g WHERE g.user_id={actor} AND g.layer_id=f.layer_id AND g.action='View')
+            ORDER BY ordinal
+            """).ToListAsync(token);
+
+    public Task<List<DomainValue>> DomainsAsync(Guid actor, string layer, CancellationToken token) =>
+        db.Database.SqlQuery<DomainValue>($"""
+            SELECT d.domain AS "Domain", d.code AS "Code", d.label AS "Label"
+            FROM (
+                SELECT 'primary_use' AS domain,code,label FROM ref.primary_use
+                UNION ALL SELECT 'secondary_use',code,label FROM ref.secondary_use
+            ) d
+            WHERE EXISTS (SELECT FROM catalog.layer_fields f JOIN auth.effective_grants g USING (layer_id)
+                WHERE f.layer_id={layer} AND g.user_id={actor} AND g.action='View' AND f.domain_name=d.domain)
+            ORDER BY d.domain,d.code
+            """).ToListAsync(token);
+
+    public async Task<FeaturePage> SearchAsync(Guid actor, string query, int page, int size, CancellationToken token)
+    {
+        var json = await db.Database.SqlQuery<string>($"""
+            WITH visible AS MATERIALIZED (
+                SELECT f.feature_id,f.layer_id,coalesce(nullif(f.label,''), f."OBJECTID"::text) AS label,f.district,f.project
+                FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id)
+                CROSS JOIN (SELECT catalog.search_key({query}) AS key) q
+                WHERE NOT r.archived AND q.key <> '' AND docs.feature_has_grant(f.feature_id,{actor},'View')
+                  AND (strpos(catalog.search_key(f.label),q.key)>0 OR strpos(catalog.search_key(f.district),q.key)>0
+                    OR strpos(catalog.search_key(f.project),q.key)>0)
+            ), result_page AS (
+                SELECT * FROM visible ORDER BY label,district NULLS LAST,feature_id
+                LIMIT {size} OFFSET {(page-1)*size}
+            )
+            SELECT jsonb_build_object(
+                'Total',(SELECT count(*) FROM visible),
+                'Items',coalesce((SELECT jsonb_agg(jsonb_build_object('FeatureId',feature_id,'LayerId',layer_id,
+                    'Label',label,'District',district,'Project',project) ORDER BY label,district NULLS LAST,feature_id)
+                    FROM result_page),'[]'::jsonb)
+            )::text AS "Value"
+            """).SingleAsync(token);
+        return JsonSerializer.Deserialize<FeaturePage>(json)!;
+    }
+
+    public Task<List<MapFeature>> InBoundsAsync(Guid actor, string layer, MapBounds bbox, int limit, CancellationToken token) =>
+        db.Database.SqlQuery<MapFeature>($"""
+            WITH envelope AS (SELECT ST_MakeEnvelope({bbox.MinX},{bbox.MinY},{bbox.MaxX},{bbox.MaxY},22992) AS shape)
+            SELECT f.feature_id AS "FeatureId", ST_AsGeoJSON(f.shape,17)::jsonb AS "Geometry"
+            FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id) CROSS JOIN envelope b
+            WHERE f.layer_id={layer} AND NOT r.archived AND f.shape && b.shape AND ST_Intersects(f.shape,b.shape)
+              AND docs.feature_has_grant(f.feature_id,{actor},'View')
+            ORDER BY f.feature_id LIMIT {limit}
+            """).ToListAsync(token);
+
+    public Task<FeatureCard?> CardAsync(Guid actor, Guid feature, bool export, CancellationToken token) =>
+        db.Database.SqlQuery<FeatureCard>($"""
+            SELECT f.feature_id AS "FeatureId",f.layer_id AS "LayerId",coalesce(nullif(f.label,''),f."OBJECTID"::text) AS "Label",
+                   f.district AS "District", f.project AS "Project", l.srid AS "Srid", f.attributes AS "Attributes",
+                   ST_AsGeoJSON(f.shape,17)::jsonb AS "Geometry",encode(ST_AsEWKB(f.shape),'hex') AS "EwkbHex"
+            FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id)
+            JOIN catalog.layers l ON l.layer_id=f.layer_id
+            WHERE f.feature_id={feature} AND NOT r.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
+              AND (NOT {export} OR docs.feature_has_grant(f.feature_id,{actor},'Export'))
+            """).SingleOrDefaultAsync(token);
+
+    public Task<List<LinkedSheetRow>> LinkedSheetsAsync(Guid actor, Guid feature, int page, int size, CancellationToken token) =>
+        db.Database.SqlQuery<LinkedSheetRow>($"""
+            SELECT s.sheet_id AS "SheetId",s.name AS "SheetName",r.source_row_key AS "SourceRowKey",r.values_json AS "Values"
+            FROM records.feature_sheet_rows link JOIN records.sheet_rows r USING (sheet_row_id)
+            JOIN records.sheets s USING (sheet_id) JOIN gis.feature_registry f USING (feature_id)
+            WHERE link.feature_id={feature} AND NOT f.archived AND docs.feature_has_grant(link.feature_id,{actor},'View')
+            ORDER BY s.sheet_id,r.source_row_key LIMIT {size} OFFSET {(page-1)*size}
+            """).ToListAsync(token);
+
+    public Task<string?> ExportGeometryAsync(Guid actor, Guid feature, CancellationToken token) =>
+        db.Database.SqlQuery<string?>($"""
+            SELECT ST_AsGeoJSON(ST_ForcePolygonCCW(ST_Transform(f.shape,4326)),9,0) AS "Value"
+            FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id)
+            WHERE f.feature_id={feature} AND NOT r.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
+              AND docs.feature_has_grant(f.feature_id,{actor},'Export')
+            """).SingleOrDefaultAsync(token);
+}

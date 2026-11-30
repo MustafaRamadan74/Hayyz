@@ -14,4 +14,4 @@ Playwright signed in through the Next.js proxy, confirmed the HttpOnly SameSite 
 
 For local review, open http://127.0.0.1:3000/sign-in and use an account from the private credential file created in stage 06. Administrative account and grant operations are available through the API. The admin workspace is scheduled later in the playbook.
 
-The local stack was rebuilt and migrated. The sign-in page and CSRF endpoint returned HTTP 200, while the anonymous profile returned HTTP 401. All three local map, Swagger and PDF regressions passed after waiting for HTTP readiness. Stage 07 is ready for owner review.
+The local stack was rebuilt and migrated. The sign-in page and CSRF endpoint returned HTTP 200, while the anonymous profile returned HTTP 401. All three local map, Swagger and PDF regressions passed after waiting for HTTP readiness. Mustafa authorized stage 08.

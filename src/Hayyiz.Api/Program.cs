@@ -38,6 +38,14 @@ builder.Services.AddScoped<IAuthorizationHandler, GrantAuthorization>();
 builder.Services.AddScoped<AccessCatalog>();
 builder.Services.AddScoped<LocalSessions>();
 builder.Services.AddScoped<AccountChanges>();
+builder.Services.AddScoped<ParcelReads>();
+builder.Services.AddScoped<SheetStaging>();
+builder.Services.AddHttpClient("parcel-pdf", client =>
+{
+    if (builder.Configuration["Hayyiz:PdfOrigin"] is { Length: > 0 } origin)
+        client.BaseAddress = new Uri(origin, UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(22);
+});
 builder.Services.AddScoped<ReviewPublication>();
 var protection = builder.Services.AddDataProtection().SetApplicationName("Hayyiz");
 if (builder.Configuration["Hayyiz:KeyDirectory"] is { Length: > 0 } keyDirectory)
