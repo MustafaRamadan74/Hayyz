@@ -3,6 +3,7 @@
     <EmbeddedResource Include="Schema/baseline-v1.json" />
     <EmbeddedResource Include="Schema/catalog-v1.sql" />
     <EmbeddedResource Include="Schema/review-v1.sql" />
+    <EmbeddedResource Include="Schema/review-workflow.sql" />
     <EmbeddedResource Include="Schema/content-v1.sql" />
     <EmbeddedResource Include="Schema/sessions-v1.sql" />
     <EmbeddedResource Include="Schema/read-catalog-v1.sql" />

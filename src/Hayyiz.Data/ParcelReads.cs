@@ -9,7 +9,7 @@ public sealed record DomainValue(string Domain, int Code, string Label);
 public sealed record FeatureSummary(Guid FeatureId, string LayerId, string Label, string? District, string? Project);
 public sealed record FeaturePage(long Total, FeatureSummary[] Items);
 public sealed record FeatureCard(Guid FeatureId, string LayerId, string Label, string? District, string? Project,
-    int Srid, JsonElement Attributes, JsonElement? Geometry, string? EwkbHex);
+    int Srid, JsonElement Attributes, JsonElement? Geometry, string? EwkbHex, long Version);
 public sealed record MapFeature(Guid FeatureId, JsonElement Geometry);
 public sealed record LinkedSheetRow(Guid SheetId, string SheetName, string SourceRowKey, JsonElement Values);
 public readonly record struct MapBounds(double MinX, double MinY, double MaxX, double MaxY);
@@ -89,7 +89,8 @@ public sealed class ParcelReads(HayyizDbContext db)
         db.Database.SqlQuery<FeatureCard>($"""
             SELECT f.feature_id AS "FeatureId",f.layer_id AS "LayerId",coalesce(nullif(f.label,''),f."OBJECTID"::text) AS "Label",
                    f.district AS "District", f.project AS "Project", l.srid AS "Srid", f.attributes AS "Attributes",
-                   ST_AsGeoJSON(f.shape,17)::jsonb AS "Geometry",encode(ST_AsEWKB(f.shape),'hex') AS "EwkbHex"
+                   ST_AsGeoJSON(f.shape,17)::jsonb AS "Geometry",encode(ST_AsEWKB(f.shape),'hex') AS "EwkbHex",
+                   r.version AS "Version"
             FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id)
             JOIN catalog.layers l ON l.layer_id=f.layer_id
             WHERE f.feature_id={feature} AND NOT r.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')

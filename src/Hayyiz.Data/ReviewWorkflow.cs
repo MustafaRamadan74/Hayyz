@@ -1,0 +1,275 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Hayyiz.Data;
+
+public sealed record ReviewDraftItem(
+    string LayerId, string Operation, Guid? FeatureId, long? BaseVersion, JsonElement? Attributes,
+    string? GeometryWkt, int? Srid, Guid[]? SheetRowIds);
+
+public sealed record ReviewRequestSummary(
+    Guid RequestId, Guid ProposerId, Guid ScopeId, string Status, int Revision,
+    DateTimeOffset CreatedAt, DateTimeOffset? SubmittedAt, Guid? SupersedesRequestId);
+
+public sealed record ReviewRequestDetail(
+    Guid RequestId, Guid ProposerId, Guid ScopeId, string Status, int Revision, DateTimeOffset CreatedAt,
+    DateTimeOffset? SubmittedAt, Guid? SupersedesRequestId, Guid? ReviewerId, DateTimeOffset? DecidedAt,
+    string? DecisionReason, JsonElement Items);
+
+public enum ReviewFailure { NotFound, Forbidden, Invalid, Conflict }
+
+public sealed class ReviewWorkflowException(ReviewFailure failure, string message) : Exception(message)
+{
+    public ReviewFailure Failure { get; } = failure;
+}
+
+public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publication)
+{
+    public Task<List<ReviewRequestSummary>> ListAsync(Guid actor, int page, int pageSize, CancellationToken token) =>
+        db.Database.SqlQuery<ReviewRequestSummary>($"""
+            SELECT request_id AS "RequestId", proposer_id AS "ProposerId", scope_id AS "ScopeId",
+                   status AS "Status", revision AS "Revision", created_at AS "CreatedAt",
+                   submitted_at AS "SubmittedAt", supersedes_request_id AS "SupersedesRequestId"
+            FROM review.change_requests r WHERE review.request_access(r.request_id,{actor})
+            ORDER BY created_at DESC, request_id DESC LIMIT {pageSize} OFFSET {(page - 1) * pageSize}
+            """).ToListAsync(token);
+
+    public Task<ReviewRequestDetail?> ReadAsync(Guid id, Guid actor, CancellationToken token) =>
+        db.Database.SqlQuery<ReviewRequestDetail>($"""
+            SELECT request_id AS "RequestId", proposer_id AS "ProposerId", scope_id AS "ScopeId",
+                   status AS "Status", revision AS "Revision", created_at AS "CreatedAt",
+                   submitted_at AS "SubmittedAt", supersedes_request_id AS "SupersedesRequestId",
+                   reviewer_id AS "ReviewerId", decided_at AS "DecidedAt", decision_reason AS "DecisionReason",
+                   review.item_comparison(r.request_id) AS "Items"
+            FROM review.change_requests r WHERE r.request_id={id} AND review.request_access(r.request_id,{actor})
+            """).SingleOrDefaultAsync(token);
+
+    public async Task<Guid> CreateAsync(Guid actor, Guid scope, ReviewDraftItem[] items, CancellationToken token)
+    {
+        ValidateItems(items);
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        await SetActorAsync(actor, token);
+        var id = await InsertDraftAsync(actor, scope, null, token);
+        await SaveItemsAsync(id, actor, scope, items, token);
+        await transaction.CommitAsync(token);
+        return id;
+    }
+
+    public async Task SaveAsync(Guid id, Guid actor, int revision, ReviewDraftItem[] items, CancellationToken token)
+    {
+        ValidateItems(items);
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var request = await LockAsync(id, actor, token);
+        CheckEditable(request, actor, revision);
+        await ClearSnapshotsAsync(id, token);
+        await db.Database.ExecuteSqlAsync($"DELETE FROM review.change_items WHERE request_id={id}", token);
+        await SaveItemsAsync(id, actor, request.ScopeId, items, token);
+        await db.Database.ExecuteSqlAsync($"UPDATE review.change_requests SET revision=revision+1 WHERE request_id={id}", token);
+        await transaction.CommitAsync(token);
+    }
+
+    public async Task SubmitAsync(Guid id, Guid actor, int revision, CancellationToken token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var request = await LockAsync(id, actor, token);
+        if (request.ProposerId == actor && request.Status == "submitted" && request.Revision == revision)
+        {
+            await transaction.CommitAsync(token);
+            return;
+        }
+        CheckEditable(request, actor, revision);
+        await db.Database.ExecuteSqlAsync($"""
+            SELECT f.feature_id FROM gis.feature_registry f JOIN review.change_items i USING (feature_id)
+            WHERE i.request_id={id} ORDER BY f.feature_id FOR UPDATE OF f
+            """, token);
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT FROM review.change_items i
+                LEFT JOIN gis.feature_registry f USING (feature_id)
+                WHERE i.request_id={id} AND (
+                    (i.feature_id IS NOT NULL AND (f.version IS DISTINCT FROM i.base_version OR f.archived))
+                    OR NOT review.can_link_sheets(i.layer_id,{request.ScopeId},i.proposed_sheet_row_ids)
+                )
+            ) AS "Value"
+            """).SingleAsync(token))
+            throw Conflict("A feature version or sheet link changed. Review the current values before saving again.");
+
+        await SetActorAsync(actor, token);
+        await ClearSnapshotsAsync(id, token);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO review.base_versions (item_id,feature_id,version,values_snapshot,shape_snapshot,sheet_row_ids)
+                SELECT i.item_id,i.feature_id,i.base_version,p.attributes,p.shape,review.feature_sheet_ids(i.feature_id)
+                FROM review.change_items i JOIN catalog.feature_read p USING (feature_id)
+                WHERE i.request_id={id};
+            UPDATE review.change_requests SET status='submitted',submitted_at=clock_timestamp() WHERE request_id={id};
+            """, token);
+        await transaction.CommitAsync(token);
+    }
+
+    public async Task ApproveAsync(Guid id, Guid actor, CancellationToken token)
+    {
+        var request = await ReadAsync(id, actor, token) ?? throw Missing();
+        if (request.ProposerId == actor) throw Forbidden("A proposer cannot approve their own request.");
+        if (request.Status == "approved" && request.ReviewerId == actor) return;
+        if (request.Status != "submitted") throw Conflict("The request has already been decided or is still a draft.");
+        try
+        {
+            await publication.PublishAsync(id, actor, async (context, target, cancellation) =>
+            {
+                await context.Database.ExecuteSqlAsync($"SELECT review.apply_feature_changes({target},{actor})", cancellation);
+            }, token);
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.SerializationFailure
+            or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.CheckViolation)
+        {
+            var current = await ReadAsync(id, actor, token);
+            if (current?.Status == "approved" && current.ReviewerId == actor) return;
+            throw Conflict("An approved version or the review decision changed. Inspect the current comparison.");
+        }
+    }
+
+    public async Task RejectAsync(Guid id, Guid actor, string reason, CancellationToken token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var request = await LockAsync(id, actor, token);
+        if (request.ProposerId == actor) throw Forbidden("A proposer cannot reject their own request.");
+        if (request.Status != "submitted") throw Conflict("Only submitted requests can be rejected.");
+        await SetActorAsync(actor, token);
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE review.change_requests
+            SET status='rejected', reviewer_id={actor}, decided_at=clock_timestamp(), decision_reason={reason}
+            WHERE request_id={id}
+            """, token);
+        await transaction.CommitAsync(token);
+    }
+
+    public async Task<Guid> ReviseAsync(Guid id, Guid actor, CancellationToken token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var request = await LockAsync(id, actor, token);
+        if (request.ProposerId != actor) throw Forbidden("Only the original proposer can revise a rejected request.");
+        if (request.Status != "rejected") throw Conflict("Only rejected requests can be revised.");
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT FROM review.change_items i JOIN gis.feature_registry f USING (feature_id)
+                WHERE i.request_id={id} AND f.archived
+            ) AS "Value"
+            """).SingleAsync(token))
+            throw Conflict("A feature in this request has been archived.");
+
+        await SetActorAsync(actor, token);
+        var revised = await InsertDraftAsync(actor, request.ScopeId, id, token);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO review.change_items
+                (request_id,layer_id,feature_id,base_version,operation,proposed_values,proposed_shape,proposed_sheet_row_ids)
+            SELECT {revised},i.layer_id,i.feature_id,f.version,i.operation,i.proposed_values,i.proposed_shape,i.proposed_sheet_row_ids
+            FROM review.change_items i LEFT JOIN gis.feature_registry f USING (feature_id)
+            WHERE i.request_id={id}
+            """, token);
+        await transaction.CommitAsync(token);
+        return revised;
+    }
+
+    private Task<int> SetActorAsync(Guid actor, CancellationToken token) =>
+        db.Database.ExecuteSqlAsync($"SELECT set_config('hayyiz.actor_id',{actor.ToString()},true)", token);
+
+    private Task<int> ClearSnapshotsAsync(Guid id, CancellationToken token) =>
+        db.Database.ExecuteSqlAsync($"""
+            DELETE FROM review.base_versions b USING review.change_items i
+            WHERE b.item_id=i.item_id AND i.request_id={id}
+            """, token);
+
+    private async Task<Guid> InsertDraftAsync(Guid actor, Guid scope, Guid? supersedes, CancellationToken token)
+    {
+        var id = Guid.NewGuid();
+        // Draft creation must validate the selected scope, including the empty UUID case.
+        if (!await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM auth.scopes WHERE scope_id={scope}) AS "Value"
+            """).SingleAsync(token))
+            throw Forbidden("The requested scope is unavailable.");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO review.change_requests (request_id,scope_id,proposer_id,supersedes_request_id)
+            VALUES ({id},{scope},{actor},{supersedes})
+            """, token);
+        return id;
+    }
+
+    private async Task<LockedRequest> LockAsync(Guid id, Guid actor, CancellationToken token) =>
+        await db.Database.SqlQuery<LockedRequest>($"""
+            SELECT proposer_id AS "ProposerId", scope_id AS "ScopeId", status AS "Status", revision AS "Revision"
+            FROM review.change_requests r WHERE r.request_id={id} AND review.request_access(r.request_id,{actor})
+            FOR UPDATE OF r
+            """).SingleOrDefaultAsync(token) ?? throw Missing();
+
+    private async Task SaveItemsAsync(Guid id, Guid actor, Guid scope, ReviewDraftItem[] items, CancellationToken token)
+    {
+        foreach (var item in items)
+        {
+            if (!await db.Database.SqlQuery<bool>($"""
+                SELECT review.can_use({actor},{scope},{item.LayerId},{item.FeatureId},'ProposeEdit') AS "Value"
+                """).SingleAsync(token))
+                throw Forbidden("The request includes a feature outside the permitted layer or scope.");
+            if (!await db.Database.SqlQuery<bool>($"""
+                SELECT review.can_link_sheets({item.LayerId},{scope},{SheetIds(item)}) AS "Value"
+                """).SingleAsync(token))
+                throw Invalid("The request includes an unavailable sheet row.");
+
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO review.change_items
+                    (request_id,layer_id,feature_id,base_version,operation,proposed_values,proposed_shape,proposed_sheet_row_ids)
+                VALUES ({id},{item.LayerId},{item.FeatureId},{item.BaseVersion},{item.Operation},
+                        review.validate_attributes({item.LayerId},{item.Attributes?.GetRawText() ?? "{}"}::jsonb),
+                        review.validate_shape({item.GeometryWkt}),review.sort_sheet_ids({SheetIds(item)}))
+                """, token);
+        }
+    }
+
+    private static NpgsqlParameter SheetIds(ReviewDraftItem item) =>
+        new() { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Uuid, Value = (object?)item.SheetRowIds ?? DBNull.Value };
+
+    private static void CheckEditable(LockedRequest request, Guid actor, int revision)
+    {
+        if (request.ProposerId != actor) throw Forbidden("Only the proposer can change a draft.");
+        if (request.Status != "draft" || request.Revision != revision)
+            throw Conflict("The request status or draft revision changed.");
+    }
+
+    private static void ValidateItems(ReviewDraftItem[] items)
+    {
+        if (items is not { Length: >= 1 and <= 50 }) throw Invalid("Supply between 1 and 50 change items.");
+        var edited = new HashSet<Guid>();
+        foreach (var item in items)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.LayerId) || item.LayerId.Length > 80
+                || item.Operation is not ("update" or "create" or "archive"))
+                throw Invalid("Each item must identify a layer and a supported operation.");
+            if (item.Operation == "create" && (item.FeatureId is not null || item.BaseVersion is not null || item.GeometryWkt is null)
+                || item.Operation != "create" && (item.FeatureId is null || item.FeatureId == Guid.Empty || item.BaseVersion is null or <= 0))
+                throw Invalid("Existing features require a feature ID and base version. New features require geometry.");
+            if (item.FeatureId is Guid feature && !edited.Add(feature))
+                throw Invalid("A feature can appear only once per request.");
+            if (item.Attributes is { ValueKind: not JsonValueKind.Object }
+                || item.GeometryWkt is { Length: < 1 or > 500_000 }
+                || (item.GeometryWkt is null ? item.Srid is not null : item.Srid != 22992))
+                throw Invalid("Use an attribute object and polygon WKT with SRID 22992 when changing geometry.");
+            if (item.SheetRowIds is { } rows &&
+                (rows.Length > 250 || rows.Contains(Guid.Empty) || rows.Distinct().Count() != rows.Length))
+                throw Invalid("Supply up to 250 distinct sheet row IDs.");
+            if (item.Operation == "archive" && (item.GeometryWkt is not null || item.SheetRowIds is not null
+                || item.Attributes is { } attrs && attrs.EnumerateObject().Any()))
+                throw Invalid("An archive item contains only the feature ID and its base version.");
+            if (item.Operation == "update" && item.GeometryWkt is null && item.SheetRowIds is null
+                && (item.Attributes is not { } patch || !patch.EnumerateObject().Any()))
+                throw Invalid("An update item needs at least one proposed change.");
+        }
+    }
+
+    private static ReviewWorkflowException Missing() => new(ReviewFailure.NotFound, "The request is unavailable.");
+    private static ReviewWorkflowException Forbidden(string message) => new(ReviewFailure.Forbidden, message);
+    private static ReviewWorkflowException Invalid(string message) => new(ReviewFailure.Invalid, message);
+    private static ReviewWorkflowException Conflict(string message) => new(ReviewFailure.Conflict, message);
+
+    private sealed record LockedRequest(Guid ProposerId, Guid ScopeId, string Status, int Revision);
+}

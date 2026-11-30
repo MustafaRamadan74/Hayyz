@@ -100,3 +100,9 @@ records.sheet_imports stores the import UUID, submitting account, layer/scope, f
 The partial index docs.document_versions_initial_upload_idx covers uploader and upload key for version 1. The initial upload lookup also checks the feature link. A transaction-scoped advisory lock for the feature, actor and upload key serializes retries of document creation. Appends reuse the existing document row lock and unique upload key on each document. No attachment tables or source fields are duplicated.
 
 The API role can insert feature documents, links and versions and advance the version counter. Listing reads the metadata projection and the registry. Download and preview select bytes using the feature link, the requested version and the current View grant in the same query. Archiving a feature hides its attachments at the API while retaining their links and stored versions.
+
+## Stage 10 review workflow
+
+The existing review request gains a draft revision, a submission timestamp and a nullable self-reference to the rejected request it supersedes. A draft item holds a nullable set of proposed sheet row UUIDs. Existing item and snapshot guards preserve submitted items and their original values. Submission captures the approved attributes, shape and sheet row UUIDs for each existing feature under its registry lock. Historical rows retain their original metadata.
+
+Review reads require an exact layer and scope grant for every item. Approval locks the request and all referenced features in ascending UUID order. The publication transaction checks the approved versions and frozen links, writes the feature changes and confirmed links, advances registry versions, and commits the decision with the audit trail. Archive retains feature identity, history and attachments. New approved rows are linked to the selected scope. The published_creations table records each new feature's UUID against its originating item.

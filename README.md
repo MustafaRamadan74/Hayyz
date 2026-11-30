@@ -130,6 +130,16 @@ Send a multipart `POST` to the documents collection with `file`, `title` and an 
 
 Run `./scripts/Verify-Stage09.ps1 -InstallDevelopment` to check the document API with disposable data before updating the local stack.
 
+## Review requests
+
+Use `GET /api/v1/review/requests` for the scoped queue and `GET /api/v1/review/requests/{id}` for the comparison. It includes the base, proposed and current approved attributes, geometry and sheet row IDs. Feature cards return the approved `version` and can be used when preparing a draft.
+
+Send `POST /api/v1/review/requests` with `scopeId` and `items`. Each item names a `layerId` and an operation of `create`, `update` or `archive`. Existing features need `featureId` and `baseVersion`. Attribute changes are keyed by catalog field name. Supply `geometryWkt` and `srid: 22992` for a polygon replacement or new feature. Supply `sheetRowIds` to replace the linked rows, with an empty list clearing them. Omit optional fields you want to preserve.
+
+Replace a draft's items with `PUT /api/v1/review/requests/{id}` using its current `revision`. Send that revision to `POST /{id}/submit` under the review collection. A scoped reviewer can use `POST /{id}/approve` or `POST /{id}/reject`. Rejection requires `reason`. The original proposer can create a successor with `POST /{id}/revise`. Conflicts return HTTP 409 with the current comparison when visible. All writes require the session CSRF header.
+
+Run `./scripts/Verify-Stage10.ps1 -InstallDevelopment` to check the workflow with disposable data before updating the local stack.
+
 ## Project directories
 
 | Location | Responsibility |
