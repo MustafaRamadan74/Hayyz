@@ -140,6 +140,16 @@ Replace a draft's items with `PUT /api/v1/review/requests/{id}` using its curren
 
 Run `./scripts/Verify-Stage10.ps1 -InstallDevelopment` to check the workflow with disposable data before updating the local stack.
 
+## Spatial editing
+
+Use `POST /api/v1/spatial/preview` to compute a spatial operation and `POST /api/v1/spatial/drafts` to put the same validated request into the review queue. Send `layerId`, `scopeId`, `srid`, `operation` and the applicable source UUIDs and approved base versions in `sources`. Supply an optional `supersedesRequestId` when correcting a rejected spatial request. Both calls use the session CSRF header. Preview returns projected geometry, EWKB, measures, overlap and coverage warnings, snapping coordinates and unresolved attribute choices.
+
+Use `geometryWkt` for draw, replace, multipart and hole edits. For vertices, send the zero-based `part`, `ring` and `index` and the add, move or remove action. Ring 0 is the exterior. For move, send X and Y offsets in metres. For rotate, send degrees counter-clockwise and the pivot coordinates. Reshape uses `toolWkt`, the selected polygon part, a `forward` or `reverse` exterior path and optional endpoint tolerance in metres. Split also uses `toolWkt`. Merge takes two or more adjacent source polygons.
+
+Use `attributes` for common changes and `resultAttributes` and `resultSheetRowIds` for decisions on individual proposed geometries. Confirm distinct business IDs for split parts and resolve conflicting values before creating a merge draft. The preview warns about positive-area overlap with visible features in scope. A gap check runs when a known `coverageWkt` is supplied. `POST /api/v1/spatial/snap` reports the input point, scoped reference, selected vertex or edge target, tolerance and distance in metres.
+
+Run `./scripts/Verify-Stage11.ps1 -InstallDevelopment` to exercise the spatial workflow and update the local stack.
+
 ## Project directories
 
 | Location | Responsibility |

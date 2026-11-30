@@ -17,3 +17,5 @@ An approval on the same base version made one item in a submitted group stale. T
 Eight accounts passed 96 scope/action checks and Playwright passed the same-origin sign-in regression.
 
 The database foundation regression passed five tests, and the Stage 09 attachment acceptance passed against the migrated schema. The local Docker stack applied the migration. The reviewer opened the seeded submitted comparison through Next.js, and the clerk received HTTP 404 for that request. The map, Swagger and local PDF browser regressions passed. Stage 10 is ready for owner review.
+
+Mustafa authorized Stage 11.

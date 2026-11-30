@@ -55,6 +55,7 @@ builder.Services.AddHttpClient("parcel-pdf", client =>
 });
 builder.Services.AddScoped<ReviewPublication>();
 builder.Services.AddScoped<ReviewWorkflow>();
+builder.Services.AddScoped<SpatialEditing>();
 var protection = builder.Services.AddDataProtection().SetApplicationName("Hayyiz");
 if (builder.Configuration["Hayyiz:KeyDirectory"] is { Length: > 0 } keyDirectory)
     protection.PersistKeysToFileSystem(new DirectoryInfo(keyDirectory));

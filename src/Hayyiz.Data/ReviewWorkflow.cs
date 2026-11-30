@@ -16,7 +16,7 @@ public sealed record ReviewRequestSummary(
 public sealed record ReviewRequestDetail(
     Guid RequestId, Guid ProposerId, Guid ScopeId, string Status, int Revision, DateTimeOffset CreatedAt,
     DateTimeOffset? SubmittedAt, Guid? SupersedesRequestId, Guid? ReviewerId, DateTimeOffset? DecidedAt,
-    string? DecisionReason, JsonElement Items);
+    string? DecisionReason, JsonElement Items, JsonElement? SpatialDecision);
 
 public enum ReviewFailure { NotFound, Forbidden, Invalid, Conflict }
 
@@ -42,7 +42,8 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
                    status AS "Status", revision AS "Revision", created_at AS "CreatedAt",
                    submitted_at AS "SubmittedAt", supersedes_request_id AS "SupersedesRequestId",
                    reviewer_id AS "ReviewerId", decided_at AS "DecidedAt", decision_reason AS "DecisionReason",
-                   review.item_comparison(r.request_id) AS "Items"
+                   review.item_comparison(r.request_id) AS "Items",
+                   review.spatial_decision(r.request_id) AS "SpatialDecision"
             FROM review.change_requests r WHERE r.request_id={id} AND review.request_access(r.request_id,{actor})
             """).SingleOrDefaultAsync(token);
 
@@ -57,12 +58,35 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
         return id;
     }
 
+    internal async Task<Guid> CreateSpatialDraftAsync(Guid actor, Guid scope, ReviewDraftItem[] items,
+        string operation, JsonElement evidence, Guid? supersedes, CancellationToken token)
+    {
+        ValidateItems(items);
+        if (supersedes is Guid previous)
+        {
+            var rejected = await LockAsync(previous, actor, token);
+            if (rejected.ProposerId != actor || rejected.ScopeId != scope)
+                throw Forbidden("Only the proposer can correct a rejected request in its original scope.");
+            if (rejected.Status != "rejected") throw Conflict("Only rejected requests can be revised.");
+        }
+        await SetActorAsync(actor, token);
+        var id = await InsertDraftAsync(actor, scope, supersedes, token);
+        await SaveItemsAsync(id, actor, scope, items, token);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO review.spatial_edits (request_id,operation,details)
+            VALUES ({id},{operation},{evidence.GetRawText()}::jsonb)
+            """, token);
+        return id;
+    }
+
     public async Task SaveAsync(Guid id, Guid actor, int revision, ReviewDraftItem[] items, CancellationToken token)
     {
         ValidateItems(items);
         await using var transaction = await db.Database.BeginTransactionAsync(token);
         var request = await LockAsync(id, actor, token);
         CheckEditable(request, actor, revision);
+        if (await HasSpatialDecisionAsync(id, token))
+            throw Conflict("Recalculate this draft through the spatial editing API to preserve its operation and evidence.");
         await ClearSnapshotsAsync(id, token);
         await db.Database.ExecuteSqlAsync($"DELETE FROM review.change_items WHERE request_id={id}", token);
         await SaveItemsAsync(id, actor, request.ScopeId, items, token);
@@ -151,6 +175,8 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
         var request = await LockAsync(id, actor, token);
         if (request.ProposerId != actor) throw Forbidden("Only the original proposer can revise a rejected request.");
         if (request.Status != "rejected") throw Conflict("Only rejected requests can be revised.");
+        if (await HasSpatialDecisionAsync(id, token))
+            throw Conflict("Recalculate the geometry and create a linked correction through the spatial editing API.");
         if (await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS (
                 SELECT FROM review.change_items i JOIN gis.feature_registry f USING (feature_id)
@@ -174,6 +200,11 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
 
     private Task<int> SetActorAsync(Guid actor, CancellationToken token) =>
         db.Database.ExecuteSqlAsync($"SELECT set_config('hayyiz.actor_id',{actor.ToString()},true)", token);
+
+    private Task<bool> HasSpatialDecisionAsync(Guid id, CancellationToken token) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM review.spatial_edits WHERE request_id={id}) AS "Value"
+            """).SingleAsync(token);
 
     private Task<int> ClearSnapshotsAsync(Guid id, CancellationToken token) =>
         db.Database.ExecuteSqlAsync($"""
@@ -221,7 +252,7 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
                     (request_id,layer_id,feature_id,base_version,operation,proposed_values,proposed_shape,proposed_sheet_row_ids)
                 VALUES ({id},{item.LayerId},{item.FeatureId},{item.BaseVersion},{item.Operation},
                         review.validate_attributes({item.LayerId},{item.Attributes?.GetRawText() ?? "{}"}::jsonb),
-                        review.validate_shape({item.GeometryWkt}),review.sort_sheet_ids({SheetIds(item)}))
+                        review.validate_layer_shape({item.LayerId},{item.GeometryWkt}),review.sort_sheet_ids({SheetIds(item)}))
                 """, token);
         }
     }
