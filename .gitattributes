@@ -4,3 +4,8 @@
 *.sln text eol=crlf
 tests/Hayyiz.IntegrationTests/Fixtures/*.pdf binary
 tests/Hayyiz.IntegrationTests/Fixtures/*.jpg binary
+src/Hayyiz.Seed/Samples/* -text whitespace=cr-at-eol
+src/Hayyiz.Seed/Samples/*.pdf binary
+src/Hayyiz.Seed/Samples/*.jpg binary
+src/Hayyiz.Seed/Samples/*.xlsx binary
+src/Hayyiz.Seed/Samples/*.zip binary

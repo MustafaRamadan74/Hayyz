@@ -74,3 +74,9 @@ Audit triggers cover request creation and status, role memberships, grants, feat
 The data service creates each document, contextual link and first version in one transaction. A row lock on the document serializes version allocation. A repeated upload key for the same actor and file returns the existing number. Feature list queries use the scoped view grant. Message lists check the requested conversation and active membership. Message uploads are restricted to the active sending member.
 
 Import workers can commit staging rows and their checkpoint together and resume using persisted state. The source file and diagnostics are stored in PostgreSQL. HTTP upload validation, download endpoints, import workers and chat delivery are implemented in their later stages.
+
+## Stage 06 development fixtures
+
+demo.feature_keys maps each unique fixture key to its assigned gis.feature_registry UUID. That FK keeps the identity for future runs. demo.completed_bundles records a stable bundle key and completion time. The sample, its attachments and the completion marker commit together. Performance profiles add only missing feature keys. These tables do not modify the original FileGDB identifiers or load reference values.
+
+The restricted hayyiz_seed login receives schema usage and named table or column privileges on the development database from the preparation service. Its credentials are separate from the migration owner and the API. Role and grant changes by the bootstrap service are attributed through the existing audit triggers.

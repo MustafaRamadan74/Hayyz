@@ -19,7 +19,7 @@ docker compose port db 5432
 | Swagger UI | http://127.0.0.1:5080/swagger/index.html | Execute the two system endpoints. |
 | OpenAPI | http://127.0.0.1:5080/openapi/v1.json | The paths and response types from the API controllers. |
 
-These stage 01 endpoints are local development diagnostics. Application logins begin in stage 06. Stop services with `docker compose --profile verify stop`. Volumes preserve data between starts.
+These endpoints are local development diagnostics. The development startup provisions demo accounts in stage 06. Browser login is delivered in stage 07. Stop services with `docker compose --profile verify stop`. Volumes preserve data between starts.
 
 ## Connect pgAdmin Desktop
 
@@ -90,6 +90,20 @@ In pgAdmin, open `hayyiz → Schemas → auth → Tables → roles` for the four
 
 Use pgAdmin to inspect `docs.document_version_metadata`, `imports.jobs`, `imports.staged_features` and `chat.members`. The storage schema is ready for the upload and chat endpoints in the implementation playbook.
 
+## Development accounts and fixtures
+
+Use `./scripts/Initialize-Local.ps1` before the first Compose startup or when upgrading a development checkout. It creates the private credentials directory. `docker compose up --build -d --wait` migrates the local database and provisions the eight demo usernames on first startup. The restricted `hayyiz_seed` role provisions accounts and fixtures separately from the API and database migrator. The initial credentials are in `.local/demo-credentials/demo-logins.txt`.
+
+```powershell
+docker compose run --rm --no-deps provision-dev accounts provision --if-missing
+docker compose run --rm --no-deps provision-dev seed --profile small
+docker compose run --rm --no-deps provision-dev accounts reset clerk01
+```
+
+Provisioning preserves existing passwords. The explicit reset writes a private `demo-reset-clerk01.txt` for that user. For local .NET commands, set `HAYYIZ_ENVIRONMENT=Development`, configure `HAYYIZ_SEED_CONNECTION` for `hayyiz_seed` and point `HAYYIZ_DEMO_CREDENTIALS_DIR` to the protected directory. Then use `dotnet run --project src/Hayyiz.Seed -- accounts provision --if-missing` or `dotnet run --project src/Hayyiz.Seed -- seed --profile small`. The separate Compose preparation service is the only service given the migration credentials.
+
+The small bundle adds ten spatial features, including two parcels called MU 20 in separate scopes, reference PDFs and a JPEG, a sheet, review requests and a conversation. CSV, XLSX, polygon and point Shapefile ZIPs and DXF samples are in `src/Hayyiz.Seed/Samples`. The medium and stress profiles add 1,000 and 10,000 performance parcels respectively. Switching to a smaller profile keeps existing fixtures. In pgAdmin, use `demo.feature_keys`, `auth.scopes` and `gis.cp_parcel` to locate the synthetic data. Run `./scripts/Verify-Stage06.ps1` for isolated verification.
+
 ## Project directories
 
 | Location | Responsibility |
@@ -97,7 +111,7 @@ Use pgAdmin to inspect `docs.document_version_metadata`, `imports.jobs`, `import
 | src/Hayyiz.Api | MVC controllers, OpenAPI and Swagger UI |
 | src/Hayyiz.Application | API contracts and application types |
 | src/Hayyiz.Data | EF Core, Npgsql and spatial SQL |
-| src/Hayyiz.Seed | Entry point reserved for development fixtures |
+| src/Hayyiz.Seed | Development-only account provisioning and synthetic fixtures |
 | tests/Hayyiz.IntegrationTests | Spatial persistence, SRID enforcement and service readiness |
 | web | Next.js App Router, Tailwind, OpenLayers, browser and PDF checks |
 | docs/phase-01.md | Local execution record and owner decision |

@@ -15,4 +15,4 @@ The locked build succeeded. scripts/Verify-Stage05.ps1 migrated a disposable Pos
 
 The migration was applied to the local development database after the isolated tests. In pgAdmin, inspect docs.document_version_metadata, imports.staged_features and chat.members. The fixtures ran in the disposable database. The schema map documents keys, metadata projections and indexes. HTTP upload and download, the production import worker and chat delivery follow the later stages in the playbook.
 
-All three Playwright regressions passed after rebuilding the local API. Stage 05 is ready for owner review.
+All three Playwright regressions passed after rebuilding the local API. Mustafa authorized stage 06.

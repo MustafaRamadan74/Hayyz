@@ -34,6 +34,37 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./infra/db/20-api-role.sh:/docker-entrypoint-initdb.d/20-api-role.sh:ro
+  prepare-dev:
+    image: hayyiz-seed:development
+    build:
+      context: .
+      dockerfile: infra/seed.Dockerfile
+    environment:
+      HAYYIZ_ENVIRONMENT: Development
+      HAYYIZ_MIGRATION_CONNECTION: "Host=db;Database=hayyiz;Username=hayyiz_owner;Password=${DB_OWNER_PASSWORD:?Run Initialize-Local.ps1}"
+      DB_SEED_PASSWORD: ${DB_SEED_PASSWORD:-}
+    command: ["prepare"]
+    depends_on:
+      db:
+        condition: service_healthy
+  provision-dev:
+    image: hayyiz-seed:development
+    pull_policy: never
+    user: ${HAYYIZ_SEED_USER:-0:0}
+    environment:
+      HAYYIZ_ENVIRONMENT: Development
+      HAYYIZ_SEED_CONNECTION: "Host=db;Database=hayyiz;Username=hayyiz_seed;Password=${DB_SEED_PASSWORD:-}"
+      HAYYIZ_DEMO_CREDENTIALS_DIR: /credentials
+    volumes:
+      - type: bind
+        source: ./.local/demo-credentials
+        target: /credentials
+        bind:
+          create_host_path: false
+    command: ["accounts", "provision", "--if-missing"]
+    depends_on:
+      prepare-dev:
+        condition: service_completed_successfully
   api:
     build:
       context: .
@@ -43,8 +74,8 @@ services:
       ConnectionStrings__Hayyiz: "Host=db;Database=hayyiz;Username=hayyiz_api;Password=${DB_API_PASSWORD:?Run Initialize-Local.ps1};Timeout=3;Command Timeout=5"
     ports: ["127.0.0.1:5080:8080"]
     depends_on:
-      db:
-        condition: service_healthy
+      provision-dev:
+        condition: service_completed_successfully
   web:
     build: ./web
     environment:

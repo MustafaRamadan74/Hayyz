@@ -1,0 +1,4 @@
+﻿source_row,legacy_sheet_id,parcel_number,note
+row-1,DEMO-A,MU 20,قطعة تجريبية
+row-2,DEMO-A,MU 21,Multiple candidate example
+row-3,DEMO-MISSING,MU 22,Unmatched example
