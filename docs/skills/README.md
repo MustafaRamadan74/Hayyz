@@ -10,3 +10,5 @@ The parent workspace contains the original ACUD-skills.zip archive. Stage 01 ins
 | verification-before-completion | Use fresh build, database restart and browser results for the stage report. |
 
 The local project conventions were rewritten for Hayyiz. The supplied archive remains the source for subsequent stages. Upstream attribution and licensing notices are in THIRD_PARTY.md and licenses/.
+
+Stage 02 also uses supabase-postgres-best-practices and test-driven-development from the archive's core folder and optimizing-ef-core-queries from optional-skills. Their local copies include their supplied references. The importer batches source reads and primary-key lookups, checks domain constraints and uses isolated regression fixtures for retry and conflict behavior.

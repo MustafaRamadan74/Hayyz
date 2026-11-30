@@ -5,6 +5,8 @@ namespace Hayyiz.Data;
 
 public sealed class HayyizDbContext(DbContextOptions<HayyizDbContext> options) : DbContext(options)
 {
+    protected override void OnModelCreating(ModelBuilder model) => SourceModel.Configure(model);
+
     public Task<string> PostgisVersionAsync(CancellationToken cancellationToken) =>
         Database.SqlQuery<string>($"SELECT postgis_lib_version() AS \"Value\"").SingleAsync(cancellationToken);
 

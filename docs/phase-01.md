@@ -1,6 +1,6 @@
 # Stage 01 · Local foundation
 
-Status: ready for owner review on November 29, 2026. Mustafa approved the local Chromium PDF approach. Stage 02 is awaiting his separate approval.
+Status: approved by Mustafa. He approved the Chromium PDF approach and authorized stage 02.
 Specification: Hayyiz_Execution_Playbook.md in the parent workspace. Inputs remain in that folder.
 
 - [x] Pin the SDK, Node, PostGIS and package graphs. Verify tool and archive checksums.

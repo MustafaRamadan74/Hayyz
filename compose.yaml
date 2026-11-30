@@ -7,6 +7,22 @@ x-postgis: &postgis
     timeout: 3s
     retries: 30
 services:
+  filegdb:
+    profiles: ["import"]
+    image: hayyiz-filegdb:stage02
+    build:
+      context: .
+      dockerfile: infra/import.Dockerfile
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - ./src/Hayyiz.Data/FileGdb:/tools:ro
+      - ./src/Hayyiz.Data/Schema:/schema:ro
+    environment:
+      PGHOST: db
+      PGDATABASE: hayyiz
+      PGUSER: hayyiz_owner
+      PGPASSWORD: ${DB_OWNER_PASSWORD:?Run Initialize-Local.ps1}
   db:
     <<: *postgis
     environment:

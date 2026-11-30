@@ -52,7 +52,27 @@ The verifier supplies `HAYYIZ_TEST_CONNECTION` to xUnit for the isolated `hayyiz
 
 Playwright uses the local Chromium engine in Microsoft Edge to print the reference page. Open the generated `reference.pdf` under `web/test-results` to review the compatibility sample.
 
-## Project layout
+## Source schema and FileGDB baseline
+
+Use PowerShell 7 from the project directory with the original reference archive in the parent directory. The command below checks the archive hash, migrates a new disposable PostGIS database, compares the source and destination and tests the reader. The switch also migrates and verifies the local development database after the disposable checks pass.
+
+```powershell
+./scripts/Verify-Stage02.ps1 -InstallDevelopment
+```
+
+In pgAdmin refresh the hayyiz database and open Schemas → gis → Tables → cp_parcel → Columns. The supplied parcel layer contains zero records. For source data with rows, open ref.au_lut_district_zone or inspect gis.au_cluster. The two domain dictionaries live in ref.primary_use and ref.secondary_use.
+
+To preview a populated geodatabase, choose its extracted .gdb directory. The mount is read-only, and dry-run uses a read-only PostgreSQL transaction.
+
+```powershell
+$gdb = (Resolve-Path 'D:/data/example.gdb').Path
+docker compose build filegdb
+docker compose run --rm -T -v "${gdb}:/source/data.gdb:ro" filegdb dry-run --batch-size 256
+```
+
+The output includes a directory fingerprint, per-layer counts, schema differences and reasons. Each read row is ready, unchanged, conflicting or rejected. The review command uses the same arguments and saves exceptions to imports.source_discrepancies. Loading a reviewed source into an empty migrated database requires `load --confirm HASH` with the fingerprint from its dry run. On an initialized database new or changed rows are held for review. The loader does not replace an existing source record. Run `docker compose run --rm -T filegdb verify` for the immutable reference snapshot comparison on the development baseline.
+
+## Project directories
 
 | Location | Responsibility |
 | --- | --- |
