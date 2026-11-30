@@ -1,0 +1,119 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useRef, useState, type ReactNode } from "react";
+import { Icon } from "./icons";
+import { PreferenceControls, usePreferences } from "./preferences";
+import { rolePath, workspaceRoles, type Profile, type WorkspaceRole, textDirection } from "./lib/workspace";
+import { sessionPost } from "./lib/session-client";
+
+export function Brand({ href = "/" }: { href?: string }) {
+  const { locale } = usePreferences();
+  return <Link href={href} className="ui-brand">
+    <span className="ui-mark"><Icon name="logo" /></span>
+    <span>{locale === "ar" ? "حيّز" : "Hayyiz"}</span>
+  </Link>;
+}
+
+export function WorkspaceShell({ profile, roles, children }: {
+  profile: Profile; roles: WorkspaceRole[]; children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { copy } = usePreferences();
+  const drawer = useRef<HTMLDialogElement>(null);
+  const menu = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState(false);
+  const role = roles.find(item => pathname === rolePath(item));
+  const title = role ? copy[role] : pathname === "/account" ? copy.account : copy.messages;
+
+  async function signOut() {
+    setPending(true);
+    setFailure(false);
+    try {
+      const result = await sessionPost("auth/logout");
+      if (result.ok || result.status === 401) {
+        drawer.current?.close();
+        router.replace("/sign-in");
+        router.refresh();
+      } else {
+        setFailure(true);
+      }
+    } catch {
+      setFailure(true);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const navigation = (mobile: boolean) => <nav className="workspace-nav" aria-label={copy.workspace}>
+    {roles.map(item => <Link key={item} href={rolePath(item)} aria-current={item === role ? "page" : undefined}
+      aria-label={copy[item]} title={copy[item]} onClick={mobile ? () => drawer.current?.close() : undefined}>
+      <Icon name={item} /><span>{copy[item]}</span>
+    </Link>)}
+    <Link href="/workspace/messages" aria-current={pathname === "/workspace/messages" ? "page" : undefined}
+      aria-label={copy.messages} title={copy.messages} onClick={mobile ? () => drawer.current?.close() : undefined}>
+      <Icon name="messages" /><span>{copy.messages}</span>
+    </Link>
+    <Link href="/account" aria-current={pathname === "/account" ? "page" : undefined}
+      aria-label={copy.account} title={copy.account} onClick={mobile ? () => drawer.current?.close() : undefined}>
+      <Icon name="account" /><span>{copy.account}</span>
+    </Link>
+  </nav>;
+
+  return <div className="workspace-shell">
+    <a className="skip-link" href="#workspace-content">{copy.skip}</a>
+    <header className="workbar">
+      <div className="workbar-start">
+        <button className="icon-button small-nav-toggle" type="button" aria-label={copy.menu}
+          ref={menu} aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={() => {
+            drawer.current?.showModal();
+            setMenuOpen(true);
+          }}><Icon name="menu" /></button>
+        <Brand href="/workspace" />
+        <span className="workbar-location">{title}</span>
+      </div>
+      <div className="workbar-end">
+        <PreferenceControls />
+        <Link className="account-link" href="/account" title={copy.account} aria-label={copy.account}>
+          <span className="account-avatar" aria-hidden="true"><Icon name="account" /></span>
+          <bdi dir={textDirection(profile.userName)}>{profile.userName}</bdi>
+        </Link>
+        <button className="icon-button desktop-sign-out" type="button" aria-label={copy.signOut}
+          title={copy.signOut} onClick={signOut} disabled={pending}><Icon name="logout" /></button>
+      </div>
+    </header>
+    <aside className="workspace-rail">{navigation(false)}</aside>
+    <main id="workspace-content" className="workspace-content" tabIndex={-1}>
+      {failure && !menuOpen && <p className="inline-status" role="alert">{copy.signOutError}</p>}
+      {children}
+    </main>
+    <dialog id="workspace-menu" ref={drawer} className="mobile-drawer navigation-drawer" aria-label={copy.workspace} onClose={() => {
+      setMenuOpen(false);
+      menu.current?.focus();
+    }}>
+      <div className="drawer-heading"><Brand href="/workspace" />
+        <button className="icon-button" type="button" aria-label={copy.close} onClick={() => drawer.current?.close()} autoFocus>
+          <Icon name="close" />
+        </button>
+      </div>
+      {navigation(true)}
+      <button className="ui-button secondary" type="button" onClick={signOut} disabled={pending}>
+        <Icon name="logout" />{copy.signOut}
+      </button>
+      {failure && menuOpen && <p className="inline-status" role="alert">{copy.signOutError}</p>}
+    </dialog>
+  </div>;
+}
+
+export function RoleName({ name }: { name: string }) {
+  const { copy } = usePreferences();
+  const label = name === workspaceRoles.editor ? copy.editorRole
+    : name === workspaceRoles.office ? copy.officeRole
+      : name === workspaceRoles.review ? copy.reviewRole
+        : name === workspaceRoles.admin ? copy.adminRole : name;
+  return <bdi dir={textDirection(label)}>{label}</bdi>;
+}

@@ -16,12 +16,16 @@ test("signs in and out through the same-origin website", async ({ page, request 
   try { await page.getByLabel("Password").fill(password); }
   catch { throw new Error("Could not populate the disposable sign-in form."); }
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByText("clerk01 · Administrative Officer")).toBeVisible();
+  await expect(page).toHaveURL(/\/workspace\/office$/);
+  await expect(page.getByRole("heading", { name: "Office workspace" })).toBeVisible();
   const session = (await page.context().cookies()).find(cookie => cookie.name === "hayyiz_session");
   expect(session?.httpOnly).toBe(true);
   expect(session?.sameSite).toBe("Strict");
   await page.reload();
+  await expect(page.getByRole("heading", { name: "Office workspace" })).toBeVisible();
+  await page.locator(".account-link").click();
   await expect(page.getByRole("heading", { name: "Your session" })).toBeVisible();
+  await expect(page.getByText("Administrative Officer", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in to Hayyiz" })).toBeVisible();
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);

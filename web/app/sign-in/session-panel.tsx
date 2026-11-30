@@ -1,103 +1,92 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import type { Profile } from "../lib/workspace";
+import type { Copy } from "../lib/copy";
+import { usePreferences } from "../preferences";
+import { RoleName } from "../workspace-shell";
+import { sessionPost } from "../lib/session-client";
 
-type Profile = { userName: string; roles: string[] };
-
-async function readProfile() {
-  const response = await fetch("/api/v1/me", { cache: "no-store" });
-  if (response.status === 401) return null;
-  if (!response.ok) throw new Error("service unavailable");
-  return await response.json() as Profile;
-}
-
-async function post(path: string, body?: object) {
-  const csrf = await fetch("/api/v1/auth/csrf", { cache: "no-store" });
-  if (!csrf.ok) throw new Error("request token unavailable");
-  const { token } = await csrf.json() as { token: string };
-  return fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-}
-
-export default function SessionPanel() {
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [ready, setReady] = useState(false);
+export default function SessionPanel({ notice }: { notice?: "noRole" | "passwordChanged" }) {
+  const { copy } = usePreferences();
+  const router = useRouter();
   const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState("");
-
-  useEffect(() => {
-    let mounted = true;
-    readProfile()
-      .then(account => { if (mounted) setProfile(account); })
-      .catch(() => { if (mounted) setMessage("Could not reach the sign-in service."); })
-      .finally(() => { if (mounted) setReady(true); });
-    return () => { mounted = false; };
-  }, []);
+  const [message, setMessage] = useState<keyof Copy | null>(null);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setPending(true);
-    setMessage("");
+    setMessage(null);
     try {
-      const response = await post("/api/v1/auth/login", { userName: form.get("username"), password: form.get("password") });
-      if (response.ok) setProfile(await readProfile());
-      else setMessage(response.status === 429 ? "Too many attempts. Try again shortly." :
-        response.status === 401 ? "The username or password could not be verified." : "Could not sign in. Try again.");
-    } catch { setMessage("Could not reach the sign-in service."); }
-    finally { setPending(false); }
+      const result = await sessionPost("auth/login", { userName: form.get("username"), password: form.get("password") });
+      if (result.ok) {
+        router.replace("/workspace");
+        router.refresh();
+        return;
+      }
+      setMessage(result.status === 429 ? "rateLimit" : result.status === 401 ? "authFailure" : "signInError");
+    } catch {
+      setMessage("authUnavailable");
+    }
+    setPending(false);
   }
 
-  async function signOut() {
-    setPending(true);
-    setMessage("");
-    try {
-      const response = await post("/api/v1/auth/logout");
-      if (response.ok || response.status === 401) setProfile(null);
-      else setMessage("Could not sign out. Try again.");
-    } catch { setMessage("Could not reach the sign-in service."); }
-    finally { setPending(false); }
-  }
+  return <section className="auth-card" aria-labelledby="session-title">
+    <h1 id="session-title">{copy.signInTitle}</h1>
+    <p>{copy.signInHint}</p>
+    <form className="ui-form" onSubmit={signIn} aria-busy={pending}>
+      <label htmlFor="sign-in-username">{copy.username}</label>
+      <input id="sign-in-username" name="username" dir="ltr" autoComplete="username" required maxLength={256} />
+      <label htmlFor="sign-in-password">{copy.password}</label>
+      <input id="sign-in-password" type="password" name="password" dir="ltr" autoComplete="current-password" required maxLength={128} />
+      <button type="submit" className="ui-button primary" disabled={pending}>{pending ? copy.signingIn : copy.signIn}</button>
+    </form>
+    {message ? <p role="alert" className="inline-status">{copy[message]}</p>
+      : notice && <p role="status" className="inline-status">{copy[notice]}</p>}
+  </section>;
+}
+
+export function AccountPanel({ profile }: { profile: Profile }) {
+  const { copy } = usePreferences();
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState<keyof Copy | null>(null);
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setPending(true);
-    setMessage("");
+    setMessage(null);
     try {
-      const response = await post("/api/v1/auth/password", {
+      const response = await sessionPost("auth/password", {
         currentPassword: form.get("current"), newPassword: form.get("new"),
       });
-      if (response.ok) {
-        setProfile(null);
-        setMessage("Password changed. Sign in with your new password.");
-      } else if (response.status === 401) {
-        setProfile(null);
-        setMessage("Your session expired. Sign in again.");
-      } else setMessage("Check the current password and use at least 12 characters, including upper and lower case, a digit and a symbol.");
-    } catch { setMessage("Could not reach the sign-in service."); }
-    finally { setPending(false); }
+      if (response.ok || response.status === 401) {
+        router.replace(response.ok ? "/sign-in?reason=password" : "/sign-in");
+        router.refresh();
+        return;
+      }
+      setMessage("passwordError");
+    } catch {
+      setMessage("authUnavailable");
+    }
+    setPending(false);
   }
-
-  if (!ready) return <p role="status">Checking your session…</p>;
-  return <>
-    <h1 id="session-title">{profile ? "Your session" : "Sign in to Hayyiz"}</h1>
-    {profile ? <>
-      <p>{profile.userName} · {profile.roles.join(", ")}</p>
-      <button type="button" onClick={signOut} disabled={pending}>Sign out</button>
-      <form onSubmit={changePassword}>
-        <label>Current password<input type="password" name="current" autoComplete="current-password" required maxLength={128} /></label>
-        <label>New password<input type="password" name="new" autoComplete="new-password" required minLength={12} maxLength={128} /></label>
-        <button disabled={pending}>Change password</button>
-      </form>
-    </> : <form onSubmit={signIn}>
-      <label>Username<input name="username" autoComplete="username" required maxLength={256} /></label>
-      <label>Password<input type="password" name="password" autoComplete="current-password" required maxLength={128} /></label>
-      <button disabled={pending}>{pending ? "Signing in…" : "Sign in"}</button>
-    </form>}
-    {message && <p role="status">{message}</p>}
-  </>;
+  return <section className="panel-page" aria-labelledby="account-title">
+    <h1 id="account-title">{copy.session}</h1>
+    <p className="session-identity"><bdi dir="ltr">{profile.userName}</bdi>
+      {profile.roles.map(role => <span key={role}><RoleName name={role} /></span>)}</p>
+    <form className="ui-form" onSubmit={changePassword} aria-busy={pending}>
+      <label htmlFor="account-current">{copy.currentPassword}</label>
+      <input id="account-current" type="password" name="current" dir="ltr" autoComplete="current-password" required maxLength={128} />
+      <label htmlFor="account-new">{copy.newPassword}</label>
+      <input id="account-new" type="password" name="new" dir="ltr" autoComplete="new-password" required minLength={12} maxLength={128} />
+      <button className="ui-button primary" disabled={pending}>{copy.changePassword}</button>
+    </form>
+    {message && <p className="inline-status" role="alert">{copy[message]}</p>}
+    <Link href="/workspace" className="ui-button secondary">{copy.returnWorkspace}</Link>
+  </section>;
 }

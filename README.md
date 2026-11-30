@@ -150,6 +150,16 @@ Use `attributes` for common changes and `resultAttributes` and `resultSheetRowId
 
 Run `./scripts/Verify-Stage11.ps1 -InstallDevelopment` to exercise the spatial workflow and update the local stack.
 
+## Workspace interface
+
+Sign in at `/sign-in`. Hayyiz opens the workspace for the account's role. A user with multiple roles can switch between their authorized workspaces from navigation. The first visit uses English and the dark theme. The language and theme buttons save separate browser preferences.
+
+The Editor starts with approximately 70% map width. Office, Review and Admin start with approximately 30%. Drag the vertical separator or focus it and use the arrow, Home and End keys. The browser remembers each workspace's map width. On a narrow screen, open the details or navigation drawer from its labelled button.
+
+The Editor's project-name form saves a review draft for the sample parcel using the existing review API. Arabic letters set the direction of each individual value, including mixed values that begin with English. The map uses the local Red Belt projection in both interface languages.
+
+Run `./scripts/Verify-Stage12.ps1 -InstallDevelopment` to exercise the role routes and browser preferences and update the local stack.
+
 ## Project directories
 
 | Location | Responsibility |

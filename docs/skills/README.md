@@ -14,3 +14,5 @@ The local project conventions were rewritten for Hayyiz. The supplied archive re
 Stage 02 also uses supabase-postgres-best-practices and test-driven-development from the archive's core folder and optimizing-ef-core-queries from optional-skills. Their local copies include their supplied references. The importer batches source reads and primary-key lookups, checks domain constraints and uses isolated regression fixtures for retry and conflict behavior.
 
 Stage 04 adds the project-local sharp-edges and dotnet-webapi skills from the core archive. The implementation uses ASP.NET Core Identity stores, explicit keys and grants and a database transaction for approval and audit.
+
+Stage 12 adds the archive's frontend-design, ui-ux-pro-max and react-best-practices skills plus optional-skills/accessibility. They guide the role layouts, local theme, RTL text, keyboard splitter, mobile drawers and browser checks.

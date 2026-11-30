@@ -1,13 +1,12 @@
-import Link from "next/link";
-import SessionPanel from "./session-panel";
+import { redirect } from "next/navigation";
+import { readProfile } from "../lib/session";
+import { permittedRoles } from "../lib/workspace";
+import { readReference } from "../lib/api";
+import { SignInFrame } from "../public-workspace";
 
-export default function SignInPage() {
-  return <main>
-    <header>
-      <Link href="/" className="brand">Hayyiz <span lang="ar" dir="rtl">حيّز</span></Link>
-    </header>
-    <section className="session-card" aria-labelledby="session-title">
-      <SessionPanel />
-    </section>
-  </main>;
+export default async function SignInPage({ searchParams }: { searchParams: Promise<{ reason?: string }> }) {
+  const [{ reason }, profile] = await Promise.all([searchParams, readProfile()]);
+  if (profile && permittedRoles(profile).length) redirect("/workspace");
+  const notice = reason === "role" ? "noRole" : reason === "password" ? "passwordChanged" : undefined;
+  return <SignInFrame reference={await readReference()} notice={notice} />;
 }
