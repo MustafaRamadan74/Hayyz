@@ -19,7 +19,7 @@ docker compose port db 5432
 | Swagger UI | http://127.0.0.1:5080/swagger/index.html | Execute the two system endpoints. |
 | OpenAPI | http://127.0.0.1:5080/openapi/v1.json | The paths and response types from the API controllers. |
 
-These endpoints are local development diagnostics. The development startup provisions demo accounts in stage 06. Browser login is delivered in stage 07. Stop services with `docker compose --profile verify stop`. Volumes preserve data between starts.
+These endpoints are local development diagnostics. The development startup provisions demo accounts. Open http://127.0.0.1:3000/sign-in to start a session. Stop services with `docker compose --profile verify stop`. Volumes preserve data between starts.
 
 ## Connect pgAdmin Desktop
 
@@ -103,6 +103,16 @@ docker compose run --rm --no-deps provision-dev accounts reset clerk01
 Provisioning preserves existing passwords. The explicit reset writes a private `demo-reset-clerk01.txt` for that user. For local .NET commands, set `HAYYIZ_ENVIRONMENT=Development`, configure `HAYYIZ_SEED_CONNECTION` for `hayyiz_seed` and point `HAYYIZ_DEMO_CREDENTIALS_DIR` to the protected directory. Then use `dotnet run --project src/Hayyiz.Seed -- accounts provision --if-missing` or `dotnet run --project src/Hayyiz.Seed -- seed --profile small`. The separate Compose preparation service is the only service given the migration credentials.
 
 The small bundle adds ten spatial features, including two parcels called MU 20 in separate scopes, reference PDFs and a JPEG, a sheet, review requests and a conversation. CSV, XLSX, polygon and point Shapefile ZIPs and DXF samples are in `src/Hayyiz.Seed/Samples`. The medium and stress profiles add 1,000 and 10,000 performance parcels respectively. Switching to a smaller profile keeps existing fixtures. In pgAdmin, use `demo.feature_keys`, `auth.scopes` and `gis.cp_parcel` to locate the synthetic data. Run `./scripts/Verify-Stage06.ps1` for isolated verification.
+
+## Sessions and scoped API access
+
+The browser uses website-relative `/api/v1` requests. The Next.js server forwards them to the internal `HAYYIZ_API_ORIGIN`. For a browser or other HTTP client, get `/api/v1/auth/csrf` first. Retain the CSRF cookie and send its returned token in `X-CSRF-Token` on each unsafe request. Fetch a fresh token after signing in. `GET /api/v1/me` returns the account, roles and effective grants. Sign-out revokes the stored session. A password change requires a new sign-in.
+
+The authorized administration endpoints are under `/api/v1/admin/users` and `/api/v1/admin/grants`. A grant covers one layer, scope and action. An applicable role and a current grant are both required. Full-scope account administrators manage accounts, role membership and resets. Scoped grant administration is limited to managed layer/scope cells. The `/api/v1/access` routes test permissions before the feature operation endpoints are introduced. Hidden features return 404. Visible features return 403 when the requested action is unavailable.
+
+Local Compose uses development loopback HTTP. Outside Development, cookies require HTTPS. When TLS terminates in front of Next.js, configure the web host with `HAYYIZ_PUBLIC_HTTPS=1` and the API with the explicitly trusted reverse-proxy address via `Hayyiz__TrustedProxyAddress`, or use HTTPS on the API connection itself. Persist the API Data Protection key ring in a protected directory configured with `Hayyiz__KeyDirectory`. Run database migrations with the migration owner and use the restricted `hayyiz_api` database login for the API.
+
+`./scripts/Verify-Stage07.ps1 -InstallDevelopment` checks the API and browser with a disposable PostgreSQL database and applies verified changes to the development stack.
 
 ## Project directories
 

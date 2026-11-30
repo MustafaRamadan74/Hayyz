@@ -80,3 +80,11 @@ Import workers can commit staging rows and their checkpoint together and resume 
 demo.feature_keys maps each unique fixture key to its assigned gis.feature_registry UUID. That FK keeps the identity for future runs. demo.completed_bundles records a stable bundle key and completion time. The sample, its attachments and the completion marker commit together. Performance profiles add only missing feature keys. These tables do not modify the original FileGDB identifiers or load reference values.
 
 The restricted hayyiz_seed login receives schema usage and named table or column privileges on the development database from the preparation service. Its credentials are separate from the migration owner and the API. Role and grant changes by the bootstrap service are attributed through the existing audit triggers.
+
+## Stage 07 sessions and authorization
+
+auth.sessions stores a SHA-256 digest as its primary key, a user FK, the Identity security stamp at sign-in and the creation and expiry timestamps. The user/expiry index supports expired-session cleanup. Session validation joins the current active account and security stamp. Sign-out deletes the session. Password changes and account state changes invalidate existing sessions immediately.
+
+auth.effective_grants exposes grants only for active users whose roles allow the action. The document-grant function now uses the same effective grants as feature API authorization. The stage 04 request publication gate continues to validate the reviewer role and scope directly.
+
+Account creation, activation changes and password changes have a restricted audit projection. Audit rows carry actor, account UUID and activity state. Passwords, hashes, security stamps and session values are excluded from that projection. The runtime login can access the authentication and scoped grant objects used by these APIs. It receives no geometry mutation permissions in this migration.

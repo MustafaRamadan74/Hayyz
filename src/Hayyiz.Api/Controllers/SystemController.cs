@@ -1,11 +1,13 @@
 using Hayyiz.Application;
 using Hayyiz.Data;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 
 namespace Hayyiz.Api.Controllers;
 
 [ApiController]
+[AllowAnonymous]
 [Route("api/v1")]
 public sealed class SystemController(HayyizDbContext database) : ControllerBase
 {

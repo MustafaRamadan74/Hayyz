@@ -22,4 +22,4 @@ The first Compose startup on the local development database created all eight ac
 
 Open auth.users and auth.user_roles to review the eight accounts and their roles. In gis.cp_parcel, filter parcel_number to MU 20 to see two districts. The demo.feature_keys mapping identifies parcel-a-20 as the 2,400 m² rectangle. See the schema map for the two demo tables. Browser sign-in is scheduled for stage 07.
 
-Stage 06 is ready for owner review.
+Mustafa authorized stage 07.

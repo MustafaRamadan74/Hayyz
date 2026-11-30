@@ -31,3 +31,11 @@ dl { margin: 0; } dl div { padding: 10px 0; border-top: 1px solid var(--line); }
 .empty { padding: 26px; align-self: center; } .empty a { text-decoration: underline; }
 footer { font-size: 11px; color: var(--muted); padding: 22px 0; } nav { display: flex; gap: 20px; } a { color: inherit; } nav a:hover { text-decoration: underline; } :focus-visible { outline: 3px solid #336e57; outline-offset: 3px; }
 @media(max-width: 680px) { .intro { align-items: start; flex-direction: column; } .sheet { grid-template-columns: 1fr; } .map { min-height: 275px; } footer { flex-wrap: wrap; } }
+.session-card { max-width: 36rem; margin: clamp(3rem, 11vh, 7rem) auto; }
+.session-card h1 { font-size: clamp(2.5rem, 6vw, 4.5rem); margin-bottom: 1.3rem; }
+.session-card form { display: grid; gap: 1rem; margin: 1.4rem 0; }
+.session-card label { display: grid; gap: .45rem; font-weight: 600; }
+.session-card input { color: #1b392e; background: #fff; border: 1px solid #577567; padding: .65rem; border-radius: .35rem; font: inherit; }
+.session-card button { justify-self: start; color: #fff; background: #214e3e; padding: .65rem 1.15rem; border: 0; border-radius: .35rem; font: inherit; cursor: pointer; }
+.session-card button:disabled { opacity: .6; cursor: wait; }
+.session-card > p { margin: 1rem 0; }

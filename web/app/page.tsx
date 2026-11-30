@@ -1,4 +1,5 @@
 import ReferenceMap from "./reference-map";
+import Link from "next/link";
 import { readReference } from "./lib/api";
 
 export const dynamic = "force-dynamic";
@@ -7,7 +8,7 @@ export default async function Home() {
   const reference = await readReference();
   const apiOrigin = process.env.HAYYIZ_PUBLIC_API_ORIGIN ?? "http://127.0.0.1:5080";
   return <main>
-    <header><a className="brand" href="/" aria-label="Hayyiz home"><span className="mark" aria-hidden="true">◈</span> Hayyiz <span lang="ar" dir="rtl">حيّز</span></a><span className="local">Local workspace</span></header>
+    <header><a className="brand" href="/" aria-label="Hayyiz home"><span className="mark" aria-hidden="true">◈</span> Hayyiz <span lang="ar" dir="rtl">حيّز</span></a><Link className="local" href="/sign-in">Sign in</Link></header>
     <section className="intro"><div><p className="kicker">Land &amp; assets</p><h1>Spatial workspace</h1></div>
       <span className={"status" + (reference ? "" : " unavailable")}><i />{reference ? "Database connected" : "Connection unavailable"}</span>
     </section>

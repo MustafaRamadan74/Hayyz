@@ -71,8 +71,11 @@ services:
       dockerfile: infra/api.Dockerfile
     environment:
       ASPNETCORE_ENVIRONMENT: Development
+      Hayyiz__KeyDirectory: /app/keys
       ConnectionStrings__Hayyiz: "Host=db;Database=hayyiz;Username=hayyiz_api;Password=${DB_API_PASSWORD:?Run Initialize-Local.ps1};Timeout=3;Command Timeout=5"
     ports: ["127.0.0.1:5080:8080"]
+    volumes:
+      - api-keys:/app/keys
     depends_on:
       provision-dev:
         condition: service_completed_successfully
@@ -92,5 +95,6 @@ services:
     ports: ["127.0.0.1:55439:5432"]
     volumes: [spatial-test:/var/lib/postgresql/data]
 volumes:
+  api-keys:
   db-data:
   spatial-test:

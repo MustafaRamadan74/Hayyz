@@ -1,5 +1,13 @@
+using System.Threading.RateLimiting;
+using System.Net;
+using Hayyiz.Api.Security;
 using Hayyiz.Data;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -7,20 +15,69 @@ var connection = builder.Configuration.GetConnectionString("Hayyiz")
     ?? throw new InvalidOperationException("Configure ConnectionStrings__Hayyiz before starting the API.");
 builder.Services.AddDbContext<HayyizDbContext>(options =>
     options.UseNpgsql(connection, provider => provider.UseNetTopologySuite()));
-builder.Services.AddIdentityCore<HayyizUser>()
+builder.Services.AddIdentityCore<HayyizUser>(options =>
+    {
+        options.Password.RequiredLength = 12;
+        options.Lockout.AllowedForNewUsers = true;
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+    })
     .AddRoles<IdentityRole<Guid>>()
+    .AddSignInManager()
     .AddEntityFrameworkStores<HayyizDbContext>();
+builder.Services.AddAuthentication(SessionAuthentication.Name)
+    .AddScheme<AuthenticationSchemeOptions, SessionAuthentication>(SessionAuthentication.Name, _ => { });
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    foreach (var action in Enum.GetValues<AccessAction>())
+        options.AddPolicy(action.ToString(), policy => policy.RequireAuthenticatedUser().AddRequirements(new GrantRequirement(action)));
+});
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<IAuthorizationHandler, GrantAuthorization>();
+builder.Services.AddScoped<AccessCatalog>();
+builder.Services.AddScoped<LocalSessions>();
+builder.Services.AddScoped<AccountChanges>();
 builder.Services.AddScoped<ReviewPublication>();
-builder.Services.AddControllers();
+var protection = builder.Services.AddDataProtection().SetApplicationName("Hayyiz");
+if (builder.Configuration["Hayyiz:KeyDirectory"] is { Length: > 0 } keyDirectory)
+    protection.PersistKeysToFileSystem(new DirectoryInfo(keyDirectory));
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-CSRF-Token";
+    options.Cookie.Name = "hayyiz_csrf";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.Cookie.Path = "/";
+});
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
+});
+builder.Services.AddControllersWithViews(options => options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 
 var app = builder.Build();
+if (app.Configuration["Hayyiz:TrustedProxyAddress"] is { Length: > 0 } trustedProxy)
+{
+    var forwarding = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto };
+    forwarding.KnownProxies.Add(IPAddress.Parse(trustedProxy));
+    app.UseForwardedHeaders(forwarding);
+}
 app.UseExceptionHandler();
+app.UseRouting();
+app.UseRateLimiter();
+app.UseAuthentication();
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Hayyiz API v1"));
 }
+app.UseAuthorization();
 app.MapControllers();
 app.Run();

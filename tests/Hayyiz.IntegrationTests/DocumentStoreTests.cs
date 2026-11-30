@@ -33,6 +33,8 @@ public sealed class DocumentStoreTests
                     ({owner},true,false,false,false,false,0), ({participant},true,false,false,false,false,0),
                     ({outsider},true,false,false,false,false,0);
                 SELECT set_config('hayyiz.actor_id', {owner.ToString()}, true);
+                INSERT INTO auth.user_roles ("UserId","RoleId")
+                    SELECT {owner},"Id" FROM auth.roles WHERE "NormalizedName"='ADMINISTRATIVE OFFICER';
                 INSERT INTO auth.scopes VALUES ({scope}, {marker}, 'Attachment test');
                 INSERT INTO gis.cp_parcel (parcel_number) VALUES ({marker});
                 INSERT INTO auth.feature_scopes (feature_id, scope_id)
