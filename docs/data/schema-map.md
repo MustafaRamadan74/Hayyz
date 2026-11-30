@@ -55,3 +55,22 @@ The migration backfills UUIDs before adding required constraints. Archiving keep
 | audit.events | Event ID, database timestamp, acting user or legacy link confirmer, entity, operation and before/after JSON. Indexed by entity and actor. |
 
 Audit triggers cover request creation and status, role memberships, grants, feature scope assignments, sheet associations, lineage and registry versions. Trusted application code sets the actor UUID transaction-locally before mutating audited rows. Publication locks the submitted request and existing features, checks reviewer role and scope grants, and commits the business handler, registry versions, approval and audit together. A replay by the same reviewer returns the existing outcome. The later review workflow supplies the production business handler.
+
+## Stage 05 documents, import staging and chat
+
+| Addition | Purpose and keys |
+| --- | --- |
+| docs.documents | Document UUID, title, owner, creation timestamp, attachment context and last assigned version. |
+| docs.feature_documents | Feature registry FK and document/context FK. One contextual link per document, with an index ordered by feature and link time. |
+| docs.document_versions | Document/version composite key and unique upload key within the document. Stores uploader, upload time, filename, MIME type, optional business date and original bytea. PostgreSQL calculates byte length and SHA-256 from the bytes. |
+| chat.conversations, chat.members | Conversation UUID, creator and creation time. Membership is unique per conversation and user. |
+| chat.messages | Message UUID, conversation/sender membership FK, text, timestamp and optional same-conversation reply. Client message ID is unique per sender. The timeline index follows conversation and send time. |
+| chat.message_documents | Message FK and message-context document FK. The document belongs to one attachment context. |
+| imports.jobs | Job UUID, requester, client job key, original file and derived fingerprint, CRS, target or proposed layer, field mapping, state, checkpoint and timestamps. A unique optional review request associates publication with a single job. |
+| imports.proposed_layer_fields | Per-job field definitions with unique names and positions. |
+| imports.staged_features | Job and source-row key, original attributes, mapped values, spatial data, outcome and per-row errors. Indexes support job preview and status filtering. |
+| docs.document_version_metadata, docs.feature_document_versions, chat.message_document_versions | Version and contextual list projections select metadata columns. |
+
+The data service creates each document, contextual link and first version in one transaction. A row lock on the document serializes version allocation. A repeated upload key for the same actor and file returns the existing number. Feature list queries use the scoped view grant. Message lists check the requested conversation and active membership. Message uploads are restricted to the active sending member.
+
+Import workers can commit staging rows and their checkpoint together and resume using persisted state. The source file and diagnostics are stored in PostgreSQL. HTTP upload validation, download endpoints, import workers and chat delivery are implemented in their later stages.

@@ -84,6 +84,12 @@ Use `--namespace` with the same permanent dataset name on each preview, review o
 
 In pgAdmin, open `hayyiz → Schemas → auth → Tables → roles` for the four built-in roles. The `review` schema contains the request, item, base version and lineage tables. The `audit.events` table records attributed changes. The application review screens and login endpoints are scheduled in the implementation playbook.
 
+## Document, staging and chat storage
+
+`./scripts/Verify-Stage05.ps1 -InstallDevelopment` verifies original attachment bytes, metadata, concurrent versions and conversation membership. It restarts only the dedicated test PostgreSQL service to verify staging recovery. The switch applies verified migrations to the local development database and runs the browser regressions.
+
+Use pgAdmin to inspect `docs.document_version_metadata`, `imports.jobs`, `imports.staged_features` and `chat.members`. The storage schema is ready for the upload and chat endpoints in the implementation playbook.
+
 ## Project directories
 
 | Location | Responsibility |

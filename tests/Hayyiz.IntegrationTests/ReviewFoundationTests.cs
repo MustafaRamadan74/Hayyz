@@ -16,6 +16,7 @@ public sealed class ReviewDatabaseFactAttribute : FactAttribute
     }
 }
 
+[Collection("Review database")]
 public sealed class ReviewFoundationTests
 {
     [ReviewDatabaseFact]
@@ -100,7 +101,7 @@ public sealed class ReviewFoundationTests
                     """, token);
                 throw new InvalidOperationException("Simulated failure after the first write.");
             }));
-        Assert.Equal(2, await Scalar(db, $"""SELECT count(*) AS "Value" FROM gis.feature_registry WHERE version=1"""));
+        Assert.Equal(2, await Scalar(db, $"""SELECT count(*) AS "Value" FROM gis.feature_registry WHERE feature_id IN ({first},{second}) AND version=1"""));
         Assert.Equal(0, await Scalar(db, $"""SELECT count(*) AS "Value" FROM gis.cp_parcel WHERE parcel_number='partial'"""));
         Assert.Equal(originalAudit, await Scalar(db, $"""SELECT count(*) AS "Value" FROM audit.events"""));
         Assert.Equal(1, await Scalar(db, $"""SELECT count(*) AS "Value" FROM review.change_requests WHERE request_id={request} AND status='submitted'"""));
@@ -110,7 +111,7 @@ public sealed class ReviewFoundationTests
                 $"""UPDATE gis.cp_parcel SET parcel_number='published' WHERE feature_id={first}""", token)));
         Assert.False(await publisher.PublishAsync(request, reviewer.Id, (_, _, _) =>
             throw new InvalidOperationException("Replayed the publication callback.")));
-        Assert.Equal(2, await Scalar(db, $"""SELECT count(*) AS "Value" FROM gis.feature_registry WHERE version=2"""));
+        Assert.Equal(2, await Scalar(db, $"""SELECT count(*) AS "Value" FROM gis.feature_registry WHERE feature_id IN ({first},{second}) AND version=2"""));
         Assert.Equal(1, await Scalar(db, $"""SELECT count(*) AS "Value" FROM gis.feature_registry WHERE feature_id={second} AND archived"""));
         Assert.Equal(1, await Scalar(db, $"""SELECT count(*) AS "Value" FROM gis.cp_parcel WHERE feature_id={first} AND parcel_number='published'"""));
         Assert.Equal(1, await Scalar(db, $"""SELECT count(*) AS "Value" FROM ref.au_lut_status_review WHERE id=93"""));

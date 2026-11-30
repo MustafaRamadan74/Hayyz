@@ -1,6 +1,6 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([switch]$InstallDevelopment)
+param([switch]$InstallDevelopment, [scriptblock]$AfterDatabaseTests)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Push-Location (Split-Path $PSScriptRoot)
@@ -22,6 +22,7 @@ try {
         $env:HAYYIZ_TEST_CONNECTION = "Host=127.0.0.1;Port=55439;Database=hayyiz_spatial_test;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
         dotnet ef database update --no-build --project src/Hayyiz.Data --startup-project src/Hayyiz.Api
         dotnet test Hayyiz.sln --no-build
+        if ($AfterDatabaseTests) { & $AfterDatabaseTests $testDb }
     } finally {
         docker compose exec -T test-db dropdb -U probe_owner --force $testDb
     }
