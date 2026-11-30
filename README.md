@@ -72,6 +72,12 @@ docker compose run --rm -T -v "${gdb}:/source/data.gdb:ro" filegdb dry-run --bat
 
 The output includes a directory fingerprint, per-layer counts, schema differences and reasons. Each read row is ready, unchanged, conflicting or rejected. The review command uses the same arguments and saves exceptions to imports.source_discrepancies. Loading a reviewed source into an empty migrated database requires `load --confirm HASH` with the fingerprint from its dry run. On an initialized database new or changed rows are held for review. The loader does not replace an existing source record. Run `docker compose run --rm -T filegdb verify` for the immutable reference snapshot comparison on the development baseline.
 
+## Catalog and sheet reconciliation
+
+Review `catalog.layers`, `catalog.layer_fields` and `gis.feature_registry` in pgAdmin. To inspect pending sheet row matches, use `SELECT * FROM records.sheet_match_review ORDER BY sheet_id, source_row_key;`. An empty result is expected until structured sheet rows have been added. Confirmed associations use the sheet row and feature UUIDs and carry the confirming operator.
+
+Use `--namespace` with the same permanent dataset name on each preview, review or load of a populated FileGDB. The bundled reference source uses `acud-basemap`. Changing the file changes its fingerprint. A differing existing record or a new record in an initialized database is reported for review. The importer keeps each load in one transaction. Retry an interrupted run with the same namespace and fingerprint.
+
 ## Project directories
 
 | Location | Responsibility |

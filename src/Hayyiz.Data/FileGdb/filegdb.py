@@ -100,7 +100,7 @@ def expected_rows(t):
 
 def stored(db, t, ids=None):
     shape = sql.SQL(" || jsonb_build_object('Shape',encode(ST_AsBinary(t.\"Shape\",'NDR'),'hex'))") if t["shape"] else sql.SQL("")
-    query = sql.SQL("SELECT to_jsonb(t){} FROM {} t").format(shape, target(t))
+    query = sql.SQL("SELECT (to_jsonb(t) - 'feature_id' - 'layer_id'){} FROM {} t").format(shape, target(t))
     if ids is not None:
         query += sql.SQL(' WHERE "OBJECTID" = ANY(%s)')
     rows = db.execute(query, (ids,) if ids is not None else ()).fetchall()
@@ -150,7 +150,8 @@ def check_catalog(db):
                 report["changed"].append(key)
             else:
                 report["matched"] += 1
-        report["added"].extend(f"{schema}.{t['name']}.{name}" for name in actual)
+        report["added"].extend(f"{schema}.{t['name']}.{name}" for name in actual
+                               if not (t["shape"] and name in ("feature_id", "layer_id")))
     return report
 
 
@@ -166,6 +167,23 @@ def verify(db):
         if stored(db, t) != rows:
             raise ValueError(f"Baseline values differ in {t['name']}")
     print(json.dumps(report), flush=True)
+
+
+def remember_source(db, namespace, stamp):
+    db.execute("INSERT INTO catalog.source_datasets VALUES (%s) ON CONFLICT DO NOTHING", (namespace,))
+    db.execute("INSERT INTO catalog.source_versions (namespace,fingerprint) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+               (namespace, stamp))
+
+
+def remember_keys(db, namespace, stamp, layer, ids):
+    if not ids:
+        return
+    db.execute("""
+        INSERT INTO gis.source_feature_keys (namespace,layer_id,source_oid,feature_id,first_fingerprint)
+        SELECT %s,layer_id,object_id,feature_id,%s FROM gis.feature_registry
+        WHERE layer_id=%s AND object_id=ANY(%s)
+        ON CONFLICT (namespace,layer_id,source_oid) DO NOTHING
+        """, (namespace, stamp, layer, ids))
 
 
 def run(db, args):
@@ -186,10 +204,17 @@ def run(db, args):
                 raise ValueError(message)
             print(message, flush=True)
     apply = args.mode == "load"
+    catalog = db.execute("SELECT to_regclass('gis.source_feature_keys') IS NOT NULL").fetchone()[0]
+    trusted = "51442d518fbe3d0bad118ec60fa62b411a39b765aaa84d44a46a349844ad145b"
+    namespace = getattr(args, "namespace", None) or ("acud-basemap" if stamp == trusted else None)
+    if catalog and not namespace:
+        raise ValueError("Supply --namespace with the permanent source dataset name.")
     if apply and args.confirm != stamp:
         raise ValueError("Review the dry run and supply its SHA256 with --confirm before loading.")
     if args.mode != "dry-run":
         db.execute("SELECT pg_advisory_xact_lock(22992, 2)")
+        if catalog:
+            remember_source(db, namespace, stamp)
     if apply:
         for name, values in DOMAINS.items():
             with db.cursor() as cursor:
@@ -211,6 +236,13 @@ def run(db, args):
         for batch in batched(map(read_row, layer), args.batch_size):
             existing = stored(db, t, [r["OBJECTID"] for r in batch]) if t else {}
             accepted = []
+            linked = []
+            known = set()
+            if catalog and t and t["shape"]:
+                known = {oid for (oid,) in db.execute("""
+                    SELECT source_oid FROM gis.source_feature_keys
+                    WHERE namespace=%s AND layer_id=%s AND source_oid=ANY(%s)
+                    """, (namespace, name, list(existing)))}
             for row in batch:
                 counts["read"] += 1
                 reason = problem
@@ -235,8 +267,13 @@ def run(db, args):
                     kind = "rejected"
                 elif prior is not None and prior != comparable:
                     kind, reason = "conflicting", "Existing OBJECTID has different values"
+                elif prior is not None and catalog and t["shape"] and row["OBJECTID"] not in known and not (
+                    stamp == trusted and namespace == "acud-basemap"
+                ):
+                    kind, reason = "conflicting", "Existing feature is not bound to this source namespace"
                 elif prior is not None:
                     kind = "unchanged"
+                    linked.append(row["OBJECTID"])
                 elif occupied:
                     kind, reason = "conflicting", "New record in an initialized database requires review"
                 else:
@@ -249,6 +286,8 @@ def run(db, args):
                         quarantine(db, stamp, name, row, reason)
             if apply and t:
                 save_rows(db, t, accepted)
+                if catalog and t["shape"]:
+                    remember_keys(db, namespace, stamp, name, linked + [r["OBJECTID"] for r in accepted])
         if apply and t and counts["ready"]:
             db.execute(sql.SQL("""SELECT setval(pg_get_serial_sequence(%s,'OBJECTID'),MAX("OBJECTID"),true) FROM {}""")
                        .format(target(t)), (str(target(t).as_string(db)),))
@@ -263,6 +302,7 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=["dry-run", "review", "load", "verify"])
     parser.add_argument("--source", default="/source/data.gdb")
     parser.add_argument("--confirm")
+    parser.add_argument("--namespace", help="Permanent source dataset name across revisions.")
     parser.add_argument("--batch-size", type=int, default=256)
     args = parser.parse_args()
     if not 1 <= args.batch_size <= 10000:

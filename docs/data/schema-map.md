@@ -20,3 +20,21 @@ The five Basemap layers are individual gis tables. The five source lookup tables
 | public.__EFMigrationsHistory | MigrationId and ProductVersion maintained by EF Core | Tracks applied migrations for upgrades. |
 
 The source declares no relationship classes. Candidate business links such as district_id and landuse_type_third_id await uniqueness, coverage and semantic checks. Only the explicit coded domains have lookup foreign keys. The reference archive is identified by its SHA-256 in the manifest. In that archive, gis.au_setback_area OBJECTID 155 has NULL geometry, while gis.au_cluster OBJECTID 1 has MULTIPOLYGON EMPTY. Neither is drawable. The reader preserves the distinction and recognizes both binary encodings of an empty multipolygon when comparing rows.
+
+## Stage 03 feature and sheet identity
+
+| Addition | Fields and keys |
+| --- | --- |
+| catalog.workspaces | workspace_id primary key and display label. |
+| catalog.layers | layer_id primary key, workspace FK, unique physical table name, label, geometry type, SRID and JSON style. |
+| catalog.layer_fields | Layer FK, original field name, position, display label, type, nullability, domain name and original metadata. Layer and field name form the primary key. |
+| catalog.source_datasets and catalog.source_versions | Permanent namespace and observed directory fingerprints. A version belongs to the namespace and records when it was first observed. |
+| gis.feature_registry | UUID, layer FK, physical OBJECTID, optimistic version and archive flag. Layer and OBJECTID uniquely identify the physical row. |
+| Five gis layer tables | Required feature_id and layer_id point to the matching registry tuple, including the original OBJECTID. The trigger assigns identity on insert and blocks changing it afterward. |
+| gis.source_feature_keys | Namespace, layer and source OBJECTID form the key. The row references the feature in the same layer and the first observed fingerprint. |
+| records.sheets | Sheet UUID, name and target layer FK. |
+| records.sheet_rows | Row UUID, parent sheet and layer FK, source row key, optional legacy sheet ID and JSON values. The source row key is unique within the sheet. |
+| records.feature_sheet_rows | Sheet row and feature UUID form the key. Composite FKs enforce a shared layer. Stores who confirmed the link and when. |
+| records.legacy_sheet_keys and records.sheet_match_review | Read-only reconciliation views using exact, nonblank legacy sheet codes within the specified layer. The review view shows unlinked rows with no, one or multiple active candidates. |
+
+The migration backfills UUIDs before adding required constraints. Archiving keeps identities and confirmed sheet links and excludes archived features from new matches. Foreign keys protect source mappings and confirmed links from a physical delete. The original OBJECTID, id and ID_sheets stay in their source tables. The reviewer selects one or more features when confirming a sheet row. The legacy text is a matching hint.

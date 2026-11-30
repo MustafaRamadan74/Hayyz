@@ -22,6 +22,6 @@ The archive fingerprint is recorded in src/Hayyiz.Data/Schema/baseline-v1.json. 
 
 In pgAdmin open hayyiz → Schemas → gis → Tables → cp_parcel → Columns. To inspect populated reference data, view ref.au_lut_district_zone (51 rows). See docs/data/schema-map.md for the two coded dictionaries, the discrepancy table and the scope of source foreign keys. README.md includes the read-only preview command for another local FileGDB.
 
-Stage 02 is ready for owner review. Stage 03 awaits authorization.
+Mustafa approved stage 02 and authorized stage 03 under the original browser-only client deployment plan.
 
 Regression checks passed after rebuilding the API image. All three xUnit tests and three Playwright tests passed, the readiness endpoint returned ready, and the live development discrepancy table contained zero rows.

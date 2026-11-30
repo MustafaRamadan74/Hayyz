@@ -39,7 +39,9 @@ try {
             $env:PGPASSWORD=$settings.DB_OWNER_PASSWORD
         }
         $env:ConnectionStrings__Hayyiz="Host=127.0.0.1;Port=$port;Database=$database;Username=$role;Password=$env:PGPASSWORD"
-        dotnet ef database update --no-build --project src/Hayyiz.Data --startup-project src/Hayyiz.Api
+        $migration = @()
+        if ($service -eq 'test-db') { $migration = @('20261130063831_SourceBaseline') }
+        dotnet ef database update @migration --no-build --project src/Hayyiz.Data --startup-project src/Hayyiz.Api
         $runner = @('compose','run','--rm','-T','--no-deps','-e',"PGHOST=$service",'-e',"PGUSER=$role",'-e',"PGDATABASE=$database",'-e','PGPASSWORD','-v',"${gdb}:/source/data.gdb:ro",'filegdb')
         $preview = docker @runner dry-run --batch-size 7
         $preview | Write-Output
@@ -51,6 +53,9 @@ try {
         }
         docker @runner load --confirm $hash --batch-size 7
         docker @runner verify
+        if ($service -eq 'test-db') {
+            dotnet ef database update --no-build --project src/Hayyiz.Data --startup-project src/Hayyiz.Api
+        }
         $repeat = docker @runner load --confirm $hash --batch-size 3
         $repeat | Write-Output
         $unchanged = 0
@@ -62,6 +67,7 @@ try {
         if ($unchanged -ne 96) { throw "Expected 96 unchanged source rows, found $unchanged." }
         docker @runner verify
         if ($service -eq 'test-db') {
+            Get-Content -Raw ./tests/filegdb/catalog.sql | docker compose exec -T test-db psql -v ON_ERROR_STOP=1 -U probe_owner -d $testDb
             docker compose exec -T test-db psql -v ON_ERROR_STOP=1 -U probe_owner -d $testDb -c "UPDATE ref.au_lut_district_zone SET name='verification conflict' WHERE `"OBJECTID`"=(SELECT min(`"OBJECTID`") FROM ref.au_lut_district_zone)"
             docker @runner review
             docker @runner review
