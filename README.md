@@ -78,6 +78,12 @@ Review `catalog.layers`, `catalog.layer_fields` and `gis.feature_registry` in pg
 
 Use `--namespace` with the same permanent dataset name on each preview, review or load of a populated FileGDB. The bundled reference source uses `acud-basemap`. Changing the file changes its fingerprint. A differing existing record or a new record in an initialized database is reported for review. The importer keeps each load in one transaction. Retry an interrupted run with the same namespace and fingerprint.
 
+## Identity and review database
+
+`./scripts/Verify-Stage04.ps1` creates a disposable PostGIS database, runs the EF migrations and verifies Identity and publication against it. Add `-InstallDevelopment` to apply successful migrations to the local development database and run the browser regression suite.
+
+In pgAdmin, open `hayyiz → Schemas → auth → Tables → roles` for the four built-in roles. The `review` schema contains the request, item, base version and lineage tables. The `audit.events` table records attributed changes. The application review screens and login endpoints are scheduled in the implementation playbook.
+
 ## Project directories
 
 | Location | Responsibility |

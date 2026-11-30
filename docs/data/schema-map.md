@@ -38,3 +38,20 @@ The source declares no relationship classes. Candidate business links such as di
 | records.legacy_sheet_keys and records.sheet_match_review | Read-only reconciliation views using exact, nonblank legacy sheet codes within the specified layer. The review view shows unlinked rows with no, one or multiple active candidates. |
 
 The migration backfills UUIDs before adding required constraints. Archiving keeps identities and confirmed sheet links and excludes archived features from new matches. Foreign keys protect source mappings and confirmed links from a physical delete. The original OBJECTID, id and ID_sheets stay in their source tables. The reviewer selects one or more features when confirming a sheet row. The legacy text is a matching hint.
+
+## Stage 04 accounts, review and audit
+
+| Addition | Purpose and keys |
+| --- | --- |
+| auth.users, roles, user_roles, user_claims, role_claims, user_logins, user_tokens | ASP.NET Core Identity tables. Users and roles have UUID primary keys. Memberships and dependent rows reference those IDs. User names are normalized and unique. IsActive supports account suspension. |
+| auth.scopes and auth.actions | Scopes have stable UUIDs and unique business codes. Action names form a controlled dictionary. |
+| auth.access_grants | User, layer, scope and action are the primary key. Stores the granting user and timestamp. |
+| auth.feature_scopes | Feature and scope composite key. The registry and scope FKs preserve stable identities. |
+| review.change_requests | Request UUID, proposer, scope, timestamps, four workflow statuses and an optional decision attributed to a reviewer. Rejected decisions require a reason. The original source lookup is independent. |
+| review.change_items | Item UUID and parent request FK, operation, layer and optional existing feature and base version. A composite FK checks layer membership. Draft values are JSON and proposed shape uses EPSG:22992. |
+| review.base_versions | Item key and composite reference to its feature and exact base version. Keeps source values and nullable shape for comparison. Submitted items and snapshots are immutable. |
+| review.feature_lineage | Request, parent and child feature form the key. References the registry even after an original parcel is archived. |
+| records.feature_sheet_rows.confirmed_by_user_id | Optional Identity FK for future typed link confirmation. Older confirmation labels remain available. |
+| audit.events | Event ID, database timestamp, acting user or legacy link confirmer, entity, operation and before/after JSON. Indexed by entity and actor. |
+
+Audit triggers cover request creation and status, role memberships, grants, feature scope assignments, sheet associations, lineage and registry versions. Trusted application code sets the actor UUID transaction-locally before mutating audited rows. Publication locks the submitted request and existing features, checks reviewer role and scope grants, and commits the business handler, registry versions, approval and audit together. A replay by the same reviewer returns the existing outcome. The later review workflow supplies the production business handler.
