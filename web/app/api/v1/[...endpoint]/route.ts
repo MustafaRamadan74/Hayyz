@@ -11,7 +11,7 @@ async function proxy(request: NextRequest, { params }: ProxyContext) {
   const target = new URL("/api/v1/" + endpoint.map(encodeURIComponent).join("/"), origin);
   target.search = request.nextUrl.search;
   const headers = new Headers();
-  for (const name of ["cookie", "content-type", "accept", "x-csrf-token"]) {
+  for (const name of ["cookie", "content-type", "accept", "x-csrf-token", "idempotency-key"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
@@ -27,7 +27,7 @@ async function proxy(request: NextRequest, { params }: ProxyContext) {
   try {
     const upstream = await fetch(target, options);
     const output = new Headers({ "cache-control": "no-store" });
-    for (const name of ["content-type", "content-disposition", "retry-after"]) {
+    for (const name of ["content-type", "content-disposition", "x-content-type-options", "retry-after"]) {
       const value = upstream.headers.get(name);
       if (value) output.set(name, value);
     }

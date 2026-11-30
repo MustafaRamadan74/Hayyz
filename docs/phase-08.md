@@ -17,3 +17,5 @@ Both CSV and XLSX staged three fixture rows with the original Arabic cell text p
 For review, sign in and open http://127.0.0.1:3000/api/v1/features/search?q=MU%2020. The response includes each visible result's featureId for the card and exports. The PDF worker runs only on the private render network in local Compose.
 
 The locked solution built without warnings or errors. The Stage 08 HTTP suite, Stage 07 permission regressions and the same-origin browser sign-in test passed before the local migration. The rebuilt local stack passed three Playwright regressions covering the map, Swagger and PDF. Stage 08 is ready for owner review.
+
+Mustafa authorized Stage 09.

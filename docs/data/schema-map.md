@@ -94,3 +94,9 @@ Account creation, activation changes and password changes have a restricted audi
 catalog.feature_read provides a common read projection across the five source tables. Access queries join the registry and active grants. The geometry columns retain EPSG:22992 and use spatial indexes for bounds queries. The application account reads the view. The migration does not grant mutation privileges on source features.
 
 records.sheet_imports stores the import UUID, submitting account, layer/scope, filename, worksheet, chosen matching columns, row count and timestamp. A composite FK references the catalog field. records.staged_sheet_rows keeps the original keyed cell values and separate matching value, keyed by import and row number. The import and row writes commit together. Only the owner with a current scoped edit grant may preview the import. Candidate counts and IDs use the current View grant in the same scope. Confirmed links use the existing records.feature_sheet_rows table.
+
+## Stage 09 feature document API
+
+The partial index docs.document_versions_initial_upload_idx covers uploader and upload key for version 1. The initial upload lookup also checks the feature link. A transaction-scoped advisory lock for the feature, actor and upload key serializes retries of document creation. Appends reuse the existing document row lock and unique upload key on each document. No attachment tables or source fields are duplicated.
+
+The API role can insert feature documents, links and versions and advance the version counter. Listing reads the metadata projection and the registry. Download and preview select bytes using the feature link, the requested version and the current View grant in the same query. Archiving a feature hides its attachments at the API while retaining their links and stored versions.

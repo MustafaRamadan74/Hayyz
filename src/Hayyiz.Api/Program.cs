@@ -1,5 +1,6 @@
 using System.Threading.RateLimiting;
 using System.Net;
+using Hayyiz.Api.Controllers;
 using Hayyiz.Api.Security;
 using Hayyiz.Data;
 using Microsoft.AspNetCore.Authentication;
@@ -39,6 +40,12 @@ builder.Services.AddScoped<AccessCatalog>();
 builder.Services.AddScoped<LocalSessions>();
 builder.Services.AddScoped<AccountChanges>();
 builder.Services.AddScoped<ParcelReads>();
+builder.Services.AddScoped<DocumentStore>();
+builder.Services.AddScoped<FeatureDocumentUploadAccess>();
+var attachmentBytes = builder.Configuration.GetValue("Hayyiz:AttachmentMaxBytes", AttachmentLimits.DefaultFileBytes);
+if (attachmentBytes is < 1 or > AttachmentLimits.DefaultFileBytes)
+    throw new InvalidOperationException("Hayyiz:AttachmentMaxBytes must be between 1 and 26214400.");
+builder.Services.AddSingleton(new AttachmentLimits(attachmentBytes));
 builder.Services.AddScoped<SheetStaging>();
 builder.Services.AddHttpClient("parcel-pdf", client =>
 {

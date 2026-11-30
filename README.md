@@ -122,6 +122,14 @@ Use `GET /api/v1/exports?featureId={uuid}&format=pdf|csv|geojson` for downloads.
 
 Stage a UTF-8 CSV or XLSX via multipart `POST /api/v1/sheets/staging` with a CSRF header and the fields `File`, `LayerId`, `ScopeId`, `SourceKey`, `CandidateField` and optional `Worksheet`. The response identifies a paginated review under `/api/v1/sheets/staging/{id}`. The API keeps original row values and shows candidates visible in the chosen scope. These staged matches await review. Development fixtures are in src/Hayyiz.Seed/Samples. Run `./scripts/Verify-Stage08.ps1 -InstallDevelopment` for the acceptance suite.
 
+## Feature documents
+
+Use `/api/v1/features/{featureId}/documents` to list the latest metadata for each document. Under that base, `GET /{documentId}/versions` lists the version history newest first, and `GET /{documentId}/versions/{version}` returns one version's metadata. Both collections accept `page` and `pageSize`. Add `/preview` or `/download` to the version URL for inline viewing or saving the original bytes.
+
+Send a multipart `POST` to the documents collection with `file`, `title` and an optional `documentDate` (ISO date). Send `file` and optional `documentDate` to `/{documentId}/versions` to append. Send the session's `X-CSRF-Token` and a non-empty UUID in `Idempotency-Key`. Reuse that key for an identical retry to receive the same version and metadata. Reusing a key with different inputs returns 409. The API checks the extension against the file signature and supports PDF, JPEG and PNG. The file ceiling is 25 MiB by default. The API environment can set a lower limit in bytes using `Hayyiz__AttachmentMaxBytes`.
+
+Run `./scripts/Verify-Stage09.ps1 -InstallDevelopment` to check the document API with disposable data before updating the local stack.
+
 ## Project directories
 
 | Location | Responsibility |
