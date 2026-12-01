@@ -1,6 +1,8 @@
 # Hayyiz
 
-Local Web GIS for land and asset records. Stage 01 provides a service health check, controller-generated OpenAPI and a spatial reference page. The displayed rectangle is a diagnostic feature computed by PostGIS in Egypt 1907 / Red Belt (EPSG:22992).
+Local Web GIS for scoped land and asset records. Hayyiz includes parcel files, reviewed GIS edits, sheet reconciliation, Shapefile publication, CAD tracing, staff messages and a local PostGIS map in Egypt 1907 / Red Belt (EPSG:22992).
+
+Start with the [local runbook](docs/local-runbook.md) for setup, accounts and backups. The [release acceptance report](docs/phase-20.md) records the workflow coverage and operating limits.
 
 ## Start on Windows
 
@@ -82,13 +84,13 @@ Use `--namespace` with the same permanent dataset name on each preview, review o
 
 `./scripts/Verify-Stage04.ps1` creates a disposable PostGIS database, runs the EF migrations and verifies Identity and publication against it. Add `-InstallDevelopment` to apply successful migrations to the local development database and run the browser regression suite.
 
-In pgAdmin, open `hayyiz → Schemas → auth → Tables → roles` for the four built-in roles. The `review` schema contains the request, item, base version and lineage tables. The `audit.events` table records attributed changes. The application review screens and login endpoints are scheduled in the implementation playbook.
+In pgAdmin, open `hayyiz → Schemas → auth → Tables → roles` for the four built-in roles. The `review` schema contains the request, item, base version and lineage tables. The `audit.events` table records attributed changes. Staff sign in through the web workspace and reviewers open scoped requests from the Review role.
 
 ## Document, staging and chat storage
 
 `./scripts/Verify-Stage05.ps1 -InstallDevelopment` verifies original attachment bytes, metadata, concurrent versions and conversation membership. It restarts only the dedicated test PostgreSQL service to verify staging recovery. The switch applies verified migrations to the local development database and runs the browser regressions.
 
-Use pgAdmin to inspect `docs.document_version_metadata`, `imports.jobs`, `imports.staged_features` and `chat.members`. The storage schema is ready for the upload and chat endpoints in the implementation playbook.
+Use pgAdmin to inspect `docs.document_version_metadata`, `imports.jobs`, `imports.staged_features` and `chat.members`. Staff can open Messages from each workspace. Document downloads, chat attachments and links to parcel documents check the applicable permission.
 
 ## Development accounts and fixtures
 
@@ -162,7 +164,7 @@ Run `./scripts/Verify-Stage12.ps1 -InstallDevelopment` to exercise the role rout
 
 ## Office parcel workbench
 
-In the Office workspace, search parcel number, project or district across the accessible scope. Selecting a result opens its approved details and zooms to its geometry, even if the parcel was outside the map view. The map requests visible data by extent and provides local grid, layer visibility, opacity, zoom, fit and measurement controls. It uses EPSG:22992 and does not load an external basemap.
+In the Office workspace, search parcel number, project or district across the accessible scope. Selecting a result opens its approved details and zooms to its geometry, even if the parcel was outside the map view. The map uses scoped MVT for overviews and BBOX for detailed views in EPSG:22992. It provides a local grid, layer visibility, opacity, zoom, fit and measurement controls.
 
 The parcel file has Attributes, Documents, Sheets and History tabs. Clerks with the upload grant can attach PDFs or images and add a version to an existing document. Each version has its own preview and download. The export controls open the parcel PDF and offer CSV and GeoJSON downloads. The History tab lists published versions without exposing draft contents.
 

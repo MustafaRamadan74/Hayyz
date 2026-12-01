@@ -27,4 +27,4 @@ The stress browser checks passed for two scope-isolated tile payloads and a deni
 
 The optimized Compose build applied the migration to the local development database. Health and sign-in returned HTTP 200. Seven built-site checks passed, covering Office MVT, detailed Editor reads, bundle loading, chat, Office layer controls, Shapefile access, the PostGIS reference and PDF output. Chromium Resource Timing recorded 244,749 transferred JavaScript bytes over 11 requests on sign-in, 65,095 additional bytes over six requests during navigation to the detailed Office map, and another 20,331 bytes in one JavaScript request at the first MVT zoom. These numbers describe a single local browser run. Raw measurements are in `.local/stage19-review/bundles.json`.
 
-Owner review pending.
+Mustafa authorized Stage 20.

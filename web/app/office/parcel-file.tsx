@@ -21,6 +21,7 @@ function Exports({ featureId }: { featureId: string }) {
   const [error, setError] = useState(false);
   const request = useRef<AbortController | null>(null);
   const base = "/api/v1/exports?featureId=" + featureId + "&format=";
+  const pdfPath = base + "pdf&lang=" + locale;
   useEffect(() => () => { request.current?.abort(); }, []);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
 
@@ -30,7 +31,7 @@ function Exports({ featureId }: { featureId: string }) {
     setError(false);
     setPending(true);
     try {
-      const response = await fetch(base + "pdf", { cache: "no-store", signal: controller.signal });
+      const response = await fetch(pdfPath, { cache: "no-store", signal: controller.signal });
       if (!response.ok || !response.headers.get("content-type")?.includes("application/pdf")) throw new Error();
       const content = await response.blob();
       if (!controller.signal.aborted) setUrl(URL.createObjectURL(content));
@@ -46,7 +47,7 @@ function Exports({ featureId }: { featureId: string }) {
       <Icon name="file" />{pending ? labels.rendering : labels.pdf}</button>
     <details className="export-options">
       <summary className="ui-button secondary"><Icon name="download" />{labels.exportOptions}</summary>
-      <div><a href={base + "pdf"} download>{labels.downloadPdf}</a>
+      <div><a href={pdfPath} download>{labels.downloadPdf}</a>
         <a href={base + "csv"} download>{labels.csv}</a><a href={base + "geojson"} download>{labels.geojson}</a></div>
     </details>
     {error && <p className="inline-status" role="alert">{labels.exportError}</p>}

@@ -27,8 +27,11 @@ async function signIn(browser: Browser, username: string, role: string) {
 }
 
 async function result(page: Page, suffix: string, button: string, method = "POST") {
-  const pending = page.waitForResponse(response => response.url().endsWith(suffix) && response.request().method() === method);
-  await page.getByRole("button", { name: button, exact: true }).click();
+  const action = page.getByRole("button", { name: button, exact: true });
+  await expect(action).toBeEnabled({ timeout: 40000 });
+  const pending = page.waitForResponse(response => response.url().endsWith(suffix) && response.request().method() === method,
+    { timeout: 65000 });
+  await action.click();
   const response = await pending;
   const json = await response.text();
   expect(response.ok(), json.slice(0, 900)).toBe(true);

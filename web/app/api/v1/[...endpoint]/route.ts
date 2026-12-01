@@ -27,7 +27,7 @@ async function proxy(request: NextRequest, { params }: ProxyContext) {
   try {
     const upstream = await fetch(target, options);
     const output = new Headers({ "cache-control": "no-store" });
-    for (const name of ["content-type", "content-disposition", "x-content-type-options", "retry-after", "server-timing"]) {
+    for (const name of ["content-type", "content-language", "content-disposition", "x-content-type-options", "retry-after", "server-timing"]) {
       const value = upstream.headers.get(name);
       if (value) output.set(name, value);
     }

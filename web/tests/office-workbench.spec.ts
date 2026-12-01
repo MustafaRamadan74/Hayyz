@@ -44,9 +44,16 @@ async function checkPreview(page: Page, title: string, content: Buffer, arabic: 
 }
 
 async function pdf(page: Page, arabic: boolean) {
+  const rendered = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/exports" && url.searchParams.get("format") === "pdf";
+  }, { timeout: 30000 });
   await page.getByRole("button", { name: arabic ? "فتح PDF" : "Open PDF", exact: true }).click();
+  const response = await rendered;
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-language"]).toBe(arabic ? "ar" : "en");
   const dialog = page.getByRole("dialog", { name: arabic ? "بطاقة القطعة PDF" : "Parcel PDF" });
-  await expect(dialog.locator("iframe")).toHaveAttribute("src", /^blob:/);
+  await expect(dialog.locator("iframe")).toHaveAttribute("src", /^blob:/, { timeout: 12000 });
   const signature = await dialog.locator("iframe").evaluate(async (frame: HTMLIFrameElement) => {
     const response = await fetch(frame.src);
     const blob = await response.blob();

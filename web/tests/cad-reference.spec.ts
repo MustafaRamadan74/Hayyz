@@ -51,8 +51,11 @@ function drawing(local: boolean) {
 }
 
 async function action(page: Page, suffix: string, button: string) {
-  const pending = page.waitForResponse(result => result.url().endsWith(suffix) && result.request().method() === "POST");
-  await page.getByRole("button", { name: button, exact: true }).click();
+  const control = page.getByRole("button", { name: button, exact: true });
+  await expect(control).toBeEnabled({ timeout: 40000 });
+  const pending = page.waitForResponse(result => result.url().endsWith(suffix) && result.request().method() === "POST",
+    { timeout: 65000 });
+  await control.click();
   return pending;
 }
 

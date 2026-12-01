@@ -16,7 +16,8 @@ namespace Hayyiz.Api.Controllers;
 public sealed class ExportsController(ParcelReads parcels, IAuthorizationService authorization, IHttpClientFactory clients) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> Export([FromQuery] Guid featureId, [FromQuery] string format, CancellationToken token)
+    public async Task<IActionResult> Export([FromQuery] Guid featureId, [FromQuery] string format,
+        [FromQuery] string? lang, CancellationToken token)
     {
         if (format is not ("csv" or "pdf" or "geojson")) return BadRequest(new { message = "Select csv, pdf or geojson." });
         var resource = new FeatureResource(featureId);
@@ -46,9 +47,11 @@ public sealed class ExportsController(ParcelReads parcels, IAuthorizationService
                 {
                     var printer = clients.CreateClient("parcel-pdf");
                     if (printer.BaseAddress is null) return StatusCode(503);
-                    using var content = new StringContent(Html(fields), Encoding.UTF8, "text/html");
+                    var arabic = lang == "ar";
+                    using var content = new StringContent(Html(arabic ? Summary(card, true) : fields, arabic), Encoding.UTF8, "text/html");
                     using var response = await printer.PostAsync("/render", content, token);
                     if (response.StatusCode != HttpStatusCode.OK) return StatusCode(503);
+                    Response.Headers.ContentLanguage = arabic ? "ar" : "en";
                     return File(await response.Content.ReadAsByteArrayAsync(token), "application/pdf", "parcel.pdf");
                 }
                 catch (HttpRequestException) { return StatusCode(503); }
@@ -56,16 +59,16 @@ public sealed class ExportsController(ParcelReads parcels, IAuthorizationService
         }
     }
 
-    private static (string Key, string Label, string Value)[] Summary(FeatureCard card) =>
+    private static (string Key, string Label, string Value)[] Summary(FeatureCard card, bool arabic = false) =>
     [
-        ("parcel_number", "Parcel or feature", card.Label),
-        ("district", "District", card.District ?? ""),
-        ("project", "Project", card.Project ?? ""),
-        ("developer", "Developer", Attribute(card, "developer_name")),
-        ("sheet_reference", "Sheet reference", Attribute(card, "ID_sheets")),
-        ("layer", "Layer", card.LayerId),
-        ("source_objectid", "Source OBJECTID", Attribute(card, "OBJECTID")),
-        ("business_id", "Business ID", Attribute(card, "id"))
+        ("parcel_number", arabic ? "القطعة أو العنصر" : "Parcel or feature", card.Label),
+        ("district", arabic ? "الحي" : "District", card.District ?? ""),
+        ("project", arabic ? "المشروع" : "Project", card.Project ?? ""),
+        ("developer", arabic ? "المطور" : "Developer", Attribute(card, "developer_name")),
+        ("sheet_reference", arabic ? "مرجع الشيت" : "Sheet reference", Attribute(card, "ID_sheets")),
+        ("layer", arabic ? "الطبقة" : "Layer", card.LayerId),
+        ("source_objectid", arabic ? "معرّف العنصر في المصدر" : "Source OBJECTID", Attribute(card, "OBJECTID")),
+        ("business_id", arabic ? "المعرّف الإداري" : "Business ID", Attribute(card, "id"))
     ];
 
     private static string Attribute(FeatureCard card, string name) =>
@@ -81,10 +84,10 @@ public sealed class ExportsController(ParcelReads parcels, IAuthorizationService
         return "\"" + value.Replace("\"", "\"\"") + "\"";
     }
 
-    private static string Html((string Key, string Label, string Value)[] fields)
+    private static string Html((string Key, string Label, string Value)[] fields, bool arabic)
     {
-        var html = new StringBuilder("""
-            <!doctype html><html lang="en"><head><meta charset="utf-8">
+        var html = new StringBuilder($$"""
+            <!doctype html><html lang="{{(arabic ? "ar" : "en")}}" dir="{{(arabic ? "rtl" : "ltr")}}"><head><meta charset="utf-8">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
             <style>
             @page { size: A4; margin: 20mm; }
@@ -93,10 +96,10 @@ public sealed class ExportsController(ParcelReads parcels, IAuthorizationService
             h1 { font-size:28pt; margin:6px 0 0; }
             table { border-collapse:collapse; width:100%; }
             th, td { padding:12px 10px; border-bottom:1px solid #cad6d0; vertical-align:top; overflow-wrap:anywhere; }
-            th { width:29%; text-align:left; color:#315a47; font-size:10pt; }
+            th { width:29%; text-align:start; color:#315a47; font-size:10pt; }
             td { text-align:start; white-space:pre-wrap; unicode-bidi:isolate; }
             tr { break-inside:avoid; }
-            </style></head><body><header>Hayyiz<h1>Parcel card</h1></header><table>
+            </style></head><body><header>{{(arabic ? "حيّز" : "Hayyiz")}}<h1>{{(arabic ? "بطاقة القطعة" : "Parcel card")}}</h1></header><table>
             """);
         foreach (var (_, label, value) in fields)
         {
