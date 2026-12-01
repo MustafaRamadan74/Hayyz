@@ -2,13 +2,13 @@ import GeoJSON from "ol/format/GeoJSON";
 import WKB from "ol/format/WKB";
 import WKT from "ol/format/WKT";
 import type { FeatureDetails } from "../office/types";
-import type { ParcelGeometry, Profile, ReviewSummary } from "../lib/workspace";
-import { sessionPost } from "../lib/session-client";
+import type { ParcelGeometry, Profile } from "../lib/workspace";
+import type { ReviewRecord, ReviewSummary } from "../review/model";
+export { managedFields } from "../lib/workspace";
+export { sessionWrite as write } from "../lib/session-client";
 
 export const operations = ["attributes", "vertices", "reshape", "replace", "move", "rotate", "split",
   "merge", "shared", "draw", "archive", "multipart", "holes"] as const;
-export const managedFields = new Set(["OBJECTID", "Shape", "geom_Area", "geom_Length", "Shape_Area", "Shape_Length",
-  "ID_sheets", "id", "feature_id", "layer_id"]);
 export type Operation = typeof operations[number];
 export type Values = Record<string, unknown>;
 type Source = { featureId: string; baseVersion: number };
@@ -22,11 +22,12 @@ export type Command = {
   geometryWkt?: string; toolWkt?: string; basisWkt?: string; pathToReplace?: string; part?: number;
   toleranceMetres?: number; deltaX?: number; deltaY?: number; angleDegrees?: number; pivotX?: number;
   pivotY?: number; attributes?: Values; resultAttributes?: Values[];
+  supersedesRequestId?: string;
   vertex?: { part: number; ring: number; index: number; action: string; x?: number; y?: number;
     snapTo?: { referenceFeatureId: string; expectedVersion: number; mode: SnapMode; toleranceMetres: number } };
 };
 
-export type Boundary = { commands: [Command, Command]; confirmed: boolean };
+export type Boundary = { commands: [Command, Command]; confirmed: boolean; supersedesRequestId?: string };
 export type Edit = { command: Command } | { boundary: Boundary };
 type Shape = {
   featureId: string | null; suggestedBusinessId?: string | null; geometryWkt: string | null;
@@ -38,15 +39,8 @@ export type Preview = {
   canCreateDraft: boolean;
 };
 
-type Item = {
-  featureId: string | null; operation: string; layerId: string; baseVersion: number | null; stale: boolean;
-  geometryChanged: boolean; sheetLinksChanged: boolean; changedAttributes: string[];
-  base: { attributes: Values; geometryEwkbHex: string | null } | null;
-  proposed: { attributes: Values; geometryEwkbHex: string | null };
-};
-export type DraftSummary = ReviewSummary & { proposerId: string; revision: number; scopeId: string };
-export type Draft = DraftSummary & {
-  items: Item[];
+export type DraftSummary = ReviewSummary;
+export type Draft = Omit<ReviewRecord, "spatialDecision"> & {
   spatialDecision: { details: Partial<Preview> & { command?: Command; boundary?: Boundary;
     results?: Pick<Shape, "featureId" | "areaSquareMetres" | "suggestedBusinessId">[] } } | null;
 };
@@ -63,7 +57,7 @@ export function restore(draft: Draft, sources: FeatureDetails[]): Snapshot {
     const item = draft.items.find(candidate => candidate.featureId === id);
     const source = sources.find(candidate => candidate.featureId === id);
     if (!item?.base || !item.baseVersion) return source ? [source] : [];
-    const attributes = item.base.attributes;
+    const attributes = item.base.attributes ?? {};
     const shape = item.base.geometryEwkbHex && wkb.readGeometry(item.base.geometryEwkbHex);
     const geometry = shape ? geojson.writeGeometryObject(shape) as ParcelGeometry : null;
     return [{ featureId: id, layerId: item.layerId, version: item.baseVersion, srid: source?.srid ?? 22992,
@@ -75,20 +69,20 @@ export function restore(draft: Draft, sources: FeatureDetails[]): Snapshot {
     const geometry = item.proposed.geometryEwkbHex ? wkb.readGeometry(item.proposed.geometryEwkbHex) : null;
     const metrics = details?.results?.find(result => item.featureId && result.featureId === item.featureId);
     const shape = geometry && geojson.writeGeometryObject(geometry) as ParcelGeometry;
-    return { featureId: item.featureId, attributes: item.proposed.attributes, geometry: shape,
+    return { featureId: item.featureId, attributes: item.proposed.attributes ?? {}, geometry: shape,
       geometryWkt: geometry && wkt.writeGeometry(geometry), areaSquareMetres: metrics?.areaSquareMetres ?? area(geometry) };
   });
   results.sort((a, b) => base.findIndex(source => source.featureId === a.featureId)
     - base.findIndex(source => source.featureId === b.featureId));
   let edit: Edit | null = null;
-  if (details?.boundary) edit = { boundary: details.boundary };
-  else if (details?.command) edit = { command: details.command };
+  if (details?.boundary) edit = { boundary: { ...details.boundary, supersedesRequestId: undefined } };
+  else if (details?.command) edit = { command: { ...details.command, supersedesRequestId: undefined } };
   else if (!details && items.length === 1 && items[0].operation === "update"
     && !items[0].geometryChanged && !items[0].sheetLinksChanged && sources[0]) {
     const item = items[0];
     edit = { command: { operation: "attributes", layerId: item.layerId, scopeId: draft.scopeId, srid: sources[0].srid,
       sources: [{ featureId: sources[0].featureId, baseVersion: item.baseVersion! }],
-      attributes: Object.fromEntries(item.changedAttributes.map(key => [key, item.proposed.attributes[key]])) } };
+      attributes: Object.fromEntries(item.changedAttributes.map(key => [key, item.proposed.attributes?.[key]])) } };
   }
   const sourceAreas = details?.sourceAreas ?? base.map(source => area(source.geometry && geojson.readGeometry(source.geometry)));
   return { edit, sources: base, preview: {
@@ -105,14 +99,6 @@ function area(shape: ReturnType<GeoJSON["readGeometry"]> | null): number {
 
 export function scopesFor(profile: Profile, layer: string) {
   return profile.grants.filter(grant => grant.layerId === layer && grant.action === "ProposeEdit");
-}
-
-export async function write<T>(path: string, data: object, method: "POST" | "PUT" = "POST"): Promise<T> {
-  const response = await sessionPost(path, data, method);
-  if (response.status === 204) return null as T;
-  if (response.ok) return response.json() as Promise<T>;
-  const problem = await response.json().catch(() => null);
-  throw new Error(problem?.detail || problem?.title || "HTTP " + response.status);
 }
 
 export function editOrder(draft: Draft) {

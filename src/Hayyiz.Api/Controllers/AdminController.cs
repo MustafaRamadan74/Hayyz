@@ -14,6 +14,7 @@ public sealed record CreateAccountInput(
 public sealed record SetActiveInput([Required] bool? Active);
 public sealed record ResetPasswordInput([Required, StringLength(128, MinimumLength = 12)] string NewPassword);
 public sealed record SetRolesInput([Required, MinLength(1), MaxLength(4)] string[] Roles);
+public sealed record SetScopeGrantsInput([Required, MaxLength(7)] string[] Expected, [Required, MaxLength(7)] string[] Actions);
 
 [ApiController]
 [Route("api/v1/admin")]
@@ -150,6 +151,38 @@ public sealed class AdminController(UserManager<HayyizUser> users, RoleManager<I
             await changes.RemoveGrantAsync(id, layerId, scopeId, permission, token);
         await tx.CommitAsync(token);
         return NoContent();
+    }
+
+    [HttpPut("grants/{id:guid}/{layerId}/{scopeId:guid}")]
+    public async Task<IActionResult> ReplaceScopeGrants(Guid id, string layerId, Guid scopeId, SetScopeGrantsInput input,
+        CancellationToken token)
+    {
+        var expected = ParseActions(input.Expected);
+        var desired = ParseActions(input.Actions);
+        if (expected is null || desired is null) return BadRequest();
+        await using var tx = await changes.BeginAsync(Actor, token, serializeAdministration: true);
+        if (!(await authorization.AuthorizeAsync(User, new LayerScopeResource(layerId, scopeId), Manage)).Succeeded)
+            return Forbid();
+        if (id == Actor) return Conflict();
+        if (await users.FindByIdAsync(id.ToString()) is null) return NotFound();
+        var grants = await changes.ListGrantsAsync(Actor, id, token);
+        var current = grants.Where(grant => grant.LayerId == layerId && grant.ScopeId == scopeId)
+            .Select(grant => Enum.Parse<AccessAction>(grant.Action)).ToHashSet();
+        if (!current.SetEquals(expected)) return Problem(statusCode: 409, title: "The scope grants changed. Reload before saving.");
+        if (current.Contains(AccessAction.ManageUsers) != desired.Contains(AccessAction.ManageUsers)
+            && !await CanManageAccounts()) return Forbid();
+        foreach (var action in current.Except(desired)) await changes.RemoveGrantAsync(id, layerId, scopeId, action, token);
+        foreach (var action in desired.Except(current)) await changes.AddGrantAsync(Actor, id, layerId, scopeId, action, token);
+        await tx.CommitAsync(token);
+        return NoContent();
+    }
+
+    private static HashSet<AccessAction>? ParseActions(string[] names)
+    {
+        var actions = new HashSet<AccessAction>();
+        foreach (var name in names)
+            if (name is null || !AccessController.TryAction(name, out var action) || !actions.Add(action)) return null;
+        return actions;
     }
 
     private async Task<bool> CanManageAccounts() =>

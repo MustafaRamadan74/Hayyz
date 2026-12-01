@@ -39,11 +39,12 @@ function mapFeature(geometry: FeatureDetails["geometry"], id?: string) {
   return [feature];
 }
 
-export default function OfficeMap({ catalog, selected, onSelect }: {
-  catalog: WorkspaceMapCatalog; selected: FeatureDetails | undefined; onSelect: (id: string) => void;
+export default function OfficeMap({ catalog, selected, onSelect, scope }: {
+  catalog: WorkspaceMapCatalog; selected: FeatureDetails | undefined; onSelect: (id: string) => void; scope?: string;
 }) {
   const { copy, locale, theme } = usePreferences();
   const labels = officeCopy(locale);
+  const scopeQuery = scope ? "&scope=" + encodeURIComponent(scope) : "";
   const [settings, setSettings] = useState<Record<string, LayerSetting>>(() =>
     Object.fromEntries(catalog.layers.map(layer => [layer.layerId, { visible: layer.layerId === catalog.primaryLayer, opacity: 100 }])));
   const [bounds, setBounds] = useState<Bounds | null>(null);
@@ -146,7 +147,7 @@ export default function OfficeMap({ catalog, selected, onSelect }: {
     const layers = viewLayers ? viewLayers.split(",") : [];
     const timer = setTimeout(() => {
       Promise.allSettled(layers.map(id => readOffice<MapResponse>(
-        "layers/" + id + "/features?limit=500&bbox=" + bounds.join(","), controller.signal)))
+        "layers/" + id + "/features?limit=500&bbox=" + bounds.join(",") + scopeQuery, controller.signal)))
         .then(responses => {
           if (controller.signal.aborted) return;
           setLoadError(responses.some(response => response.status === "rejected"));
@@ -160,7 +161,7 @@ export default function OfficeMap({ catalog, selected, onSelect }: {
         });
     }, 120);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [bounds, catalog, viewLayers]);
+  }, [bounds, catalog, viewLayers, scopeQuery]);
 
   useEffect(() => {
     const current = state.current;
@@ -196,7 +197,8 @@ export default function OfficeMap({ catalog, selected, onSelect }: {
     setExtentError(false);
     try {
       const visible = viewLayers ? viewLayers.split(",") : [];
-      const results = await Promise.all(visible.map(id => readOffice<LayerExtent>("layers/" + id + "/extent")));
+      const results = await Promise.all(visible.map(id => readOffice<LayerExtent>("layers/" + id + "/extent"
+        + (scope ? "?scope=" + encodeURIComponent(scope) : ""))));
       const extents = results.flatMap(item => item.bounds ? [item.bounds] : []);
       const extent = extents.reduce<Bounds | null>((a, b) => !a ? b : [
         Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3]),

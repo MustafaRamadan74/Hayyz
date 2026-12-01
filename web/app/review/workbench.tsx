@@ -1,0 +1,208 @@
+
+"use client";
+
+import dynamic from "next/dynamic";
+import { useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { WorkspaceLayout } from "../workspace-view";
+import { ApiProblem, sessionWrite } from "../lib/session-client";
+import { textDirection, type Profile } from "../lib/workspace";
+import { readOffice, useOfficeRead } from "../office/data";
+import { dateLabel, OfficeValue } from "../office/presentation";
+import { usePreferences } from "../preferences";
+import { reviewCopy } from "./copy";
+import ReviewComparison from "./comparison";
+import { RequestHistory } from "./history";
+import { idLabel, requestPath, type ReviewEvidence, type ReviewItem, type ReviewRecord, type ReviewSummary, type Status } from "./model";
+import "./review.css";
+
+const ReviewMap = dynamic(() => import("./review-map"), { ssr: false });
+const empty: ReviewItem[] = [];
+const pageSize = 10;
+type Decision = "approve" | "reject";
+
+export default function ReviewWorkbench({ initialShare, initialRequest, profile }: {
+  initialShare: number; initialRequest?: string; profile: Profile;
+}) {
+  const { locale, copy } = usePreferences();
+  const labels = reviewCopy(locale);
+  const [filter, setFilter] = useState<Status | "">("submitted");
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState(initialRequest);
+  const [updated, setUpdated] = useState<ReviewRecord>();
+  const [current, setCurrent] = useState(false);
+  const [focused, setFocused] = useState<string | null>(null);
+  const [decision, setDecision] = useState<Decision>("approve");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancelDecision = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const uid = useId();
+  const queue = useOfficeRead<ReviewSummary[]>("review/requests?pageSize=" + pageSize + "&page=" + page + (filter ? "&status=" + filter : ""));
+  const details = useOfficeRead<ReviewRecord>(selected ? requestPath(selected) : null);
+  const evidence = useOfficeRead<ReviewEvidence>(selected ? requestPath(selected) + "/evidence" : null);
+  const request = updated?.requestId === selected ? updated ?? details.data : details.data;
+  const mapItems = useMemo(() => focused ? request?.items.filter(item => item.itemId === focused) ?? empty : request?.items ?? empty,
+    [focused, request]);
+  const stale = request?.status === "submitted" && request.items.some(item => item.stale);
+  const canDecide = request?.status === "submitted" && request.proposerId !== profile.id
+    && request.items.every(item => profile.grants.some(grant => grant.action === "Review" && grant.scopeId === request.scopeId
+      && grant.layerId === item.layerId));
+  const scopeLabel = (scopeId: string) => profile.grants.find(grant => grant.scopeId === scopeId)?.scopeCode ?? idLabel(scopeId);
+
+  function open(id: string) {
+    setSelected(id);
+    setUpdated(undefined);
+    setCurrent(false);
+    setFocused(null);
+    setError("");
+    setNotice("");
+    const url = new URL(location.href);
+    url.searchParams.set("request", id);
+    history.replaceState(null, "", url);
+  }
+
+  function confirm(action: Decision) {
+    setDecision(action);
+    setReason("");
+    setError("");
+    dialog.current?.showModal();
+    cancelDecision.current?.focus();
+  }
+
+  async function refreshComparison() {
+    if (!selected || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const actual = await readOffice<ReviewRecord>(requestPath(selected));
+      setUpdated(actual);
+      setCurrent(true);
+      evidence.retry();
+    } catch { setError(labels.unavailable); }
+    finally { pending.current = false; setBusy(false); }
+  }
+
+  async function decide(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!request || !canDecide || pending.current) return;
+    if (!reason.trim()) { setError(labels.reasonNeeded); return; }
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const actual = await sessionWrite<ReviewRecord>(requestPath(request.requestId) + "/" + decision, { reason: reason.trim() });
+      setUpdated(actual);
+      setCurrent(false);
+      setNotice(labels.saved);
+      queue.retry();
+      evidence.retry();
+      dialog.current?.close();
+      heading.current?.focus();
+    } catch (problem) {
+      if (problem instanceof ApiProblem && problem.status === 409) {
+        if (problem.current) setUpdated(problem.current as ReviewRecord);
+        setCurrent(true);
+        dialog.current?.close();
+        heading.current?.focus();
+        queue.retry();
+      }
+      setError(problem instanceof Error ? problem.message : labels.unavailable);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const panel = <div className="pane-inner review-panel">
+    <section aria-labelledby={uid + "-queue"} className="review-queue-panel">
+      <div className="review-row"><h2 id={uid + "-queue"}>{copy.reviewQueue}</h2>
+        <label>{labels.statusFilter}<select value={filter} disabled={busy} onChange={event => {
+          setFilter(event.target.value as Status | ""); setPage(1);
+        }}>
+          <option value="submitted">{labels.submitted}</option><option value="approved">{labels.approved}</option>
+          <option value="rejected">{labels.rejected}</option><option value="draft">{labels.draft}</option>
+          <option value="">{labels.all}</option>
+        </select></label>
+        <button type="button" className="ui-button secondary" disabled={busy || queue.pending}
+          onClick={queue.retry}>{copy.refresh}</button>
+      </div>
+      {queue.pending && <p role="status">{copy.loading}</p>}
+      {queue.error && <p role="alert">{copy.unavailable} <button className="ui-button secondary" onClick={queue.retry}>{copy.refresh}</button></p>}
+      {queue.data && !queue.data.length && <p className="review-subtle">{copy.noReviews}</p>}
+      <ul className="review-queue">
+        {queue.data?.map(item => <li key={item.requestId}>
+          <button type="button" aria-pressed={selected === item.requestId} disabled={busy}
+            onClick={() => open(item.requestId)}>
+            <strong><bdi dir="ltr" className="technical">{idLabel(item.requestId)}</bdi></strong>
+            <span>{labels.scope} <OfficeValue value={scopeLabel(item.scopeId)} /></span>
+            <time dateTime={item.submittedAt ?? item.createdAt}>{dateLabel(item.submittedAt ?? item.createdAt, locale, true)}</time>
+            <span className="review-badge">{labels[item.status]}</span>
+          </button>
+        </li>)}
+      </ul>
+      {(page > 1 || (queue.data?.length ?? 0) === pageSize) && <div className="review-row">
+        <button className="ui-button secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>{labels.previous}</button>
+        <bdi dir="ltr">{page}</bdi>
+        <button className="ui-button secondary" disabled={(queue.data?.length ?? 0) < pageSize} onClick={() => setPage(page + 1)}>
+          {labels.next}</button>
+      </div>}
+    </section>
+    <section className="review-detail">
+      {!selected && <p className="review-subtle">{labels.none}</p>}
+      {details.pending && !request && <p role="status">{copy.loading}</p>}
+      {details.error && !request && <p role="alert">{labels.unavailable} <button className="ui-button secondary"
+        onClick={details.retry}>{copy.refresh}</button></p>}
+      {request && <>
+        <div className="review-row">
+          <h2 ref={heading} tabIndex={-1}>{labels.request} <bdi dir="ltr" className="technical">{idLabel(request.requestId)}</bdi></h2>
+          <span className="review-badge">{labels[request.status]}</span>
+        </div>
+        <p className="review-subtle">{labels.scope} <OfficeValue value={scopeLabel(request.scopeId)} /> ·
+          {" "}{labels.revision} <bdi dir="ltr">{request.revision}</bdi></p>
+        {stale && <div className="review-conflict" role="alert"><strong>{labels.conflict}</strong><p>{labels.conflictHint}</p></div>}
+        <div className="review-row review-comparison-actions">
+          {stale && <button type="button" className="ui-button secondary" disabled={busy} aria-pressed={current}
+            onClick={() => current ? setCurrent(false) : void refreshComparison()}>{current ? labels.showBefore : labels.showCurrent}</button>}
+          {focused && <button type="button" className="ui-button secondary" onClick={() => setFocused(null)}>{labels.viewAll}</button>}
+        </div>
+        <ReviewComparison request={request} evidence={evidence.data} current={current} selected={focused}
+          focus={id => setFocused(previous => previous === id ? null : id)} />
+        {evidence.error && <p role="alert">{copy.unavailable} <button type="button" className="ui-button secondary"
+          onClick={evidence.retry}>{copy.refresh}</button></p>}
+        <RequestHistory request={request} openPrevious={open} />
+        {canDecide && <div className="review-actions">
+          <button type="button" className="ui-button primary" disabled={busy || stale} onClick={() => confirm("approve")}>{labels.approve}</button>
+          <button type="button" className="ui-button secondary" disabled={busy} onClick={() => confirm("reject")}>{labels.reject}</button>
+        </div>}
+        {request.status === "submitted" && request.proposerId === profile.id && <p className="review-subtle">{labels.own}</p>}
+        {notice && <p className="review-notice" role="status">{notice}</p>}
+        {error && <p role="alert" className="inline-status">{error}</p>}
+      </>}
+    </section>
+    <dialog ref={dialog} className="review-dialog" aria-labelledby={uid + "-decision"} onCancel={event => {
+      if (busy) event.preventDefault();
+    }}>
+      <form className="review-form" onSubmit={decide}>
+        <h3 id={uid + "-decision"}>{decision === "approve" ? labels.approve : labels.reject}</h3>
+        <p>{decision === "approve" ? labels.approveHint : labels.rejectHint}</p>
+        <label>{labels.reason}<textarea dir={textDirection(reason)} rows={3} value={reason} required maxLength={2000}
+          onChange={event => setReason(event.target.value)} /></label>
+        {error && <p role="alert">{error}</p>}
+        <div className="review-actions">
+          <button type="button" className="ui-button secondary" ref={cancelDecision} disabled={busy}
+            onClick={() => dialog.current?.close()}>{copy.close}</button>
+          <button className="ui-button primary" disabled={busy} type="submit">
+            {decision === "approve" ? labels.confirmApprove : labels.confirmReject}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  </div>;
+
+  return <WorkspaceLayout role="review" initialShare={initialShare} panel={panel} map={<ReviewMap items={mapItems} useCurrent={current} />} />;
+}

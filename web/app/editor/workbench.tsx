@@ -13,7 +13,14 @@ import { editOrder, operations, restore, scopesFor, write, type Draft, type Draf
   type Operation, type Point, type Preview, type Snap, type SnapRules, type Snapshot } from "./model";
 import ToolForm, { numberField, segment, type Fields } from "./tool-form";
 import Comparison from "./comparison";
+import SheetWorkbench from "./sheet-workbench";
+import { ApiProblem } from "../lib/session-client";
+import { reviewCopy } from "../review/copy";
+import { RequestHistory } from "../review/history";
+import ReviewComparison from "../review/comparison";
+import { idLabel, requestPath, type ReviewEvidence } from "../review/model";
 import "./editor.css";
+import "../review/review.css";
 
 const EditMap = dynamic(() => import("./edit-map"), { ssr: false });
 const StyleMap = dynamic(() => import("../workspace-map"), { ssr: false });
@@ -33,6 +40,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
 }) {
   const { locale, copy } = usePreferences();
   const labels = editorCopy(locale);
+  const workflow = reviewCopy(locale);
   const [stylePreview, setStylePreview] = useState(false);
   const [selected, setSelected] = useState<FeatureDetails[]>(noSelection);
   const [layerId, setLayerId] = useState(catalog.primaryLayer ?? "");
@@ -42,6 +50,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const [formDirty, setFormDirty] = useState(false);
   const [journal, setJournal] = useState(emptyHistory);
   const [saved, setSaved] = useState<{ request: Draft; snapshot: Snapshot }>();
+  const [correction, setCorrection] = useState<Draft>();
   const [box, setBox] = useState(false);
   const [drawing, setDrawing] = useState<SketchType | null>(null);
   const [rules, setRules] = useState<SnapRules>({});
@@ -58,7 +67,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const grants = scopesFor(profile, layerId);
   const scope = saved?.request.scopeId ?? (grants.some(item => item.scopeId === scopeId) ? scopeId : grants[0]?.scopeId ?? "");
   const isDraft = !saved || saved.request.status === "draft";
-  const stale = isDraft && saved?.request.items.some(item => item.stale);
+  const stale = (isDraft || saved?.request.status === "submitted") && saved?.request.items.some(item => item.stale);
   const dirty = formDirty || drawing !== null || current !== saved?.snapshot;
   const activeSnap = Number(tolerance) > 0 && Number(tolerance) <= 100;
   const scanLayers = Object.entries(rules).flatMap(([layerId, mode]) => mode === "off" ? [] : [{ layerId, mode }]);
@@ -67,8 +76,11 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const canSave = canEdit && current?.preview.canCreateDraft && current.edit && !formDirty && !drawing
     && (!("boundary" in current.edit) || current.edit.boundary.confirmed);
   const canSubmit = saved && isDraft && !stale && !dirty && saved.snapshot.preview.canCreateDraft;
-  const requests = useOfficeRead<DraftSummary[]>("review/requests?pageSize=100");
+  const [requestPage, setRequestPage] = useState(1);
+  const requests = useOfficeRead<DraftSummary[]>("review/requests?own=true&pageSize=15&page=" + requestPage);
   const mine = requests.data?.filter(request => request.proposerId === profile.id) ?? [];
+  const sheetRequest = saved?.request.items.some(item => item.sheetLinksChanged) ? saved.request : undefined;
+  const sheetEvidence = useOfficeRead<ReviewEvidence>(sheetRequest ? requestPath(sheetRequest.requestId) + "/evidence" : null);
 
   useEffect(() => {
     if (!dirty) return;
@@ -141,8 +153,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     });
   }, [formDirty, lockedSelection, labels, run, selected]);
 
-  const loadRequest = useCallback((id: string) => run(async () => {
-    const detail = await readOffice<Draft>("review/requests/" + id);
+  const applyRequest = useCallback(async (detail: Draft) => {
     if (detail.proposerId !== profile.id) throw new Error("This request belongs to another account.");
     const rows = await Promise.allSettled(editOrder(detail).map(featureId => readOffice<FeatureDetails>("features/" + featureId)));
     const sources = rows.flatMap(row => row.status === "fulfilled" ? [row.value] : []);
@@ -153,11 +164,16 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     setOperation(edit ? "command" in edit ? edit.command.operation : "shared" : "attributes");
     setScopeId(detail.scopeId);
     setSelected(snapshot.sources);
+    setCorrection(undefined);
     setSaved({ request: detail, snapshot });
     setJournal({ entries: [snapshot], at: 0 });
     clearInputs();
-    setRequestUrl(id);
-  }), [catalog.primaryLayer, profile.id, run]);
+    setRequestUrl(detail.requestId);
+  }, [catalog.primaryLayer, profile.id]);
+
+  const loadRequest = useCallback((id: string) => run(async () => {
+    await applyRequest(await readOffice<Draft>(requestPath(id)));
+  }), [applyRequest, run]);
 
   const mountedRequest = useRef(initialRequest);
   useEffect(() => { if (mountedRequest.current) void loadRequest(mountedRequest.current); }, [loadRequest]);
@@ -165,6 +181,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   function reset() {
     if (dirty && !window.confirm(labels.discard)) return;
     setSaved(undefined);
+    setCorrection(undefined);
     setJournal(emptyHistory);
     setOperation("attributes");
     setSelected(noSelection);
@@ -173,6 +190,34 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     setScopeId("");
     clearInputs();
     setRequestUrl();
+  }
+
+  function revise(rejected: boolean) {
+    if (!saved || (dirty && !window.confirm(labels.discard))) return;
+    const { request, snapshot } = saved;
+    void run(async () => {
+      if (rejected && !request.spatialDecision) {
+        const draft = await write<Draft>(requestPath(request.requestId) + "/revise");
+        await applyRequest(draft);
+        requests.retry();
+        setStatus(workflow.revised);
+        return;
+      }
+      const sources = await Promise.all(editOrder(request).map(id => readOffice<FeatureDetails>("features/" + id)));
+      const sameVersion = !request.items.some(item => item.stale) && sources.every(source =>
+        request.items.find(item => item.featureId === source.featureId)?.baseVersion === source.version);
+      const reuse = rejected && sameVersion && snapshot.edit && snapshot.preview.canCreateDraft;
+      clearInputs();
+      setSelected(sources);
+      setScopeId(request.scopeId);
+      setSaved(undefined);
+      setCorrection(rejected ? request : undefined);
+      const entry = snapshot.edit && "boundary" in snapshot.edit
+        ? { ...snapshot, edit: { boundary: { ...snapshot.edit.boundary, confirmed: false } } } : snapshot;
+      setJournal(reuse ? { entries: [entry], at: 0 } : emptyHistory);
+      setRequestUrl();
+      setStatus(reuse ? workflow.revised : workflow.takeCurrent);
+    });
   }
 
   function changeTool(next: Operation) {
@@ -241,11 +286,12 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     void run(async () => {
       const isBoundary = "boundary" in edit;
       const path = isBoundary ? "spatial/shared-drafts" : "spatial/drafts";
-      const payload = isBoundary ? edit.boundary : edit.command;
+      const payload = { ...(isBoundary ? edit.boundary : edit.command), supersedesRequestId: correction?.requestId };
       const request = saved
         ? await write<Draft>(path + "/" + saved.request.requestId, { ...edit, revision: saved.request.revision }, "PUT")
         : await write<Draft>(path, payload);
       setSaved({ request, snapshot: current });
+      setCorrection(undefined);
       setRequestUrl(request.requestId);
       requests.retry();
       setStatus(copy.saved);
@@ -255,7 +301,14 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   function submit() {
     if (!canSubmit) return;
     void run(async () => {
-      const request = await write<Draft>("review/requests/" + saved.request.requestId + "/submit", { revision: saved.request.revision });
+      let request: Draft;
+      try {
+        request = await write<Draft>(requestPath(saved.request.requestId) + "/submit", { revision: saved.request.revision });
+      } catch (problem) {
+        if (problem instanceof ApiProblem && problem.status === 409 && problem.current)
+          setSaved({ ...saved, request: problem.current as Draft });
+        throw problem;
+      }
       setSaved({ ...saved, request });
       requests.retry();
       setStatus(labels.sent);
@@ -370,7 +423,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
             }} snap={snap} snapTolerance={Number(tolerance)} snapEnabled={activeSnap && scanLayers.length > 0}
             blocked={blocked} onError={report} /> : isDraft && <p className="editor-note">{labels.storedOnly}</p>}
         </section>
-        {current && <Comparison snapshot={current} />}
+        {sheetRequest ? <ReviewComparison request={{ ...sheetRequest, spatialDecision: null }} evidence={sheetEvidence.data}
+          current={false} selected={null} /> : current && <Comparison snapshot={current} />}
         {current?.edit && "boundary" in current.edit && isDraft && <label className="editor-confirm">
           <input type="checkbox" checked={current.edit.boundary.confirmed} onChange={event => confirmNeighbors(event.target.checked)} />
           {labels.acknowledge}
@@ -390,8 +444,24 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
           <bdi className="technical" dir="ltr">{saved.request.requestId.slice(0, 8)}</bdi>
           {" · "}{labels.savedRevision} {saved.request.revision}{" · "}{labels[saved.request.status as "draft"] ?? saved.request.status}
         </p>}
+        {saved && <RequestHistory request={saved.request} openPrevious={id => {
+          if (!dirty || window.confirm(labels.discard)) void loadRequest(id);
+        }} />}
+        {correction && <div className="review-conflict">
+          <button type="button" className="ui-button secondary" onClick={() => {
+            if (!dirty || window.confirm(labels.discard)) void loadRequest(correction.requestId);
+          }}>{workflow.prior} <bdi dir="ltr">{idLabel(correction.requestId)}</bdi></button>
+          {correction.decisionReason && <p dir={textDirection(correction.decisionReason)}>{correction.decisionReason}</p>}
+        </div>}
+        {saved?.request.status === "rejected" && <button type="button" className="ui-button secondary"
+          onClick={() => revise(true)}>{workflow.amend}</button>}
+        {stale && <button type="button" className="ui-button secondary" onClick={() => revise(false)}>{workflow.reopen}</button>}
         {status && <p className="editor-status" role="status">{status}</p>}
         {error && <p className="inline-status" role="alert">{error}</p>}
+        <SheetWorkbench layers={catalog.layers} profile={profile} openDraft={id => {
+          requests.retry();
+          if (!dirty || window.confirm(labels.discard)) void loadRequest(id);
+        }} />
         <details className="editor-details">
           <summary>{labels.drafts}</summary>
           {requests.error && <p role="alert">{copy.unavailable}</p>}
@@ -405,6 +475,13 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
                 onClick={() => { if (!dirty || window.confirm(labels.discard)) void loadRequest(item.requestId); }}>{labels.open}</button>
             </li>)}
           </ul>
+          {(requestPage > 1 || mine.length === 15) && <div className="editor-pages">
+            <button className="ui-button secondary" type="button" disabled={requestPage === 1}
+              onClick={() => setRequestPage(requestPage - 1)}>{workflow.previous}</button>
+            <bdi dir="ltr">{requestPage}</bdi>
+            <button className="ui-button secondary" type="button" disabled={mine.length < 15}
+              onClick={() => setRequestPage(requestPage + 1)}>{workflow.next}</button>
+          </div>}
         </details>
       </fieldset>
     </div>} />;

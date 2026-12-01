@@ -88,12 +88,13 @@ public sealed class ParcelReads(HayyizDbContext db)
             ORDER BY f.feature_id LIMIT {limit}
             """).ToListAsync(token);
 
-    public Task<double[]?> ExtentAsync(Guid actor, string layer, CancellationToken token) =>
+    public Task<double[]?> ExtentAsync(Guid actor, string layer, CancellationToken token, Guid? scope = null) =>
         db.Database.SqlQuery<double[]?>($"""
             WITH area AS (
                 SELECT ST_Extent(p.shape) AS box
                 FROM catalog.feature_read p JOIN gis.feature_registry f USING (feature_id)
                 WHERE p.layer_id={layer} AND NOT f.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
+                    AND ({scope}::uuid IS NULL OR review.can_use({actor},{scope}::uuid,p.layer_id,p.feature_id,'View'))
             )
             SELECT CASE WHEN box IS NOT NULL THEN ARRAY[ST_XMin(box),ST_YMin(box),ST_XMax(box),ST_YMax(box)] END AS "Value"
             FROM area

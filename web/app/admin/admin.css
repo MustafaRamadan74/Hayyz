@@ -1,0 +1,18 @@
+
+.admin-section { border-block-start: 1px solid var(--line); padding-block: .7rem; margin-block: .55rem; }
+.admin-section > summary { cursor: pointer; font-weight: 650; }
+.admin-section > summary + form { margin-block-start: .65rem; }
+.admin-actions { display: flex; gap: .55rem; flex-wrap: wrap; align-items: center; }
+.admin-account { color: var(--accent); background: unset; border: 0; text-align: start; padding: .32rem 0; font-weight: 670; }
+.admin-account[aria-pressed="true"] { text-decoration: underline; text-underline-offset: .25em; }
+.admin-form { max-inline-size: 30rem; }
+.admin-form button { justify-self: start; }
+.admin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem,100%),1fr)); gap: .55rem; margin-block: .5rem; }
+.admin-options { display: flex; flex-wrap: wrap; gap: .55rem 1rem; align-items: center; border: 1px solid var(--line);
+  border-radius: 7px; min-inline-size: 0; padding: .55rem; margin-block: .65rem; }
+.admin-options label { display: inline-flex; align-items: center; gap: .35rem; min-block-size: 32px; flex-wrap: wrap; }
+.admin-options legend { padding-inline: .3rem; font-weight: 650; }
+.admin-options p { flex-basis: 100%; }
+.admin-options input { accent-color: var(--accent); }
+.admin-options small { color: var(--muted); }
+.admin-options button { margin-inline-start: auto; }

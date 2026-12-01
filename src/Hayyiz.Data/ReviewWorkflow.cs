@@ -17,6 +17,7 @@ public sealed record ReviewRequestDetail(
     Guid RequestId, Guid ProposerId, Guid ScopeId, string Status, int Revision, DateTimeOffset CreatedAt,
     DateTimeOffset? SubmittedAt, Guid? SupersedesRequestId, Guid? ReviewerId, DateTimeOffset? DecidedAt,
     string? DecisionReason, JsonElement Items, JsonElement? SpatialDecision);
+public sealed record ReviewEvidence(JsonElement Documents, JsonElement SheetRows);
 
 public enum ReviewFailure { NotFound, Forbidden, Invalid, Conflict }
 
@@ -27,12 +28,15 @@ public sealed class ReviewWorkflowException(ReviewFailure failure, string messag
 
 public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publication)
 {
-    public Task<List<ReviewRequestSummary>> ListAsync(Guid actor, int page, int pageSize, CancellationToken token) =>
+    public Task<List<ReviewRequestSummary>> ListAsync(Guid actor, int page, int pageSize, CancellationToken token,
+        string? status = null, bool own = false) =>
         db.Database.SqlQuery<ReviewRequestSummary>($"""
             SELECT request_id AS "RequestId", proposer_id AS "ProposerId", scope_id AS "ScopeId",
                    status AS "Status", revision AS "Revision", created_at AS "CreatedAt",
                    submitted_at AS "SubmittedAt", supersedes_request_id AS "SupersedesRequestId"
             FROM review.change_requests r WHERE review.request_access(r.request_id,{actor})
+                AND ({status}::text IS NULL OR r.status={status})
+                AND (NOT {own} OR r.proposer_id={actor})
             ORDER BY created_at DESC, request_id DESC LIMIT {pageSize} OFFSET {(page - 1) * pageSize}
             """).ToListAsync(token);
 
@@ -47,14 +51,44 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
             FROM review.change_requests r WHERE r.request_id={id} AND review.request_access(r.request_id,{actor})
             """).SingleOrDefaultAsync(token);
 
+    public Task<ReviewEvidence?> EvidenceAsync(Guid id, Guid actor, CancellationToken token) =>
+        db.Database.SqlQuery<ReviewEvidence>($"""
+            SELECT coalesce((
+                SELECT jsonb_agg(jsonb_build_object('featureId',v.feature_id,'documentId',v.document_id,
+                    'title',v.title,'versionNo',v.version_no,'filename',v.original_filename)
+                    ORDER BY v.feature_id,v.title,v.document_id)
+                FROM review.change_items i JOIN docs.feature_document_versions v USING (feature_id)
+                JOIN docs.documents d ON d.document_id=v.document_id
+                WHERE i.request_id=r.request_id AND v.version_no=d.last_version
+            ),'[]'::jsonb) AS "Documents",
+            coalesce((
+                SELECT jsonb_agg(jsonb_build_object('sheetRowId',s.sheet_row_id,'sheetName',sheet.name,
+                    'sourceRowKey',s.source_row_key,'values',s.values_json) ORDER BY sheet.name,s.source_row_key,s.sheet_row_id)
+                FROM records.sheet_rows s JOIN records.sheets sheet USING (sheet_id)
+                WHERE s.sheet_row_id IN (
+                    SELECT unnest(coalesce(i.proposed_sheet_row_ids,ARRAY[]::uuid[]) || coalesce(b.sheet_row_ids,ARRAY[]::uuid[]) ||
+                        review.feature_sheet_ids(i.feature_id))
+                    FROM review.change_items i LEFT JOIN review.base_versions b USING (item_id)
+                    WHERE i.request_id=r.request_id
+                )
+            ),'[]'::jsonb) AS "SheetRows"
+            FROM review.change_requests r WHERE r.request_id={id} AND review.request_access(r.request_id,{actor})
+            """).SingleOrDefaultAsync(token);
+
     public async Task<Guid> CreateAsync(Guid actor, Guid scope, ReviewDraftItem[] items, CancellationToken token)
     {
-        ValidateItems(items);
         await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var id = await CreateInTransactionAsync(actor, scope, items, token);
+        await transaction.CommitAsync(token);
+        return id;
+    }
+
+    internal async Task<Guid> CreateInTransactionAsync(Guid actor, Guid scope, ReviewDraftItem[] items, CancellationToken token)
+    {
+        ValidateItems(items);
         await SetActorAsync(actor, token);
         var id = await InsertDraftAsync(actor, scope, null, token);
         await SaveItemsAsync(id, actor, scope, items, token);
-        await transaction.CommitAsync(token);
         return id;
     }
 
@@ -155,7 +189,7 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
         await transaction.CommitAsync(token);
     }
 
-    public async Task ApproveAsync(Guid id, Guid actor, CancellationToken token)
+    public async Task ApproveAsync(Guid id, Guid actor, CancellationToken token, string? decisionReason = null)
     {
         var request = await ReadAsync(id, actor, token) ?? throw Missing();
         if (request.ProposerId == actor) throw Forbidden("A proposer cannot approve their own request.");
@@ -166,7 +200,7 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
             await publication.PublishAsync(id, actor, async (context, target, cancellation) =>
             {
                 await context.Database.ExecuteSqlAsync($"SELECT review.apply_feature_changes({target},{actor})", cancellation);
-            }, token);
+            }, token, decisionReason);
         }
         catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.SerializationFailure
             or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.CheckViolation)

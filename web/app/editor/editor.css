@@ -63,6 +63,10 @@
 .editor-fieldset .editor-confirm { display: flex; align-items: start; gap: .47rem; }
 .editor-confirm input { accent-color: var(--accent); margin-block-start: .27rem; inline-size: 17px; block-size: 17px; }
 .editor-panel .ui-button { min-block-size: 38px; }
+.sheet-candidates { border: 1px solid var(--line); border-radius: 7px; padding: .45rem; margin-block: .6rem; min-inline-size: 0; }
+.editor-fieldset .sheet-candidate { display: flex; flex-wrap: wrap; gap: .35rem; padding: .4rem 0; align-items: center; }
+.sheet-candidate :is(input, .technical) { color: var(--muted); }
+.sheet-workbench .editor-pages { margin-block: .55rem; }
 
 @media (max-width: 880px) {
   .editor-map-options .ui-button, .editor-panel .ui-button { min-block-size: 44px; }

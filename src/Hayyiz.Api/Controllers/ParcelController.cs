@@ -29,10 +29,10 @@ public sealed class ParcelController(ParcelReads parcels) : ControllerBase
     }
 
     [HttpGet("layers/{layerId}/extent")]
-    public async Task<ActionResult<LayerExtent>> Extent(string layerId, CancellationToken token)
+    public async Task<ActionResult<LayerExtent>> Extent(string layerId, [FromQuery] Guid? scope, CancellationToken token)
     {
         var layer = (await parcels.LayersAsync(Actor, token)).FirstOrDefault(item => item.LayerId == layerId);
-        return layer is null ? NotFound() : new LayerExtent(layer.Srid, await parcels.ExtentAsync(Actor, layerId, token));
+        return layer is null ? NotFound() : new LayerExtent(layer.Srid, await parcels.ExtentAsync(Actor, layerId, token, scope));
     }
 
     [HttpGet("layers/{layerId}/features")]

@@ -1,0 +1,56 @@
+
+import type { Locale } from "../lib/workspace";
+
+const en = {
+  all: "All statuses", draft: "Draft", submitted: "Awaiting review", approved: "Approved", rejected: "Rejected",
+  statusFilter: "Request status", inspect: "Open request", request: "Change request", none: "Select a request to compare its changes.",
+  scope: "Scope", created: "Created", sent: "Submitted", decided: "Decided", revision: "Revision", prior: "Previous request",
+  history: "Request history", reason: "Decision reason", approve: "Approve request", reject: "Reject request",
+  confirmApprove: "Publish and approve", confirmReject: "Confirm rejection", decision: "Review decision",
+  approveHint: "Approval publishes every change in this request together.", rejectHint: "The proposer can use your reason to prepare a correction.",
+  conflict: "The approved version changed. Compare the current values before deciding.",
+  conflictHint: "Reject with a reason so the engineer can prepare a correction against the current version.",
+  current: "Current approved", before: "Before", proposed: "Proposed", field: "Attribute", compare: "Before and after",
+  geom: "Geometry", changed: "Geometry changed", same: "Geometry unchanged", archive: "Archive", update: "Update", create: "Create",
+  archived: "Archived", archiveProposed: "Archive proposed", newBoundary: "New boundary",
+  empty: "—", area: "Area", layer: "Layer", viewAll: "Show all changes", focusOne: "Show on map",
+  mapHint: "The map shows the geometries for the selected proposal.", noGeometry: "There is no geometry in this comparison.",
+  showCurrent: "Show current approved", showBefore: "Show original comparison", documents: "Source documents",
+  noDocuments: "No documents on the source features.", lineage: "Feature lineage", parents: "Source features", children: "New features",
+  lineageRetained: "Source documents stay with the original feature and remain available from this request.",
+  sheets: "Sheet links", row: "Sheet row", previous: "Previous page", next: "Next page",
+  unavailable: "The request could not be loaded.", saved: "Decision recorded.", own: "Another reviewer must decide this request.",
+  amend: "Correct rejected request", reopen: "Use current version", revised: "Correction draft opened.",
+  outdated: "Start with the current approved feature, then preview your correction.",
+  takeCurrent: "Current version loaded. Preview the changes you want to propose.",
+  reasonNeeded: "Enter a reason for the decision.", mapComparison: "Proposal map comparison", beforeVersion: "Base version",
+  currentVersion: "Current version", source: "Source", download: "Download", noRows: "No sheet rows",
+};
+const ar: typeof en = {
+  all: "كل الحالات", draft: "مسودة", submitted: "بانتظار المراجعة", approved: "معتمد", rejected: "مرفوض",
+  statusFilter: "حالة الطلب", inspect: "فتح الطلب", request: "طلب تغيير", none: "اختر طلبًا لمقارنة تعديلاته.",
+  scope: "النطاق", created: "الإنشاء", sent: "الإرسال", decided: "القرار", revision: "المراجعة", prior: "الطلب السابق",
+  history: "تاريخ الطلب", reason: "سبب القرار", approve: "اعتماد الطلب", reject: "رفض الطلب",
+  confirmApprove: "النشر والاعتماد", confirmReject: "تأكيد الرفض", decision: "قرار المراجعة",
+  approveHint: "ينشر الاعتماد كل تغييرات الطلب معًا.", rejectHint: "يقدر المهندس يجهّز تصحيحًا بناءً على السبب.",
+  conflict: "تغيّر الإصدار المعتمد. قارن القيم الحالية قبل اتخاذ القرار.",
+  conflictHint: "ارفض الطلب مع ذكر السبب ليجهّز المهندس تصحيحًا من الإصدار الحالي.",
+  current: "المعتمد الحالي", before: "قبل", proposed: "المقترح", field: "الصفة", compare: "قبل وبعد",
+  geom: "الحدود", changed: "تغيّرت الحدود", same: "الحدود ثابتة", archive: "أرشفة", update: "تعديل", create: "إنشاء",
+  archived: "مؤرشف", archiveProposed: "أرشفة مقترحة", newBoundary: "حدود جديدة",
+  empty: "—", area: "المساحة", layer: "الطبقة", viewAll: "عرض كل التغييرات", focusOne: "عرض على الخريطة",
+  mapHint: "تعرض الخريطة حدود التعديلات في الطلب المختار.", noGeometry: "لا توجد حدود مكانية في المقارنة.",
+  showCurrent: "عرض المعتمد الحالي", showBefore: "عرض المقارنة الأصلية", documents: "مستندات الأصل",
+  noDocuments: "لا توجد مستندات على العناصر الأصلية.", lineage: "نسب العناصر", parents: "العناصر الأصلية", children: "العناصر الجديدة",
+  lineageRetained: "تبقى المستندات مع العنصر الأصلي ويمكن الوصول إليها من خلال الطلب.",
+  sheets: "روابط الشيتات", row: "صف الشيت", previous: "الصفحة السابقة", next: "الصفحة التالية",
+  unavailable: "تعذّر تحميل الطلب.", saved: "تم تسجيل القرار.", own: "يتخذ القرار مراجع آخر.",
+  amend: "تصحيح الطلب المرفوض", reopen: "استخدم الإصدار الحالي", revised: "تم فتح مسودة التصحيح.",
+  outdated: "ابدأ من العنصر المعتمد الحالي ثم عاين التصحيح.",
+  takeCurrent: "تم تحميل الإصدار الحالي. عاين التغييرات اللي عايز تقترحها.",
+  reasonNeeded: "اكتب سبب القرار.", mapComparison: "مقارنة المقترح على الخريطة", beforeVersion: "الإصدار الأساسي",
+  currentVersion: "الإصدار الحالي", source: "الأصل", download: "تنزيل", noRows: "لا توجد صفوف شيت",
+};
+
+export const reviewCopy = (locale: Locale) => locale === "ar" ? ar : en;
+export type ReviewCopy = typeof en;

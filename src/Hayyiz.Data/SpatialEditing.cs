@@ -25,7 +25,7 @@ public sealed record SpatialCommand(
     string? CoverageWkt, JsonElement? Attributes, JsonElement[]? ResultAttributes, Guid[][]? ResultSheetRowIds,
     Guid? SupersedesRequestId, string? BasisWkt = null);
 
-public sealed record SharedBoundaryCommand(SpatialCommand[]? Commands, bool Confirmed);
+public sealed record SharedBoundaryCommand(SpatialCommand[]? Commands, bool Confirmed, Guid? SupersedesRequestId = null);
 public sealed record SpatialDraftRevision(int Revision, SpatialCommand Command);
 public sealed record SharedBoundaryRevision(int Revision, SharedBoundaryCommand Boundary);
 
@@ -98,7 +98,8 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
         var evidence = JsonSerializer.SerializeToElement(new { boundary, preview.SourceAreas,
             preview.BeforeAreaSquareMetres, preview.AfterAreaSquareMetres, preview.Messages,
             results = preview.Results.Select(result => new { result.FeatureId, result.AreaSquareMetres }) }, Json);
-        var id = await PersistAsync(actor, boundary.Commands![0].ScopeId, plan, evidence, null, requestId, revision, token);
+        var id = await PersistAsync(actor, boundary.Commands![0].ScopeId, plan, evidence, boundary.SupersedesRequestId,
+            requestId, revision, token);
         await transaction.CommitAsync(token);
         return id;
     }

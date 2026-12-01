@@ -150,7 +150,7 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
         return File(file.Content, mediaType);
     }
 
-    private static string? SafeFilename(string source)
+    internal static string? SafeFilename(string source)
     {
         var filename = Path.GetFileName(source.Replace('\\', '/')).Trim();
         return filename.Length is > 0 and <= 240 && !filename.Any(char.IsControl) ? filename : null;

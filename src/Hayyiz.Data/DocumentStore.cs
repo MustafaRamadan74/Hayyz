@@ -145,6 +145,17 @@ public sealed class DocumentStore(HayyizDbContext database)
                 AND NOT f.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
             """).SingleOrDefaultAsync(token);
 
+    public Task<DocumentContent?> ReadReviewVersionAsync(Guid requestId, Guid featureId, Guid documentId, int version,
+        Guid actor, CancellationToken token) =>
+        database.Database.SqlQuery<DocumentContent>($"""
+            SELECT v.original_filename AS "OriginalFilename", v.content_type AS "ContentType", v.content AS "Content"
+            FROM docs.document_versions v JOIN docs.feature_documents link USING (document_id)
+            JOIN review.change_items i ON i.feature_id=link.feature_id
+            WHERE i.request_id={requestId} AND link.feature_id={featureId}
+                AND v.document_id={documentId} AND v.version_no={version}
+                AND review.request_access(i.request_id,{actor})
+            """).SingleOrDefaultAsync(token);
+
     public Task<List<DocumentVersionInfo>> ListFeatureVersionsAsync(Guid featureId, Guid actor,
         CancellationToken token = default) =>
         database.Database.SqlQuery<DocumentVersionInfo>($"""

@@ -1,73 +1,14 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { usePreferences, savePreference } from "./preferences";
-import { RoleName } from "./workspace-shell";
 import { Icon } from "./icons";
 import {
-  clampShare, shareCookie, textDirection, type WorkspaceData, type WorkspaceRole,
+  clampShare, shareCookie, type WorkspaceRole,
 } from "./lib/workspace";
 
-const WorkspaceMap = dynamic(() => import("./workspace-map"), { ssr: false });
 const titleKeys = { editor: "editorTitle", office: "officeTitle", review: "reviewTitle", admin: "adminTitle" } as const;
-
-function Natural({ value }: { value: string }) {
-  return <bdi dir={textDirection(value)}>{value}</bdi>;
-}
-
-function WorkspacePanel({ role, data }: { role: WorkspaceRole; data: WorkspaceData }) {
-  const router = useRouter();
-  const { copy, locale } = usePreferences();
-  const { parcel, reviews, accounts, unavailable } = data;
-  if (unavailable) return <div className="panel-empty" role="alert"><p>{copy.unavailable}</p>
-    <button type="button" className="ui-button secondary" onClick={() => router.refresh()}>{copy.refresh}</button></div>;
-  if (role === "admin") return <section className="pane-inner">
-    <h2>{copy.registeredAccounts}</h2>
-    {accounts.length ? <ul className="workspace-list">
-      {accounts.map(account => <li key={account.id}>
-        <div><strong><Natural value={account.userName} /></strong><span className="list-detail">
-          {account.roles.map(name => <RoleName name={name} key={name} />)}
-        </span></div>
-        <span className={account.active ? "record-state active-state" : "record-state"}>{account.active ? copy.active : copy.inactive}</span>
-      </li>)}
-    </ul> : <p className="panel-empty" role="status">{copy.noAccounts}</p>}
-  </section>;
-  if (role === "review") return <section className="pane-inner">
-    <h2>{copy.reviewQueue}</h2>
-    {reviews.length ? <ul className="workspace-list">
-      {reviews.map(row => <li key={row.requestId}>
-        <div><strong className="technical"><bdi dir="ltr">{row.requestId.slice(0, 8)}</bdi></strong>
-          <time className="list-detail" dateTime={row.createdAt}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "Africa/Cairo" })
-            .format(new Date(row.createdAt))}</time></div>
-        <span className="record-state">{row.status === "approved" ? copy.approved
-          : row.status === "rejected" ? copy.rejected : row.status === "submitted" ? copy.submitted : copy.draftStatus}</span>
-      </li>)}
-    </ul> : <p className="panel-empty" role="status">{copy.noReviews}</p>}
-  </section>;
-
-  return <section className="pane-inner">
-    <h2>{copy.parcels}</h2>
-    {parcel ? <>
-      <div className="parcel-heading"><bdi dir="ltr">{parcel.label}</bdi><span className="technical"><bdi dir="ltr">EPSG:{parcel.srid}</bdi></span></div>
-      <dl className="data-list">
-        <div><dt>{copy.project}</dt><dd><Natural value={parcel.project ?? copy.emptyValue} /></dd></div>
-        <div><dt>{copy.district}</dt><dd><Natural value={parcel.district ?? copy.emptyValue} /></dd></div>
-        <div><dt>{copy.version}</dt><dd><bdi dir="ltr">{parcel.version}</bdi></dd></div>
-      </dl>
-    </> : <p className="panel-empty" role="status">{copy.noParcel}</p>}
-  </section>;
-}
-
-export default function WorkspaceView({ role, data, initialShare }: {
-  role: WorkspaceRole; data: WorkspaceData; initialShare: number;
-}) {
-  return <WorkspaceLayout role={role} initialShare={initialShare}
-    map={<WorkspaceMap features={data.features} selected={data.parcel?.featureId} />}
-    panel={<WorkspacePanel role={role} data={data} />} />;
-}
 
 export function WorkspaceLayout({ role, initialShare, map, panel }: {
   role: WorkspaceRole; initialShare: number; map: ReactNode; panel: ReactNode;

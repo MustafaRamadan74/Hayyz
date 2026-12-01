@@ -9,6 +9,8 @@ export type WorkspaceRole = keyof typeof workspaceRoles;
 export type Locale = "en" | "ar";
 export type Theme = "dark" | "light";
 export const workspaceOrder: WorkspaceRole[] = ["editor", "office", "review", "admin"];
+export const managedFields = new Set(["OBJECTID", "Shape", "geom_Area", "geom_Length", "Shape_Area", "Shape_Length",
+  "ID_sheets", "id", "feature_id", "layer_id"]);
 
 export type Profile = {
   id: string;
@@ -30,15 +32,7 @@ export type Parcel = {
 
 export type ParcelGeometry = { type: string; coordinates: unknown };
 export type ParcelMapFeature = { featureId: string; geometry: ParcelGeometry };
-export type ReviewSummary = { requestId: string; status: string; createdAt: string };
 export type AccountSummary = { id: string; userName: string; active: boolean; roles: string[] };
-export type WorkspaceData = {
-  parcel: Parcel | null;
-  features: ParcelMapFeature[];
-  reviews: ReviewSummary[];
-  accounts: AccountSummary[];
-  unavailable: boolean;
-};
 
 export const workspaceShare = (role: WorkspaceRole) => role === "editor" ? 70 : 30;
 export const shareCookie = (role: WorkspaceRole) => "hayyiz_map_" + role;

@@ -13,7 +13,8 @@ public sealed class ReviewPublication(HayyizDbContext database)
         Guid requestId,
         Guid reviewerId,
         Func<HayyizDbContext, Guid, CancellationToken, Task> applyBusinessChanges,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? decisionReason = null)
     {
         await using var transaction = await database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
@@ -39,7 +40,7 @@ public sealed class ReviewPublication(HayyizDbContext database)
                 """, cancellationToken);
             await database.Database.ExecuteSqlAsync($"""
                 UPDATE review.change_requests
-                SET status = 'approved', reviewer_id = {reviewerId}, decided_at = clock_timestamp()
+                SET status = 'approved', reviewer_id = {reviewerId}, decided_at = clock_timestamp(), decision_reason = {decisionReason}
                 WHERE request_id = {requestId}
                 """, cancellationToken);
             await transaction.CommitAsync(cancellationToken);

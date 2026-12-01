@@ -7,6 +7,20 @@ export async function sessionPost(path: string, body?: object, method: "POST" | 
   });
 }
 
+export class ApiProblem extends Error {
+  constructor(public readonly status: number, message: string, public readonly current?: unknown) { super(message); }
+}
+
+export async function sessionWrite<T>(path: string, body?: object, method: "POST" | "PUT" = "POST"): Promise<T> {
+  const response = await sessionPost(path, body, method);
+  if (response.status === 204) return null as T;
+  if (response.ok) return response.json() as Promise<T>;
+  const problem = await response.json().catch(() => null);
+  const errors = Array.isArray(problem?.errors) ? problem.errors.join(", ") : undefined;
+  throw new ApiProblem(response.status, problem?.detail || problem?.message || errors || problem?.title || "HTTP " + response.status,
+    problem?.current);
+}
+
 async function requestToken() {
   const csrf = await fetch("/api/v1/auth/csrf", { cache: "no-store" });
   if (!csrf.ok) throw new Error("Request token unavailable.");

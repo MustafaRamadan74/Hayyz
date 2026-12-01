@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Hayyiz.Api.Security;
 using Hayyiz.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Npgsql;
 
 namespace Hayyiz.Api.Controllers;
@@ -17,23 +18,39 @@ public sealed record SubmitReviewDraft([Range(1, int.MaxValue)] int Revision);
 
 /// <summary>Records the reviewer's reason for rejecting a request.</summary>
 public sealed record RejectReviewRequest([Required, StringLength(2000)] string Reason);
+public sealed record ApproveReviewRequest([StringLength(2000)] string? Reason);
 
 [ApiController]
 [Route("api/v1/review/requests")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class ReviewController(ReviewWorkflow workflow) : ControllerBase
+public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore documents) : ControllerBase
 {
     private const int DraftRequestLimit = 2 * 1024 * 1024;
     private Guid Actor => SessionAuthentication.UserId(User);
 
     [HttpGet]
     public async Task<ActionResult<List<ReviewRequestSummary>>> List([FromQuery, Range(1, 10000)] int page = 1,
-        [FromQuery, Range(1, 100)] int pageSize = 25, CancellationToken token = default) =>
-        await workflow.ListAsync(Actor, page, pageSize, token);
+        [FromQuery, Range(1, 100)] int pageSize = 25, [FromQuery] string? status = null, [FromQuery] bool own = false,
+        CancellationToken token = default) => status is null or "draft" or "submitted" or "approved" or "rejected"
+            ? await workflow.ListAsync(Actor, page, pageSize, token, status, own) : BadRequest();
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<ReviewRequestDetail>> Read(Guid id, CancellationToken token) =>
         await workflow.ReadAsync(id, Actor, token) is { } request ? request : NotFound();
+
+    [HttpGet("{id:guid}/evidence")]
+    public async Task<ActionResult<ReviewEvidence>> Evidence(Guid id, CancellationToken token) =>
+        await workflow.EvidenceAsync(id, Actor, token) is { } result ? result : NotFound();
+
+    [HttpGet("{id:guid}/documents/{featureId:guid}/{documentId:guid}/{version:int:min(1)}/download")]
+    public async Task<IActionResult> Download(Guid id, Guid featureId, Guid documentId, int version, CancellationToken token)
+    {
+        var document = await documents.ReadReviewVersionAsync(id, featureId, documentId, version, Actor, token);
+        if (document is null) return NotFound();
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return File(document.Content, "application/octet-stream",
+            FeatureDocumentsController.SafeFilename(document.OriginalFilename) ?? "document");
+    }
 
     [HttpPost]
     [RequestSizeLimit(DraftRequestLimit)]
@@ -52,8 +69,10 @@ public sealed class ReviewController(ReviewWorkflow workflow) : ControllerBase
         ChangeAsync(id, () => workflow.SubmitAsync(id, Actor, input.Revision, token), token);
 
     [HttpPost("{id:guid}/approve")]
-    public Task<IActionResult> Approve(Guid id, CancellationToken token) =>
-        ChangeAsync(id, () => workflow.ApproveAsync(id, Actor, token), token);
+    public Task<IActionResult> Approve(Guid id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ApproveReviewRequest? input, CancellationToken token) =>
+        ChangeAsync(id, () => workflow.ApproveAsync(id, Actor, token,
+            string.IsNullOrWhiteSpace(input?.Reason) ? null : input.Reason.Trim()), token);
 
     [HttpPost("{id:guid}/reject")]
     public Task<IActionResult> Reject(Guid id, RejectReviewRequest input, CancellationToken token) =>

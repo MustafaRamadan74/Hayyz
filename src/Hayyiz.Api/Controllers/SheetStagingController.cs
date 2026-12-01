@@ -13,14 +13,41 @@ public sealed record StageSheetInput(IFormFile File, [Required, StringLength(80)
     [Required, StringLength(100)] string SourceKey, [Required, StringLength(80)] string CandidateField,
     [StringLength(100)] string? Worksheet);
 public sealed record SheetPreview(SheetImport Import, IReadOnlyList<StagedSheetRow> Rows);
+public sealed record ProposeSheetLink([Range(2, int.MaxValue)] int RowNo, Guid FeatureId,
+    [Range(typeof(long), "1", "9223372036854775807")] long BaseVersion);
 
 [ApiController]
 [Route("api/v1/sheets/staging")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class SheetStagingController(ParcelReads parcels, SheetStaging staging, IAuthorizationService authorization) : ControllerBase
+public sealed class SheetStagingController(ParcelReads parcels, SheetStaging staging, IAuthorizationService authorization,
+    ReviewWorkflow review) : ControllerBase
 {
     private static readonly HashSet<string> MatchingFields = ["ID_sheets", "parcel_number", "id", "code", "name"];
     private Guid Actor => SessionAuthentication.UserId(User);
+
+    [HttpGet]
+    public async Task<ActionResult<List<SheetImport>>> List([FromQuery, Range(1, 10000)] int page = 1,
+        CancellationToken token = default) => await staging.ListAsync(Actor, page, token);
+
+    [HttpPost("{id:guid}/proposals")]
+    public async Task<IActionResult> Propose(Guid id, ProposeSheetLink selection, CancellationToken token)
+    {
+        try
+        {
+            var key = await staging.ProposeAsync(Actor, id, selection.RowNo, selection.FeatureId, selection.BaseVersion, token);
+            return CreatedAtAction(nameof(ReviewController.Read), "Review", new { id = key }, await review.ReadAsync(key, Actor, token));
+        }
+        catch (ReviewWorkflowException error)
+        {
+            return error.Failure switch
+            {
+                ReviewFailure.NotFound => NotFound(),
+                ReviewFailure.Forbidden => Forbid(),
+                ReviewFailure.Conflict => Problem(statusCode: 409, title: error.Message),
+                _ => Problem(statusCode: 400, title: error.Message)
+            };
+        }
+    }
 
     [HttpPost]
     [RequestSizeLimit(SheetFileReader.FileLimit + 65536)]
@@ -61,5 +88,13 @@ public sealed class SheetStagingController(ParcelReads parcels, SheetStaging sta
     {
         var job = await staging.FindAsync(Actor, id, token);
         return job is null ? NotFound() : new SheetPreview(job, await staging.PreviewAsync(Actor, id, page, pageSize, token));
+    }
+
+    [HttpGet("{id:guid}/rows/{rowNo:int:min(2)}/matches")]
+    public async Task<ActionResult<StagedSheetRow>> Matches(Guid id, int rowNo, [FromQuery, Range(1, 10000)] int page = 1,
+        CancellationToken token = default)
+    {
+        var matches = await staging.PreviewAsync(Actor, id, 1, 1, token, rowNo, page);
+        return matches.Count == 1 ? matches[0] : NotFound();
     }
 }
