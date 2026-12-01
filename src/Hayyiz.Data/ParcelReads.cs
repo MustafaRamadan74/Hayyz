@@ -55,13 +55,17 @@ public sealed class ParcelReads(HayyizDbContext db)
     public async Task<FeaturePage> SearchAsync(Guid actor, string query, int page, int size, CancellationToken token)
     {
         var json = await db.Database.SqlQuery<string>($"""
-            WITH visible AS MATERIALIZED (
+            WITH allowed AS MATERIALIZED (
+                SELECT layer_id,scope_id FROM auth.effective_grants WHERE user_id={actor} AND action='View'
+            ), visible AS MATERIALIZED (
                 SELECT f.feature_id,f.layer_id,coalesce(nullif(f.label,''), f."OBJECTID"::text) AS label,f.district,f.project
                 FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id)
                 CROSS JOIN (SELECT catalog.search_key({query}) AS key) q
-                WHERE NOT r.archived AND q.key <> '' AND docs.feature_has_grant(f.feature_id,{actor},'View')
-                  AND (strpos(catalog.search_key(f.label),q.key)>0 OR strpos(catalog.search_key(f.district),q.key)>0
-                    OR strpos(catalog.search_key(f.project),q.key)>0)
+                WHERE NOT r.archived AND q.key <> ''
+                  AND EXISTS (SELECT FROM auth.feature_scopes s JOIN allowed a USING (scope_id)
+                    WHERE s.feature_id=f.feature_id AND a.layer_id=f.layer_id)
+                  AND (catalog.search_key(f.label) || '|' || catalog.search_key(f.district) || '|' ||
+                        catalog.search_key(f.project)) LIKE ('%' || q.key || '%')
             ), result_page AS (
                 SELECT * FROM visible ORDER BY label,district NULLS LAST,feature_id
                 LIMIT {size} OFFSET {(page-1)*size}
@@ -79,12 +83,17 @@ public sealed class ParcelReads(HayyizDbContext db)
     public Task<List<MapFeature>> InBoundsAsync(Guid actor, string layer, MapBounds bbox, int limit, CancellationToken token,
         Guid? scope = null) =>
         db.Database.SqlQuery<MapFeature>($"""
-            WITH envelope AS (SELECT ST_MakeEnvelope({bbox.MinX},{bbox.MinY},{bbox.MaxX},{bbox.MaxY},22992) AS shape)
+            WITH envelope AS (SELECT ST_MakeEnvelope({bbox.MinX},{bbox.MinY},{bbox.MaxX},{bbox.MaxY},22992) AS shape),
+            allowed AS MATERIALIZED (
+                SELECT scope_id FROM auth.effective_grants
+                WHERE user_id={actor} AND layer_id={layer} AND action='View'
+                    AND ({scope}::uuid IS NULL OR scope_id={scope})
+            )
             SELECT f.feature_id AS "FeatureId", ST_AsGeoJSON(f.shape,17)::jsonb AS "Geometry"
             FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id) CROSS JOIN envelope b
             WHERE f.layer_id={layer} AND NOT r.archived AND f.shape && b.shape AND ST_Intersects(f.shape,b.shape)
-              AND docs.feature_has_grant(f.feature_id,{actor},'View')
-              AND ({scope}::uuid IS NULL OR review.can_use({actor},{scope}::uuid,f.layer_id,f.feature_id,'View'))
+              AND EXISTS (SELECT FROM auth.feature_scopes s JOIN allowed a USING (scope_id)
+                  WHERE s.feature_id=f.feature_id)
             ORDER BY f.feature_id LIMIT {limit}
             """).ToListAsync(token);
 

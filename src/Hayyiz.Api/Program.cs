@@ -42,6 +42,8 @@ builder.Services.AddScoped<AccessCatalog>();
 builder.Services.AddScoped<LocalSessions>();
 builder.Services.AddScoped<AccountChanges>();
 builder.Services.AddScoped<ParcelReads>();
+builder.Services.AddScoped<MapTiles>();
+builder.Services.AddSingleton<MapTileCache>();
 builder.Services.AddScoped<DocumentStore>();
 builder.Services.AddScoped<DirectMessages>();
 builder.Services.AddSignalR();

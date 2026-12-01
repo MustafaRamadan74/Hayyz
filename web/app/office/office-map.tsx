@@ -21,11 +21,13 @@ import { usePreferences } from "../preferences";
 import { officeCopy } from "./copy";
 import { readOffice } from "./data";
 import type { Bounds, FeatureDetails, LayerExtent, MapResponse, WorkspaceMapCatalog } from "./types";
+import type { overviewLayer } from "./overview-tiles";
 
 const projection = new Projection({ code: "EPSG:22992", units: "m" });
 const home: Bounds = [649945, 749945, 650165, 750095];
 const palette = ["#70c0a5", "#95a8ed", "#e5bb7a", "#c2a0d9", "#b4ce83"];
 const lightPalette = ["#216b54", "#445f9e", "#8e570d", "#784d8e", "#496c22"];
+const overviewResolution = 2;
 type Mode = "LineString" | "Polygon";
 type LayerSetting = { visible: boolean; opacity: number };
 type ParcelLayer = VectorLayer<VectorSource<Feature<Geometry>>>;
@@ -39,8 +41,16 @@ function mapFeature(geometry: FeatureDetails["geometry"], id?: string) {
   return [feature];
 }
 
-export default function OfficeMap({ catalog, selected, onSelect, scope }: {
+function parcelStyle(dark: boolean, color: string) {
+  return new Style({
+    fill: new Fill({ color: dark ? "rgba(66,115,103,.35)" : "rgba(73,122,100,.15)" }),
+    stroke: new Stroke({ color, width: 2 }), image: new Circle({ radius: 5, fill: new Fill({ color }) }),
+  });
+}
+
+export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRevision }: {
   catalog: WorkspaceMapCatalog; selected: FeatureDetails | undefined; onSelect: (id: string) => void; scope?: string;
+  onMapRevision?: (revision: string) => void;
 }) {
   const { copy, locale, theme } = usePreferences();
   const labels = officeCopy(locale);
@@ -48,6 +58,9 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
   const [settings, setSettings] = useState<Record<string, LayerSetting>>(() =>
     Object.fromEntries(catalog.layers.map(layer => [layer.layerId, { visible: layer.layerId === catalog.primaryLayer, opacity: 100 }])));
   const [bounds, setBounds] = useState<Bounds | null>(null);
+  const [overview, setOverview] = useState(false);
+  const [denseLayers, setDenseLayers] = useState<string[]>([]);
+  const [revision, setRevision] = useState<string | null>(null);
   const [coordinates, setCoordinates] = useState("");
   const [grid, setGrid] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -56,6 +69,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
   const [measured, setMeasured] = useState<{ mode: Mode; value: number } | null>(null);
   const mapTarget = useRef<HTMLDivElement>(null);
   const state = useRef<MapState | null>(null);
+  const fittedFeature = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     const target = mapTarget.current;
@@ -71,6 +85,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
     const updateBounds = () => {
       const size = map.getSize();
       if (size?.[0] && size[1]) {
+        setOverview((view.getResolution() ?? 0) >= overviewResolution);
         const updated = view.calculateExtent(size).map(value => Math.round(value * 100) / 100) as Bounds;
         setBounds(previous => previous?.every((value, index) => value === updated[index]) ? previous : updated);
       }
@@ -85,6 +100,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
       if (!event.dragging) setCoordinates(event.coordinate.map(value => value.toFixed(2)).join(" / "));
     });
     state.current = { map, layers, focus, measurements };
+    fittedFeature.current = undefined;
     let initialized = false;
     const observer = new ResizeObserver(() => {
       map.updateSize();
@@ -123,11 +139,8 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
       const layer = current.layers.get(layerId);
       const color = (style?.imported ? style.stroke : undefined) ?? (dark ? palette : lightPalette)[index % palette.length];
       const setting = settings[layerId] ?? { visible: false, opacity: 100 };
-      layer?.setStyle(new Style({
-        fill: new Fill({ color: dark ? "rgba(66,115,103,.35)" : "rgba(73,122,100,.15)" }),
-        stroke: new Stroke({ color, width: 2 }), image: new Circle({ radius: 5, fill: new Fill({ color }) }),
-      }));
-      layer?.setVisible(setting.visible);
+      layer?.setStyle(parcelStyle(dark, color));
+      layer?.setVisible(setting.visible && !overview && !denseLayers.includes(layerId));
       layer?.setOpacity(setting.opacity / 100);
     });
     current.focus.setStyle(new Style({
@@ -138,13 +151,62 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
       fill: new Fill({ color: "rgba(120,158,232,.18)" }),
       stroke: new Stroke({ color: dark ? "#a8c7ff" : "#254bb1", width: 2.5, lineDash: [6, 3] }),
     }));
-  }, [catalog, settings, theme]);
+  }, [catalog, settings, theme, overview, denseLayers]);
 
   const viewLayers = catalog.layers.filter(layer => settings[layer.layerId]?.visible).map(layer => layer.layerId).join(",");
 
   useEffect(() => {
+    const abort = new AbortController();
+    let pending = false;
+    async function load() {
+      if (pending || document.visibilityState === "hidden") return;
+      pending = true;
+      try {
+        const next = await readOffice<{ revision: string }>("map-revision", abort.signal);
+        if (!abort.signal.aborted) setRevision(next.revision);
+      } catch {
+        if (!abort.signal.aborted) setRevision(null);
+      } finally { pending = false; }
+    }
+    void load();
+    const timer = setInterval(load, 4000);
+    document.addEventListener("visibilitychange", load);
+    return () => { abort.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", load); };
+  }, []);
+
+  useEffect(() => {
+    if (revision) onMapRevision?.(revision);
+  }, [revision, onMapRevision]);
+
+  useEffect(() => {
     const current = state.current;
-    if (!bounds || !current) return;
+    if (!current || (!overview && !denseLayers.length) || !revision) return;
+    let active = true;
+    const layers: ReturnType<typeof overviewLayer>[] = [];
+    setLoadError(false);
+    void import("./overview-tiles").then(({ overviewLayer }) => {
+      if (!active) return;
+      const dark = theme === "dark";
+      catalog.layers.forEach(({ layerId, style }, index) => {
+        const setting = settings[layerId];
+        if (!setting?.visible || (!overview && !denseLayers.includes(layerId))) return;
+        const color = (style?.imported ? style.stroke : undefined) ?? (dark ? palette : lightPalette)[index % palette.length];
+        const layer = overviewLayer(projection, layerId, scope, revision, parcelStyle(dark, color), setting.opacity / 100);
+        layer.getSource()?.on("tileloaderror", () => { if (active) setLoadError(true); });
+        current.map.getLayers().insertAt(layers.length, layer);
+        layers.push(layer);
+      });
+    }).catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; layers.forEach(layer => current.map.removeLayer(layer)); };
+  }, [catalog, overview, denseLayers, revision, scope, settings, theme]);
+
+  useEffect(() => {
+    state.current?.layers.forEach(layer => layer.getSource()?.clear());
+  }, [catalog, scope, revision]);
+
+  useEffect(() => {
+    const current = state.current;
+    if (!bounds || !current || overview || !revision) return;
     const controller = new AbortController();
     const layers = viewLayers ? viewLayers.split(",") : [];
     const timer = setTimeout(() => {
@@ -153,6 +215,11 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
         .then(responses => {
           if (controller.signal.aborted) return;
           setLoadError(responses.some(response => response.status === "rejected"));
+          const dense = layers.filter((_, index) => {
+            const response = responses[index];
+            return response.status === "fulfilled" && response.value.items.length === 500;
+          });
+          setDenseLayers(old => old.length === dense.length && old.every((id, index) => id === dense[index]) ? old : dense);
           responses.forEach((response, index) => {
             const source = current.layers.get(layers[index])?.getSource();
             source?.clear();
@@ -163,7 +230,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
         });
     }, 120);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [bounds, catalog, viewLayers, scopeQuery]);
+  }, [bounds, catalog, viewLayers, scopeQuery, overview, revision]);
 
   useEffect(() => {
     const current = state.current;
@@ -172,7 +239,10 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
     current.focus.getSource()!.clear();
     current.focus.getSource()!.addFeatures(features);
     const shape = features[0]?.getGeometry();
-    if (shape) current.map.getView().fit(buffer(shape.getExtent(), 10), { padding: [34, 34, 34, 34], maxZoom: 22 });
+    if (shape && fittedFeature.current !== selected?.featureId) {
+      fittedFeature.current = selected?.featureId;
+      current.map.getView().fit(buffer(shape.getExtent(), 10), { padding: [34, 34, 34, 34], maxZoom: 22 });
+    }
   }, [catalog, selected]);
 
   useEffect(() => {
@@ -227,7 +297,8 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
     <div className="map-strip">
       <h2><Icon name="layers" />{copy.map}</h2><bdi className="technical" dir="ltr">EPSG:22992</bdi>
     </div>
-    <div className={"map-surface" + (grid ? "" : " plain-map")} dir="ltr" data-extent={bounds?.join(",")}>
+    <div className={"map-surface" + (grid ? "" : " plain-map")} dir="ltr" data-extent={bounds?.join(",")}
+      data-map-source={overview || denseLayers.length ? "mvt" : "bbox"}>
       <div className="map-target" ref={mapTarget} tabIndex={0} aria-label={copy.mapRegion}
         onPointerDownCapture={event => event.currentTarget.focus({ preventScroll: true })} />
       <div className="map-controls">

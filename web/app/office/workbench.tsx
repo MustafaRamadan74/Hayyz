@@ -23,12 +23,13 @@ export default function OfficeWorkbench({ catalog, profile, initialShare }: {
   const [input, setInput] = useState("");
   const [search, setSearch] = useState({ query: "", page: 1 });
   const [selected, setSelected] = useState<string | null>(null);
+  const [mapRevision, setMapRevision] = useState("");
   const [tab, setTab] = useState<FileTab>("attributes");
   const queryPath = search.query ? "features/search?" + new URLSearchParams({
     q: search.query, page: String(search.page), pageSize: "15",
   }) : null;
   const results = useOfficeRead<SearchPage>(queryPath);
-  const parcel = useOfficeRead<FeatureDetails>(selected ? "features/" + selected : null);
+  const parcel = useOfficeRead<FeatureDetails>(selected ? "features/" + selected : null, mapRevision);
   const can = (action: string) =>
     profile.grants.some(grant => grant.layerId === parcel.data?.layerId && grant.action === action);
 
@@ -84,5 +85,5 @@ export default function OfficeWorkbench({ catalog, profile, initialShare }: {
   </div>;
 
   return <WorkspaceLayout role="office" initialShare={initialShare} panel={panel}
-    map={<OfficeMap catalog={catalog} selected={parcel.data} onSelect={select} />} />;
+    map={<OfficeMap catalog={catalog} selected={parcel.data} onSelect={select} onMapRevision={setMapRevision} />} />;
 }
