@@ -47,6 +47,13 @@ if (attachmentBytes is < 1 or > AttachmentLimits.DefaultFileBytes)
     throw new InvalidOperationException("Hayyiz:AttachmentMaxBytes must be between 1 and 26214400.");
 builder.Services.AddSingleton(new AttachmentLimits(attachmentBytes));
 builder.Services.AddScoped<SheetStaging>();
+builder.Services.AddScoped<ShapefileImports>();
+builder.Services.AddHttpClient("shapefile-reader",client =>
+{
+    if (builder.Configuration["Hayyiz:ShapefileOrigin"] is { Length: > 0 } origin)
+        client.BaseAddress = new Uri(origin,UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(55);
+});
 builder.Services.AddHttpClient("parcel-pdf", client =>
 {
     if (builder.Configuration["Hayyiz:PdfOrigin"] is { Length: > 0 } origin)

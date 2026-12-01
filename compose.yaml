@@ -72,6 +72,13 @@ services:
     tmpfs: ["/tmp:rw,nosuid,nodev,size=134217728"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+  shapefile:
+    build: ./infra/shapefile
+    networks: [shapes]
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=134217728"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
   api:
     build:
       context: .
@@ -80,15 +87,18 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       Hayyiz__KeyDirectory: /app/keys
       Hayyiz__PdfOrigin: http://pdf:8090
+      Hayyiz__ShapefileOrigin: http://shapefile:8091
       ConnectionStrings__Hayyiz: "Host=db;Database=hayyiz;Username=hayyiz_api;Password=${DB_API_PASSWORD:?Run Initialize-Local.ps1};Timeout=3;Command Timeout=5"
     ports: ["127.0.0.1:5080:8080"]
     volumes:
       - api-keys:/app/keys
-    networks: [default, render]
+    networks: [default, render, shapes]
     depends_on:
       provision-dev:
         condition: service_completed_successfully
       pdf:
+        condition: service_started
+      shapefile:
         condition: service_started
   web:
     build: ./web
@@ -111,4 +121,6 @@ volumes:
   spatial-test:
 networks:
   render:
+    internal: true
+  shapes:
     internal: true

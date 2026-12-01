@@ -15,7 +15,7 @@ import Draw from "ol/interaction/Draw";
 import { ScaleLine } from "ol/control";
 import { buffer } from "ol/extent";
 import { unByKey } from "ol/Observable";
-import { Fill, Stroke, Style } from "ol/style";
+import { Circle, Fill, Stroke, Style } from "ol/style";
 import { Icon } from "../icons";
 import { usePreferences } from "../preferences";
 import { officeCopy } from "./copy";
@@ -119,14 +119,16 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
     const current = state.current;
     if (!current) return;
     const dark = theme === "dark";
-    catalog.layers.forEach(({ layerId }, index) => {
+    catalog.layers.forEach(({ layerId, style }, index) => {
       const layer = current.layers.get(layerId);
+      const color = (style?.imported ? style.stroke : undefined) ?? (dark ? palette : lightPalette)[index % palette.length];
+      const setting = settings[layerId] ?? { visible: false, opacity: 100 };
       layer?.setStyle(new Style({
         fill: new Fill({ color: dark ? "rgba(66,115,103,.35)" : "rgba(73,122,100,.15)" }),
-        stroke: new Stroke({ color: (dark ? palette : lightPalette)[index % palette.length], width: 2 }),
+        stroke: new Stroke({ color, width: 2 }), image: new Circle({ radius: 5, fill: new Fill({ color }) }),
       }));
-      layer?.setVisible(settings[layerId].visible);
-      layer?.setOpacity(settings[layerId].opacity / 100);
+      layer?.setVisible(setting.visible);
+      layer?.setOpacity(setting.opacity / 100);
     });
     current.focus.setStyle(new Style({
       fill: new Fill({ color: dark ? "rgba(232,182,96,.24)" : "rgba(220,151,48,.20)" }),
@@ -138,7 +140,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
     }));
   }, [catalog, settings, theme]);
 
-  const viewLayers = catalog.layers.filter(layer => settings[layer.layerId].visible).map(layer => layer.layerId).join(",");
+  const viewLayers = catalog.layers.filter(layer => settings[layer.layerId]?.visible).map(layer => layer.layerId).join(",");
 
   useEffect(() => {
     const current = state.current;
@@ -258,20 +260,21 @@ export default function OfficeMap({ catalog, selected, onSelect, scope }: {
         <summary><Icon name="layers" />{labels.layers}</summary>
         <label className="office-layer-row"><input type="checkbox" checked={grid} onChange={event => setGrid(event.target.checked)} />{labels.showGrid}</label>
         {catalog.layers.map((layer, index) => {
-          const setting = settings[layer.layerId];
+          const setting = settings[layer.layerId] ?? { visible: false, opacity: 100 };
           const label = labels[layer.layerId as keyof typeof labels] ?? layer.label;
           return <div className="office-layer-controls" key={layer.layerId}>
             <label className="office-layer-row"><input type="checkbox" checked={setting.visible} onChange={event => {
               const visible = event.target.checked;
-              setSettings(previous => ({ ...previous, [layer.layerId]: { ...previous[layer.layerId], visible } }));
+              setSettings(previous => ({ ...previous, [layer.layerId]: { ...setting, visible } }));
             }} />
-              <span className="swatch" aria-hidden="true" style={{ color: (theme === "dark" ? palette : lightPalette)[index % palette.length] }} />
+              <span className="swatch" aria-hidden="true" style={{ color: (layer.style?.imported ? layer.style.stroke : undefined)
+                ?? (theme === "dark" ? palette : lightPalette)[index % palette.length] }} />
               {label}
             </label>
             <label className="opacity-control">{labels.opacity}<input aria-label={label + " " + labels.opacity}
               type="range" min="10" max="100" step="5" value={setting.opacity} onChange={event => {
                 const opacity = Number(event.target.value);
-                setSettings(previous => ({ ...previous, [layer.layerId]: { ...previous[layer.layerId], opacity } }));
+                setSettings(previous => ({ ...previous, [layer.layerId]: { ...setting, opacity } }));
               }} /><bdi dir="ltr">{setting.opacity}%</bdi></label>
           </div>;
         })}

@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Hayyiz.Data;
 
-public sealed record LayerSummary(string LayerId, string Label, string GeometryType, int Srid);
+public sealed record LayerSummary(string LayerId, string Label, string GeometryType, int Srid, JsonElement Style);
 public sealed record LayerField(string Name, string Label, string Type, bool Nullable, string? Domain);
 public sealed record DomainValue(string Domain, int Code, string Label);
 public sealed record FeatureSummary(Guid FeatureId, string LayerId, string Label, string? District, string? Project);
@@ -19,7 +19,7 @@ public sealed class ParcelReads(HayyizDbContext db)
 {
     public Task<List<LayerSummary>> LayersAsync(Guid actor, CancellationToken token) =>
         db.Database.SqlQuery<LayerSummary>($"""
-            SELECT l.layer_id AS "LayerId",l.label AS "Label",l.geometry_type AS "GeometryType",l.srid AS "Srid"
+            SELECT l.layer_id AS "LayerId",l.label AS "Label",l.geometry_type AS "GeometryType",l.srid AS "Srid",l.style AS "Style"
             FROM catalog.layers l
             WHERE EXISTS (SELECT FROM auth.effective_grants g
                 WHERE g.user_id={actor} AND g.layer_id=l.layer_id AND g.action='View')
@@ -138,6 +138,9 @@ public sealed class ParcelReads(HayyizDbContext db)
                 SELECT i.item_id,i.request_id,1::bigint,i.operation
                 FROM review.published_creations c JOIN review.change_items i USING (item_id)
                 WHERE c.feature_id={feature}
+                UNION ALL
+                SELECT p.feature_id,j.publish_request_id,1::bigint,'create'::text
+                FROM imports.published_features p JOIN imports.jobs j USING (job_id) WHERE p.feature_id={feature}
             )
             SELECT p.version AS "Version",p.operation AS "Operation",r.decided_at AS "ApprovedAt"
             FROM published p JOIN review.change_requests r USING (request_id)

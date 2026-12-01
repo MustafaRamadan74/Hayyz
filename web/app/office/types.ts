@@ -1,6 +1,6 @@
 import type { Parcel, ParcelMapFeature } from "../lib/workspace";
 
-export type Layer = { layerId: string; label: string; geometryType: string; srid: number };
+export type Layer = { layerId: string; label: string; geometryType: string; srid: number; style?: { stroke?: string; imported?: boolean } };
 export type Bounds = [number, number, number, number];
 export type LayerExtent = { srid: number; bounds: Bounds | null };
 export type FeatureResult = { featureId: string; layerId: string; label: string; district: string | null; project: string | null };

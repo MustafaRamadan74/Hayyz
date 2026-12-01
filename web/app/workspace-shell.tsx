@@ -7,6 +7,7 @@ import { Icon } from "./icons";
 import { PreferenceControls, usePreferences } from "./preferences";
 import { rolePath, workspaceRoles, type Profile, type WorkspaceRole, textDirection } from "./lib/workspace";
 import { sessionPost } from "./lib/session-client";
+import { importCopy } from "./imports/copy";
 
 export function Brand({ href = "/" }: { href?: string }) {
   const { locale } = usePreferences();
@@ -21,14 +22,16 @@ export function WorkspaceShell({ profile, roles, children }: {
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { copy } = usePreferences();
+  const { copy, locale } = usePreferences();
   const drawer = useRef<HTMLDialogElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState(false);
   const role = roles.find(item => pathname === rolePath(item));
-  const title = role ? copy[role] : pathname === "/account" ? copy.account : copy.messages;
+  const imports = importCopy(locale).archiveScope;
+  const title = role ? copy[role] : pathname === "/account" ? copy.account
+    : pathname === "/workspace/imports" ? imports : copy.messages;
 
   async function signOut() {
     if (!window.dispatchEvent(new Event("hayyiz:leave-workspace", { cancelable: true }))) return;
@@ -55,6 +58,9 @@ export function WorkspaceShell({ profile, roles, children }: {
       aria-label={copy[item]} title={copy[item]} onClick={mobile ? () => drawer.current?.close() : undefined}>
       <Icon name={item} /><span>{copy[item]}</span>
     </Link>)}
+    {(roles.includes("editor") || roles.includes("review")) && <Link href="/workspace/imports"
+      aria-current={pathname === "/workspace/imports" ? "page" : undefined} aria-label={imports} title={imports}
+      onClick={mobile ? () => drawer.current?.close() : undefined}><Icon name="upload" /><span>{imports}</span></Link>}
     <Link href="/workspace/messages" aria-current={pathname === "/workspace/messages" ? "page" : undefined}
       aria-label={copy.messages} title={copy.messages} onClick={mobile ? () => drawer.current?.close() : undefined}>
       <Icon name="messages" /><span>{copy.messages}</span>

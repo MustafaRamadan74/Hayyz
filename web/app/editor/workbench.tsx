@@ -19,6 +19,9 @@ import { reviewCopy } from "../review/copy";
 import { RequestHistory } from "../review/history";
 import ReviewComparison from "../review/comparison";
 import { idLabel, requestPath, type ReviewEvidence } from "../review/model";
+import Link from "next/link";
+import { jobLink } from "../imports/model";
+import { importCopy } from "../imports/copy";
 import "./editor.css";
 import "../review/review.css";
 
@@ -453,7 +456,9 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
           }}>{workflow.prior} <bdi dir="ltr">{idLabel(correction.requestId)}</bdi></button>
           {correction.decisionReason && <p dir={textDirection(correction.decisionReason)}>{correction.decisionReason}</p>}
         </div>}
-        {saved?.request.status === "rejected" && <button type="button" className="ui-button secondary"
+        {saved?.request.importDecision && <Link href={jobLink(saved.request.importDecision.jobId)}
+          className="ui-button secondary">{importCopy(locale).openJob}</Link>}
+        {saved?.request.status === "rejected" && !saved.request.importDecision && <button type="button" className="ui-button secondary"
           onClick={() => revise(true)}>{workflow.amend}</button>}
         {stale && <button type="button" className="ui-button secondary" onClick={() => revise(false)}>{workflow.reopen}</button>}
         {status && <p className="editor-status" role="status">{status}</p>}

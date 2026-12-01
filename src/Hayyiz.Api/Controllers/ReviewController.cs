@@ -23,7 +23,7 @@ public sealed record ApproveReviewRequest([StringLength(2000)] string? Reason);
 [ApiController]
 [Route("api/v1/review/requests")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore documents) : ControllerBase
+public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore documents, ILogger<ReviewController> logger) : ControllerBase
 {
     private const int DraftRequestLimit = 2 * 1024 * 1024;
     private Guid Actor => SessionAuthentication.UserId(User);
@@ -118,6 +118,7 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
         }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.InsufficientPrivilege)
         {
+            logger.LogInformation("Database authorization rejected a review action: {Reason}",error.MessageText);
             return Problem(statusCode: 403, title: "The scoped grant is required for this operation.");
         }
         catch (PostgresException error) when (error.SqlState.StartsWith("22", StringComparison.Ordinal)

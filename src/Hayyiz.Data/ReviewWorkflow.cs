@@ -16,7 +16,7 @@ public sealed record ReviewRequestSummary(
 public sealed record ReviewRequestDetail(
     Guid RequestId, Guid ProposerId, Guid ScopeId, string Status, int Revision, DateTimeOffset CreatedAt,
     DateTimeOffset? SubmittedAt, Guid? SupersedesRequestId, Guid? ReviewerId, DateTimeOffset? DecidedAt,
-    string? DecisionReason, JsonElement Items, JsonElement? SpatialDecision);
+    string? DecisionReason, JsonElement Items, JsonElement? SpatialDecision, JsonElement? ImportDecision);
 public sealed record ReviewEvidence(JsonElement Documents, JsonElement SheetRows);
 
 public enum ReviewFailure { NotFound, Forbidden, Invalid, Conflict }
@@ -26,7 +26,7 @@ public sealed class ReviewWorkflowException(ReviewFailure failure, string messag
     public ReviewFailure Failure { get; } = failure;
 }
 
-public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publication)
+public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publication, ShapefileImports shapefiles)
 {
     public Task<List<ReviewRequestSummary>> ListAsync(Guid actor, int page, int pageSize, CancellationToken token,
         string? status = null, bool own = false) =>
@@ -46,8 +46,9 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
                    status AS "Status", revision AS "Revision", created_at AS "CreatedAt",
                    submitted_at AS "SubmittedAt", supersedes_request_id AS "SupersedesRequestId",
                    reviewer_id AS "ReviewerId", decided_at AS "DecidedAt", decision_reason AS "DecisionReason",
-                   review.item_comparison(r.request_id) AS "Items",
-                   review.spatial_decision(r.request_id) AS "SpatialDecision"
+                   coalesce(imports.review_items(r.request_id),review.item_comparison(r.request_id)) AS "Items",
+                   review.spatial_decision(r.request_id) AS "SpatialDecision",
+                   imports.comparison(r.request_id) AS "ImportDecision"
             FROM review.change_requests r WHERE r.request_id={id} AND review.request_access(r.request_id,{actor})
             """).SingleOrDefaultAsync(token);
 
@@ -195,6 +196,11 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
         if (request.ProposerId == actor) throw Forbidden("A proposer cannot approve their own request.");
         if (request.Status == "approved" && request.ReviewerId == actor) return;
         if (request.Status != "submitted") throw Conflict("The request has already been decided or is still a draft.");
+        if (request.ImportDecision.HasValue)
+        {
+            await shapefiles.PublishAsync(id,actor,decisionReason,token);
+            return;
+        }
         try
         {
             await publication.PublishAsync(id, actor, async (context, target, cancellation) =>
@@ -232,6 +238,10 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
         var request = await LockAsync(id, actor, token);
         if (request.ProposerId != actor) throw Forbidden("Only the original proposer can revise a rejected request.");
         if (request.Status != "rejected") throw Conflict("Only rejected requests can be revised.");
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM imports.jobs WHERE publish_request_id={id} AND scope_id IS NOT NULL) AS "Value"
+            """).SingleAsync(token))
+            throw Conflict("Open the rejected Shapefile staging job to prepare a correction.");
         if (await HasSpatialDecisionAsync(id, token))
             throw Conflict("Recalculate the geometry and create a linked correction through the spatial editing API.");
         if (await db.Database.SqlQuery<bool>($"""

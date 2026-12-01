@@ -2,6 +2,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { WorkspaceLayout } from "../workspace-view";
 import { ApiProblem, sessionWrite } from "../lib/session-client";
@@ -9,6 +10,8 @@ import { textDirection, type Profile } from "../lib/workspace";
 import { readOffice, useOfficeRead } from "../office/data";
 import { dateLabel, OfficeValue } from "../office/presentation";
 import { usePreferences } from "../preferences";
+import { importCopy } from "../imports/copy";
+import { jobLink } from "../imports/model";
 import { reviewCopy } from "./copy";
 import ReviewComparison from "./comparison";
 import { RequestHistory } from "./history";
@@ -25,6 +28,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
 }) {
   const { locale, copy } = usePreferences();
   const labels = reviewCopy(locale);
+  const batchLabels = importCopy(locale);
   const [filter, setFilter] = useState<Status | "">("submitted");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(initialRequest);
@@ -48,9 +52,13 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
   const mapItems = useMemo(() => focused ? request?.items.filter(item => item.itemId === focused) ?? empty : request?.items ?? empty,
     [focused, request]);
   const stale = request?.status === "submitted" && request.items.some(item => item.stale);
+  const batch = request?.importDecision;
+  const authority = batch ? [batch.authorityLayerId] : request?.items.map(item => item.layerId) ?? [];
   const canDecide = request?.status === "submitted" && request.proposerId !== profile.id
-    && request.items.every(item => profile.grants.some(grant => grant.action === "Review" && grant.scopeId === request.scopeId
-      && grant.layerId === item.layerId));
+    && authority.length > 0 && authority.every(layerId => profile.grants.some(grant => grant.action === "Review" && grant.scopeId === request.scopeId
+      && grant.layerId === layerId));
+  const canPublish = !batch?.createsLayer || profile.grants.some(grant => grant.action === "PublishLayer"
+    && grant.layerId === batch.authorityLayerId && grant.scopeId === request?.scopeId);
   const scopeLabel = (scopeId: string) => profile.grants.find(grant => grant.scopeId === scopeId)?.scopeCode ?? idLabel(scopeId);
 
   function open(id: string) {
@@ -164,21 +172,30 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
         </div>
         <p className="review-subtle">{labels.scope} <OfficeValue value={scopeLabel(request.scopeId)} /> ·
           {" "}{labels.revision} <bdi dir="ltr">{request.revision}</bdi></p>
+        {batch && <section className="review-evidence" aria-label={batchLabels.jobTitle}>
+          <h3>{batchLabels.jobTitle} <OfficeValue value={batch.name} /></h3>
+          <p><bdi dir="ltr">{batch.accepted}/{batch.total}</bdi> {batchLabels.ready} · {batch.rejected} {batchLabels.rejected}
+            {" · "}{batch.duplicate} {batchLabels.duplicate}</p>
+          {batch.accepted > 25 && <p className="review-subtle">{batchLabels.requestSample}</p>}
+          <Link href={jobLink(batch.jobId)} className="ui-button secondary">{batchLabels.openJob}</Link>
+        </section>}
         {stale && <div className="review-conflict" role="alert"><strong>{labels.conflict}</strong><p>{labels.conflictHint}</p></div>}
         <div className="review-row review-comparison-actions">
           {stale && <button type="button" className="ui-button secondary" disabled={busy} aria-pressed={current}
             onClick={() => current ? setCurrent(false) : void refreshComparison()}>{current ? labels.showBefore : labels.showCurrent}</button>}
           {focused && <button type="button" className="ui-button secondary" onClick={() => setFocused(null)}>{labels.viewAll}</button>}
         </div>
-        <ReviewComparison request={request} evidence={evidence.data} current={current} selected={focused}
+        <ReviewComparison request={request} evidence={batch ? undefined : evidence.data} current={current} selected={focused}
           focus={id => setFocused(previous => previous === id ? null : id)} />
         {evidence.error && <p role="alert">{copy.unavailable} <button type="button" className="ui-button secondary"
           onClick={evidence.retry}>{copy.refresh}</button></p>}
         <RequestHistory request={request} openPrevious={open} />
         {canDecide && <div className="review-actions">
-          <button type="button" className="ui-button primary" disabled={busy || stale} onClick={() => confirm("approve")}>{labels.approve}</button>
+          <button type="button" className="ui-button primary" disabled={busy || stale || !canPublish}
+            onClick={() => confirm("approve")}>{labels.approve}</button>
           <button type="button" className="ui-button secondary" disabled={busy} onClick={() => confirm("reject")}>{labels.reject}</button>
         </div>}
+        {canDecide && !canPublish && <p className="review-subtle">{batchLabels.publishGrant}</p>}
         {request.status === "submitted" && request.proposerId === profile.id && <p className="review-subtle">{labels.own}</p>}
         {notice && <p className="review-notice" role="status">{notice}</p>}
         {error && <p role="alert" className="inline-status">{error}</p>}

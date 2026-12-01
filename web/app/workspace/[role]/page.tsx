@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { requireWorkspace, sessionRead } from "../../lib/session";
 import { clampShare, shareCookie, workspaceShare, type ParcelMapFeature, type WorkspaceRole } from "../../lib/workspace";
 import { WorkspaceShell } from "../../workspace-shell";
@@ -6,6 +7,7 @@ import OfficeWorkbench from "../../office/workbench";
 import EditorWorkbench from "../../editor/workbench";
 import ReviewWorkbench from "../../review/workbench";
 import AdminWorkbench from "../../admin/workbench";
+import ImportWorkbench from "../../imports/workbench";
 import { UUID } from "../../review/model";
 import type { Layer, LayerExtent, WorkspaceMapCatalog } from "../../office/types";
 
@@ -22,9 +24,17 @@ function readId(value: string | string[] | undefined) {
 }
 
 export default async function RoleWorkspace({ params, searchParams }: {
-  params: Promise<{ role: string }>; searchParams: Promise<{ draft?: string | string[]; request?: string | string[] }>;
+  params: Promise<{ role: string }>; searchParams: Promise<{ draft?: string | string[]; request?: string | string[]; job?: string | string[] }>;
 }) {
   const { role: requested } = await params;
+  if (requested === "imports") {
+    const { roles, profile } = await requireWorkspace();
+    if (!roles.includes("editor") && !roles.includes("review")) redirect("/workspace");
+    const [layers, query] = await Promise.all([sessionRead<Layer[]>("layers"), searchParams]);
+    return <WorkspaceShell roles={roles} profile={profile}>
+      <ImportWorkbench profile={profile} layers={layers ?? []} initialJob={readId(query.job)} />
+    </WorkspaceShell>;
+  }
   const { roles, profile } = await requireWorkspace(requested);
   const role = requested as WorkspaceRole;
   const [preferences, query] = await Promise.all([cookies(), searchParams]);
