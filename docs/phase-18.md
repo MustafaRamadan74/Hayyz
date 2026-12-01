@@ -14,4 +14,6 @@ Three browser scenarios passed on a fresh disposable database. Separate staff se
 
 The third account received HTTP 404 on the conversation and attachment URLs. A staff member in a separate conversation could see the shared-document link but received HTTP 404 when opening it without access to the original parcel document. The sender could download that version. The read-only inbox and active directory check also passed. The baseline sign-in and 96 scope and action checks passed. The local browser capture is stored at `.local/stage18-review/chat-inbox.png`.
 
-The local Compose rebuild and deployment smoke check are pending. The Docker build filesystem switched to read-only during package restore. Windows then reported zero bytes available on the C: drive. The acceptance results above are from the disposable PostGIS database and local development servers.
+After space was freed on C: and Docker Desktop was started, the migration, API and web images built in sequence. The local development database applied the DirectMessages migration. The API health and sign-in endpoints returned HTTP 200. Five browser smoke checks passed on the built stack, covering the inbox, active directory and live SignalR connection, Office map controls, the Shapefile workspace, the PostGIS reference and Chromium PDF output. The production smoke checked the inbox without sending messages into the local development database.
+
+Owner review pending.
