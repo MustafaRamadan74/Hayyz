@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { usePreferences, savePreference } from "./preferences";
 import { Icon } from "./icons";
@@ -103,13 +102,4 @@ export function WorkspaceLayout({ role, initialShare, map, panel }: {
       {drawerOpen && panel}
     </dialog>
   </div>;
-}
-
-export function MessagesPanel() {
-  const { copy } = usePreferences();
-  return <section className="panel-page">
-    <h1>{copy.messages}</h1>
-    <p className="panel-empty" role="status">{copy.noMessages}</p>
-    <Link href="/workspace" className="ui-button secondary">{copy.returnWorkspace}</Link>
-  </section>;
 }

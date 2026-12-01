@@ -65,6 +65,14 @@ public sealed class DocumentStore(HayyizDbContext database)
         CancellationToken token = default)
     {
         await using var tx = await database.Database.BeginTransactionAsync(token);
+        var documentId = await AddMessageDocumentAsync(messageId, actor, title, upload, token);
+        await tx.CommitAsync(token);
+        return documentId;
+    }
+
+    internal async Task<Guid> AddMessageDocumentAsync(Guid messageId, Guid actor, string title, DocumentUpload upload,
+        CancellationToken token)
+    {
         var documentId = Guid.NewGuid();
         await database.Database.ExecuteSqlAsync($"""
             INSERT INTO docs.documents (document_id, context, title, created_by)
@@ -72,7 +80,6 @@ public sealed class DocumentStore(HayyizDbContext database)
             INSERT INTO chat.message_documents (message_id, document_id) VALUES ({messageId}, {documentId});
             """, token);
         await AppendAsync(documentId, actor, upload, token);
-        await tx.CommitAsync(token);
         return documentId;
     }
 

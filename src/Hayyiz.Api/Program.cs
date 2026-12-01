@@ -4,6 +4,8 @@ using Hayyiz.Api.Controllers;
 using Hayyiz.Api.Security;
 using Hayyiz.Data;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -41,6 +43,8 @@ builder.Services.AddScoped<LocalSessions>();
 builder.Services.AddScoped<AccountChanges>();
 builder.Services.AddScoped<ParcelReads>();
 builder.Services.AddScoped<DocumentStore>();
+builder.Services.AddScoped<DirectMessages>();
+builder.Services.AddSignalR();
 builder.Services.AddScoped<FeatureDocumentUploadAccess>();
 var attachmentBytes = builder.Configuration.GetValue("Hayyiz:AttachmentMaxBytes", AttachmentLimits.DefaultFileBytes);
 if (attachmentBytes is < 1 or > AttachmentLimits.DefaultFileBytes)
@@ -103,5 +107,20 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Hayyiz API v1"));
 }
 app.UseAuthorization();
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api/v1/chat/live") && !HttpMethods.IsGet(context.Request.Method)
+        && !await context.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(context))
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+    await next(context);
+});
+app.MapHub<ChatHub>("/api/v1/chat/live", options =>
+{
+    options.Transports = HttpTransportType.LongPolling;
+    options.LongPolling.PollTimeout = TimeSpan.FromSeconds(20);
+});
 app.MapControllers();
 app.Run();

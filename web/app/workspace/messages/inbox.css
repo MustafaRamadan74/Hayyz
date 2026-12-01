@@ -1,0 +1,22 @@
+.chat-page { width: min(100%, 1240px); margin-inline: auto; }
+.chat-header, .chat-meta, .chat-reference { display: flex; align-items: center; justify-content: space-between; gap: .7rem; }
+.chat-header > span, .chat-meta, .chat-sidebar time { color: var(--muted); font-size: .83rem; }
+.chat-layout { display: grid; grid-template-columns: minmax(180px, 265px) minmax(0, 1fr); gap: 1rem; }
+.chat-sidebar, .chat-thread { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; }
+.chat-sidebar :is(ul, li), .chat-history { list-style: none; padding: 0; }
+.chat-sidebar li { margin-block: .3rem; }
+.chat-person { display: flex; gap: .55rem; width: 100%; justify-content: space-between; text-align: start; border-radius: 6px; padding: .5rem; }
+.chat-person[aria-pressed="true"], .chat-person:hover { background: var(--field); }
+.chat-directory { margin-block-start: 1rem; padding-block-start: .7rem; border-block-start: 1px solid var(--line); }
+.chat-page :is(input, textarea) { display: block; width: 100%; margin-block: .3rem; padding: .55rem; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--field); color: var(--ink); }
+.chat-history { display: grid; gap: .7rem; }
+.chat-history li { background: var(--field); justify-self: start; padding: .65rem .85rem; border-radius: 9px; min-width: min(14rem, 100%); max-width: min(38rem, 94%); }
+.chat-history .chat-own { justify-self: end; border-inline-end: 3px solid var(--accent); }
+.chat-history p, .chat-history blockquote, .chat-reference blockquote { margin: .2rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-history blockquote, .chat-reference blockquote { border-inline-start: 2px solid var(--accent); padding-inline-start: .5rem; color: var(--muted); }
+.chat-history a { display: block; text-decoration: underline; overflow-wrap: anywhere; }
+.chat-meta button, .chat-reference button { text-decoration: underline; min-height: 32px; }
+.chat-compose { display: grid; gap: .38rem; margin-block-start: .9rem; border-block-start: 1px solid var(--line); padding-block-start: .8rem; }
+.chat-compose button[type="submit"] { justify-self: start; }
+@media (max-width: 720px) { .chat-layout { grid-template-columns: 1fr; } }

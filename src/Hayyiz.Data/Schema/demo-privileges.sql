@@ -8,7 +8,7 @@ GRANT SELECT, INSERT, UPDATE (version) ON gis.feature_registry TO hayyiz_seed;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA gis, audit TO hayyiz_seed;
 GRANT INSERT ON audit.events TO hayyiz_seed;
 GRANT SELECT, INSERT ON records.sheets, records.sheet_rows, records.feature_sheet_rows,
-    review.change_items, review.base_versions, chat.conversations, chat.members, chat.messages, chat.message_documents,
+    review.change_items, review.base_versions, chat.conversations, chat.members, chat.direct_pairs, chat.messages, chat.message_documents,
     docs.feature_documents, imports.jobs, imports.proposed_layer_fields, imports.staged_features,
     demo.feature_keys, demo.completed_bundles TO hayyiz_seed;
 GRANT SELECT, INSERT, UPDATE (status, reviewer_id, decided_at, decision_reason) ON review.change_requests TO hayyiz_seed;

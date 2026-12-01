@@ -156,7 +156,7 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
         return filename.Length is > 0 and <= 240 && !filename.Any(char.IsControl) ? filename : null;
     }
 
-    private static string? ValidatedMediaType(string filename, ReadOnlySpan<byte> content) =>
+    internal static string? ValidatedMediaType(string filename, ReadOnlySpan<byte> content) =>
         Path.GetExtension(filename).ToLowerInvariant() switch
         {
             ".pdf" when content.StartsWith("%PDF-"u8) => "application/pdf",

@@ -1,0 +1,282 @@
+"use client";
+
+import { HttpTransportType, HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { usePreferences } from "../../preferences";
+import { readOffice } from "../../office/data";
+import { sessionUpload, sessionWrite } from "../../lib/session-client";
+import "./inbox.css";
+
+type Person = { userId: string; userName: string };
+type Thread = Person & { conversationId: string; unread: number; latest: string | null; active: boolean };
+type Message = { messageId: string; position: number; senderId: string; body: string; sentAt: string;
+  replyToId: string | null; replyBody: string | null; hasFeatureDocument: boolean;
+  attachments: { documentId: string; name: string; size: number }[] };
+export type FeatureLink = { featureId: string; documentId: string; versionNo: number };
+
+const en = {
+  people: "Find an employee", inbox: "Inbox", search: "Search employees", more: "More employees", none: "No conversations yet.",
+  select: "Choose a conversation or find an employee.", empty: "No messages in this conversation.", send: "Send message",
+  text: "Message", attachments: "Attachments", rules: "Up to four PDF, JPEG or PNG files, 25 MiB combined.",
+  reply: "Reply", cancel: "Cancel reply", attached: "Linked parcel document", unlink: "Remove document link",
+  history: "Load earlier messages", unnamed: "Attachment", unread: "unread", live: "Connected",
+  previous: "Previous employees", reconnect: "Reconnecting", error: "Messages are unavailable. Try again.", sendError: "Could not send. Retry to keep the same message ID.",
+  inactive: "This employee’s account is inactive.", nobody: "No matching employees.", draft: "New conversation",
+};
+const ar: typeof en = {
+  people: "ابحث عن موظف", inbox: "صندوق الرسائل", search: "ابحث في الموظفين", more: "موظفون آخرون", none: "لا توجد محادثات بعد.",
+  select: "اختر محادثة أو ابحث عن موظف.", empty: "لا توجد رسائل في هذه المحادثة.", send: "إرسال الرسالة",
+  text: "الرسالة", attachments: "المرفقات", rules: "حتى أربعة ملفات PDF أو JPEG أو PNG، بإجمالي ٢٥ MiB.",
+  reply: "رد", cancel: "إلغاء الرد", attached: "مستند قطعة مرتبط", unlink: "إزالة رابط المستند",
+  history: "تحميل رسائل أقدم", unnamed: "مرفق", unread: "غير مقروءة", live: "متصل",
+  previous: "الموظفون السابقون", reconnect: "جارٍ إعادة الاتصال", error: "تعذّر تحميل الرسائل. حاول مرة أخرى.", sendError: "تعذّر الإرسال. أعد المحاولة بنفس معرّف الرسالة.",
+  inactive: "حساب هذا الموظف غير نشط.", nobody: "لا يوجد موظفون مطابقون.", draft: "محادثة جديدة",
+};
+
+export default function Inbox({ actor, initialLink }: { actor: string; initialLink?: FeatureLink }) {
+  const { locale, copy } = usePreferences();
+  const labels = locale === "ar" ? ar : en;
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [recipient, setRecipient] = useState<Person>();
+  const [people, setPeople] = useState<Person[]>([]);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [older, setOlder] = useState(false);
+  const [body, setBody] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [linked, setLinked] = useState(initialLink);
+  const [reply, setReply] = useState<Message>();
+  const [busy, setBusy] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const key = useRef<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const latest = useRef(0);
+  const marked = useRef(0);
+  const selectedId = recipient?.userId;
+  const current = threads.find(item => item.userId === selectedId);
+  const conversationId = current?.conversationId;
+  const signal = () => setRefresh(value => value + 1);
+
+  useEffect(() => {
+    let closed = false;
+    let connection: ReturnType<HubConnectionBuilder["build"]> | undefined;
+    let starting = false;
+    const refreshInbox = () => setRefresh(value => value + 1);
+    async function connect() {
+      if (starting || closed || !navigator.onLine || (connection && connection.state !== HubConnectionState.Disconnected)) return;
+      starting = true;
+      try {
+        const csrf = await fetch("/api/v1/auth/csrf", { cache: "no-store" });
+        if (!csrf.ok) return;
+        const { token } = await csrf.json();
+        if (closed) return;
+        connection = new HubConnectionBuilder().withUrl("/api/v1/chat/live", {
+          transport: HttpTransportType.LongPolling, headers: { "X-CSRF-Token": token },
+        }).configureLogging(LogLevel.None).withAutomaticReconnect().build();
+        connection.on("Changed", refreshInbox);
+        connection.onreconnecting(() => { if (!closed) setConnected(false); });
+        connection.onreconnected(() => { if (!closed) { setConnected(true); refreshInbox(); } });
+        connection.onclose(() => { if (!closed) setConnected(false); });
+        await connection.start();
+        if (!closed) { setConnected(true); refreshInbox(); }
+      } catch { if (!closed) setConnected(false); }
+      finally { starting = false; }
+    }
+    void connect();
+    function resume() { if (navigator.onLine) { refreshInbox(); void connect(); } }
+    function disconnect() {
+      setConnected(false);
+      void connection?.stop().then(resume);
+    }
+    const timer = window.setInterval(resume, 15000);
+    window.addEventListener("online", resume);
+    window.addEventListener("offline", disconnect);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      closed = true;
+      clearInterval(timer);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("offline", disconnect);
+      document.removeEventListener("visibilitychange", resume);
+      void connection?.stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      void readOffice<Person[]>("chat/people?q=" + encodeURIComponent(query) + "&page=" + page, abort.signal)
+        .then(setPeople).catch(() => { if (!abort.signal.aborted) setError(labels.error); });
+    }, 150);
+    return () => { clearTimeout(timer); abort.abort(); };
+  }, [query, page, labels.error]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void readOffice<Thread[]>("chat/inbox", abort.signal).then(setThreads)
+      .catch(() => { if (!abort.signal.aborted) setError(labels.error); });
+    return () => abort.abort();
+  }, [refresh, labels.error]);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    const id = conversationId;
+    const abort = new AbortController();
+    async function synchronize() {
+      const initial = latest.current === 0;
+      let after = latest.current;
+      const rows: Message[] = [];
+      do {
+        const batch = await readOffice<Message[]>("chat/conversations/" + id + "?after=" + after, abort.signal);
+        if (abort.signal.aborted) return;
+        rows.push(...batch);
+        if (initial) setOlder(batch.length === 60);
+        if (batch.length) after = Math.max(after, ...batch.map(item => item.position));
+        if (initial || batch.length < 60) break;
+      } while (!abort.signal.aborted);
+      if (abort.signal.aborted) return;
+      latest.current = after;
+      if (rows.length) setMessages(old => merge(old, rows));
+      if (after > marked.current && document.visibilityState === "visible") {
+        await sessionWrite("chat/conversations/" + id + "/read", { position: after });
+        if (!abort.signal.aborted) {
+          marked.current = after;
+          setRefresh(value => value + 1);
+        }
+      }
+    }
+    void synchronize().catch(() => { if (!abort.signal.aborted) setError(labels.error); });
+    return () => abort.abort();
+  }, [conversationId, refresh, labels.error]);
+
+  function choose(person: Person) {
+    if (person.userId === selectedId || busy) return;
+    latest.current = 0;
+    marked.current = 0;
+    setMessages([]);
+    setOlder(false);
+    setRecipient(person);
+    setReply(undefined);
+    setBody("");
+    setFiles([]);
+    if (input.current) input.current.value = "";
+    if (selectedId) setLinked(undefined);
+    setError("");
+    key.current = null;
+  }
+
+  async function olderMessages() {
+    if (!conversationId || !messages.length || busy) return;
+    setBusy(true);
+    try {
+      const rows = await readOffice<Message[]>("chat/conversations/" + conversationId + "?before=" + messages[0].position);
+      setMessages(old => merge(old, rows));
+      setOlder(rows.length === 60);
+    } catch { setError(labels.error); }
+    finally { setBusy(false); }
+  }
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    if (!recipient || busy || current?.active === false || !(body.trim() || files.length || linked)) return;
+    setBusy(true);
+    setError("");
+    key.current ??= crypto.randomUUID();
+    const form = new FormData();
+    form.set("recipientId", recipient.userId);
+    form.set("clientMessageId", key.current);
+    form.set("body", body);
+    if (reply) form.set("replyToId", reply.messageId);
+    for (const file of files) form.append("files", file);
+    if (linked) for (const [name, value] of Object.entries(linked)) form.set(name, String(value));
+    try {
+      const result = await sessionUpload("chat/messages", form, key.current);
+      if (!result.ok) {
+        const problem = await result.json().catch(() => null);
+        setError(problem?.title ?? labels.sendError);
+        return;
+      }
+      await result.json();
+      setBody("");
+      setFiles([]);
+      setReply(undefined);
+      setLinked(undefined);
+      if (input.current) input.current.value = "";
+      key.current = null;
+      signal();
+    } catch { setError(labels.sendError); }
+    finally { setBusy(false); }
+  }
+
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  return <section className="panel-page chat-page">
+    <header className="chat-header"><h1>{copy.messages}</h1><span role="status">{connected ? labels.live : labels.reconnect}</span></header>
+    <div className="chat-layout">
+      <aside className="chat-sidebar" aria-label={labels.inbox}>
+        <h2>{labels.inbox}</h2>
+        {threads.length ? <ul>{threads.map(thread => <li key={thread.conversationId}>
+          <button type="button" className="chat-person" aria-pressed={selectedId === thread.userId} disabled={busy}
+            onClick={() => choose(thread)}>
+            <bdi dir="auto">{thread.userName}</bdi>{thread.unread > 0 && <span>{thread.unread} {labels.unread}</span>}
+          </button>
+          {thread.latest && <time dateTime={thread.latest}>{date.format(new Date(thread.latest))}</time>}
+        </li>)}</ul> : <p>{labels.none}</p>}
+        <details className="chat-directory">
+          <summary>{labels.people}</summary>
+          <label>{labels.search}<input type="search" value={query} maxLength={80}
+            onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
+          {people.length ? <ul>{people.map(person => <li key={person.userId}>
+            <button className="chat-person" type="button" disabled={busy} onClick={() => choose(person)}>
+              <bdi dir="auto">{person.userName}</bdi>
+            </button>
+          </li>)}</ul> : <p>{labels.nobody}</p>}
+          {page > 1 && <button type="button" className="ui-button secondary" onClick={() => setPage(page-1)}>{labels.previous}</button>}
+          {people.length === 30 && <button type="button" className="ui-button secondary"
+            onClick={() => setPage(page+1)}>{labels.more}</button>}
+        </details>
+      </aside>
+      <section className="chat-thread" aria-label={recipient?.userName ?? labels.draft}>
+        {!recipient ? <p>{labels.select}</p> : <>
+          <h2><bdi dir="auto">{recipient.userName}</bdi></h2>
+          {older && <button type="button" disabled={busy} onClick={() => void olderMessages()}
+            className="ui-button secondary">{labels.history}</button>}
+          {messages.length ? <ol className="chat-history" aria-live="polite">{messages.map(message => <li key={message.messageId}
+            className={message.senderId === actor ? "chat-own" : undefined}>
+            {message.replyToId && <blockquote dir="auto">{message.replyBody || labels.unnamed}</blockquote>}
+            {message.body && <p dir="auto">{message.body}</p>}
+            {message.attachments.map(file => <a key={file.documentId}
+              href={"/api/v1/chat/messages/" + message.messageId + "/attachments/" + file.documentId}>
+              <bdi dir="auto">{file.name}</bdi></a>)}
+            {message.hasFeatureDocument && <a href={"/api/v1/chat/messages/" + message.messageId + "/feature-document"}>
+              {labels.attached}</a>}
+            <div className="chat-meta"><time dateTime={message.sentAt}>{date.format(new Date(message.sentAt))}</time>
+              <button type="button" disabled={busy || current?.active === false} onClick={() => {
+                key.current = null; setReply(message);
+              }}>{labels.reply}</button></div>
+          </li>)}</ol> : <p>{labels.empty}</p>}
+          {current?.active === false ? <p>{labels.inactive}</p> : <form className="chat-compose" onSubmit={send}>
+            {reply && <div className="chat-reference"><blockquote dir="auto">{reply.body || labels.unnamed}</blockquote>
+              <button type="button" disabled={busy} onClick={() => { setReply(undefined); key.current = null; }}>{labels.cancel}</button></div>}
+            {linked && <div className="chat-reference">{labels.attached}
+              <button type="button" disabled={busy} onClick={() => { setLinked(undefined); key.current = null; }}>{labels.unlink}</button></div>}
+            <label>{labels.text}<textarea dir="auto" rows={3} maxLength={4000} value={body} disabled={busy}
+              onChange={event => { setBody(event.target.value); key.current = null; }} /></label>
+            <label>{labels.attachments}<input ref={input} type="file" multiple accept=".pdf,.jpg,.jpeg,.png" disabled={busy}
+              onChange={event => { setFiles(Array.from(event.target.files ?? [])); key.current = null; }} /></label>
+            <small>{labels.rules}</small>
+            <button className="ui-button primary" type="submit" disabled={busy || !(body.trim() || files.length || linked)}>{labels.send}</button>
+          </form>}
+        </>}
+        {error && <p role="alert">{error}</p>}
+      </section>
+    </div>
+  </section>;
+}
+
+function merge(old: Message[], incoming: Message[]) {
+  return [...new Map([...old, ...incoming].map(message => [message.messageId, message])).values()]
+    .sort((a, b) => a.position - b.position);
+}

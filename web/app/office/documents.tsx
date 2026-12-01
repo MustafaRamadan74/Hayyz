@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { usePreferences } from "../preferences";
 import { Icon } from "../icons";
 import { textDirection } from "../lib/workspace";
@@ -144,6 +145,9 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
             </div></div>
             <div className="office-inline-actions">
               <button className="ui-button secondary" type="button" onClick={() => setPreview(doc)}>{labels.preview}</button>
+              <Link className="ui-button secondary" href={{ pathname: "/workspace/messages",
+                query: { featureId, documentId: doc.documentId, versionNo: doc.versionNo } }}>
+                {locale === "ar" ? "مشاركة في الرسائل" : "Share in messages"}</Link>
               <button className="ui-button secondary" aria-expanded={expanded === doc.documentId}
                 aria-controls={id + doc.documentId} type="button"
                 onClick={() => setExpanded(expanded === doc.documentId ? null : doc.documentId)}>{labels.versions}</button>
