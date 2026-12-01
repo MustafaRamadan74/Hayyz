@@ -4,6 +4,7 @@ import "@fontsource-variable/dm-sans";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "ol/ol.css";
 import "./globals.css";
+import "./office/office.css";
 import { PreferencesProvider } from "./preferences";
 
 export const metadata: Metadata = {

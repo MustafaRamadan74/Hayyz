@@ -8,6 +8,7 @@ namespace Hayyiz.Api.Controllers;
 
 public sealed record MapFeatures(int Srid, IReadOnlyList<MapFeature> Items);
 public sealed record LayerDictionary(IReadOnlyList<LayerField> Fields, IReadOnlyList<DomainValue> Domains);
+public sealed record LayerExtent(int Srid, double[]? Bounds);
 
 [ApiController]
 [Route("api/v1")]
@@ -25,6 +26,13 @@ public sealed class ParcelController(ParcelReads parcels) : ControllerBase
     {
         var fields = await parcels.FieldsAsync(Actor, layerId, token);
         return fields.Count == 0 ? NotFound() : new LayerDictionary(fields, await parcels.DomainsAsync(Actor, layerId, token));
+    }
+
+    [HttpGet("layers/{layerId}/extent")]
+    public async Task<ActionResult<LayerExtent>> Extent(string layerId, CancellationToken token)
+    {
+        var layer = (await parcels.LayersAsync(Actor, token)).FirstOrDefault(item => item.LayerId == layerId);
+        return layer is null ? NotFound() : new LayerExtent(layer.Srid, await parcels.ExtentAsync(Actor, layerId, token));
     }
 
     [HttpGet("layers/{layerId}/features")]
@@ -65,5 +73,14 @@ public sealed class ParcelController(ParcelReads parcels) : ControllerBase
         if (!await parcels.VisibleAsync(Actor, featureId, token))
             return NotFound();
         return await parcels.LinkedSheetsAsync(Actor, featureId, page, pageSize, token);
+    }
+
+    [HttpGet("features/{featureId:guid}/history")]
+    public async Task<ActionResult<List<ApprovedFeatureVersion>>> History(Guid featureId,
+        [FromQuery, Range(1, 10000)] int page = 1, [FromQuery, Range(1, 100)] int pageSize = 25,
+        CancellationToken token = default)
+    {
+        if (!await parcels.VisibleAsync(Actor, featureId, token)) return NotFound();
+        return await parcels.HistoryAsync(Actor, featureId, page, pageSize, token);
     }
 }

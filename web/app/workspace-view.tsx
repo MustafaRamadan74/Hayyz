@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { usePreferences, savePreference } from "./preferences";
 import { RoleName } from "./workspace-shell";
@@ -123,6 +123,14 @@ function WorkspacePanel({ role, data, profile }: { role: WorkspaceRole; data: Wo
 export default function WorkspaceView({ role, profile, data, initialShare }: {
   role: WorkspaceRole; profile: Profile; data: WorkspaceData; initialShare: number;
 }) {
+  return <WorkspaceLayout role={role} initialShare={initialShare}
+    map={<WorkspaceMap features={data.features} selected={data.parcel?.featureId} sample={role === "editor"} />}
+    panel={<WorkspacePanel role={role} data={data} profile={profile} />} />;
+}
+
+export function WorkspaceLayout({ role, initialShare, map, panel }: {
+  role: WorkspaceRole; initialShare: number; map: ReactNode; panel: ReactNode;
+}) {
   const { copy, locale } = usePreferences();
   const [share, setShare] = useState(initialShare);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -195,13 +203,13 @@ export default function WorkspaceView({ role, profile, data, initialShare }: {
     <div className={"workspace-split" + (role === "editor" ? " map-first" : "")} ref={split}
       style={{ "--share": share + "%" } as CSSProperties}>
       <div id="map-pane" className="map-pane">
-        <WorkspaceMap features={data.features} selected={data.parcel?.featureId} sample={role === "editor"} />
+        {map}
       </div>
       <div className="pane-divider" role="separator" tabIndex={0} aria-orientation="vertical"
         aria-label={copy.resize} aria-controls="map-pane" aria-valuemin={25} aria-valuemax={75} aria-valuenow={share}
         onKeyDown={keyboardResize} onPointerDown={pointerStart} onPointerMove={pointerMove}
         onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} />
-      <div className="detail-pane"><WorkspacePanel role={role} data={data} profile={profile} /></div>
+      <div className="detail-pane">{!drawerOpen && panel}</div>
     </div>
     <dialog id="workspace-details" ref={drawer} className="mobile-drawer" aria-labelledby="drawer-details-title"
       onClose={() => { setDrawerOpen(false); toggle.current?.focus(); }}>
@@ -210,7 +218,7 @@ export default function WorkspaceView({ role, profile, data, initialShare }: {
           <Icon name="close" />
         </button>
       </div>
-      {drawerOpen && <WorkspacePanel role={role} data={data} profile={profile} />}
+      {drawerOpen && panel}
     </dialog>
   </div>;
 }

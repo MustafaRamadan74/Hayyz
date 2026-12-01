@@ -16,3 +16,5 @@ Stage 02 also uses supabase-postgres-best-practices and test-driven-development 
 Stage 04 adds the project-local sharp-edges and dotnet-webapi skills from the core archive. The implementation uses ASP.NET Core Identity stores, explicit keys and grants and a database transaction for approval and audit.
 
 Stage 12 adds the archive's frontend-design, ui-ux-pro-max and react-best-practices skills plus optional-skills/accessibility. They guide the role layouts, local theme, RTL text, keyboard splitter, mobile drawers and browser checks.
+
+Stage 13 uses frontend-design and adds composition-patterns, webapp-testing and web-design-guidelines from the archive. Browser checks use the repository's pinned Playwright suite and disposable database, with a local renderer for parcel PDFs.

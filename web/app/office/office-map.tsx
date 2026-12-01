@@ -1,0 +1,279 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import OlMap from "ol/Map";
+import View from "ol/View";
+import Projection from "ol/proj/Projection";
+import GeoJSON from "ol/format/GeoJSON";
+import VectorLayer from "ol/layer/Vector";
+import VectorSource from "ol/source/Vector";
+import Feature from "ol/Feature";
+import type Geometry from "ol/geom/Geometry";
+import LineString from "ol/geom/LineString";
+import Polygon from "ol/geom/Polygon";
+import Draw from "ol/interaction/Draw";
+import { ScaleLine } from "ol/control";
+import { buffer } from "ol/extent";
+import { unByKey } from "ol/Observable";
+import { Fill, Stroke, Style } from "ol/style";
+import { Icon } from "../icons";
+import { usePreferences } from "../preferences";
+import { officeCopy } from "./copy";
+import { readOffice } from "./data";
+import type { Bounds, FeatureDetails, LayerExtent, MapResponse, WorkspaceMapCatalog } from "./types";
+
+const projection = new Projection({ code: "EPSG:22992", units: "m" });
+const home: Bounds = [649945, 749945, 650165, 750095];
+const palette = ["#70c0a5", "#95a8ed", "#e5bb7a", "#c2a0d9", "#b4ce83"];
+const lightPalette = ["#216b54", "#445f9e", "#8e570d", "#784d8e", "#496c22"];
+type Mode = "LineString" | "Polygon";
+type LayerSetting = { visible: boolean; opacity: number };
+type ParcelLayer = VectorLayer<VectorSource<Feature<Geometry>>>;
+type MapState = { map: OlMap; layers: Map<string, ParcelLayer>; focus: ParcelLayer; measurements: ParcelLayer };
+
+function mapFeature(geometry: FeatureDetails["geometry"], id?: string) {
+  const shape = geometry && new GeoJSON().readGeometry(geometry);
+  if (!shape) return [];
+  const feature = new Feature(shape);
+  if (id) feature.setId(id);
+  return [feature];
+}
+
+export default function OfficeMap({ catalog, selected, onSelect }: {
+  catalog: WorkspaceMapCatalog; selected: FeatureDetails | undefined; onSelect: (id: string) => void;
+}) {
+  const { copy, locale, theme } = usePreferences();
+  const labels = officeCopy(locale);
+  const [settings, setSettings] = useState<Record<string, LayerSetting>>(() =>
+    Object.fromEntries(catalog.layers.map(layer => [layer.layerId, { visible: layer.layerId === catalog.primaryLayer, opacity: 100 }])));
+  const [bounds, setBounds] = useState<Bounds | null>(null);
+  const [coordinates, setCoordinates] = useState("");
+  const [grid, setGrid] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [extentError, setExtentError] = useState(false);
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [measured, setMeasured] = useState<{ mode: Mode; value: number } | null>(null);
+  const mapTarget = useRef<HTMLDivElement>(null);
+  const state = useRef<MapState | null>(null);
+
+  useEffect(() => {
+    const target = mapTarget.current;
+    if (!target) return;
+    const layers = new Map(catalog.layers.map(item =>
+      [item.layerId, new VectorLayer({ source: new VectorSource<Feature<Geometry>>() })]));
+    const focus = new VectorLayer({ source: new VectorSource<Feature<Geometry>>() });
+    const measurements = new VectorLayer({ source: new VectorSource<Feature<Geometry>>() });
+    const view = new View({ projection, center: [650030, 750020], resolution: 2,
+      minResolution: .025, maxResolution: 100000, enableRotation: false });
+    const map = new OlMap({ target, view, layers: [...layers.values(), focus, measurements],
+      controls: [new ScaleLine({ units: "metric" })] });
+    const updateBounds = () => {
+      const size = map.getSize();
+      if (size?.[0] && size[1]) {
+        const updated = view.calculateExtent(size).map(value => Math.round(value * 100) / 100) as Bounds;
+        setBounds(previous => previous?.every((value, index) => value === updated[index]) ? previous : updated);
+      }
+    };
+    map.on("moveend", updateBounds);
+    let frame = 0;
+    const onViewChange = view.on(["change:center", "change:resolution"], () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(updateBounds);
+    });
+    map.on("pointermove", event => {
+      if (!event.dragging) setCoordinates(event.coordinate.map(value => value.toFixed(2)).join(" / "));
+    });
+    state.current = { map, layers, focus, measurements };
+    let initialized = false;
+    const observer = new ResizeObserver(() => {
+      map.updateSize();
+      if (!initialized && map.getSize()?.every(value => value > 0)) {
+        initialized = true;
+        view.fit(buffer(catalog.extent ?? home, 4), { padding: [26, 26, 26, 26], maxZoom: 20 });
+      }
+      updateBounds();
+    });
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      unByKey(onViewChange);
+      map.dispose();
+      state.current = null;
+    };
+  }, [catalog]);
+
+  useEffect(() => {
+    const current = state.current;
+    if (!current) return;
+    const onClick = current.map.on("singleclick", event => {
+      if (mode) return;
+      const id = current.map.forEachFeatureAtPixel(event.pixel, feature => feature.getId(), { hitTolerance: 3 });
+      if (typeof id === "string") onSelect(id);
+    });
+    return () => unByKey(onClick);
+  }, [catalog, mode, onSelect]);
+
+  useEffect(() => {
+    const current = state.current;
+    if (!current) return;
+    const dark = theme === "dark";
+    catalog.layers.forEach(({ layerId }, index) => {
+      const layer = current.layers.get(layerId);
+      layer?.setStyle(new Style({
+        fill: new Fill({ color: dark ? "rgba(66,115,103,.35)" : "rgba(73,122,100,.15)" }),
+        stroke: new Stroke({ color: (dark ? palette : lightPalette)[index % palette.length], width: 2 }),
+      }));
+      layer?.setVisible(settings[layerId].visible);
+      layer?.setOpacity(settings[layerId].opacity / 100);
+    });
+    current.focus.setStyle(new Style({
+      fill: new Fill({ color: dark ? "rgba(232,182,96,.24)" : "rgba(220,151,48,.20)" }),
+      stroke: new Stroke({ color: dark ? "#ffe2a2" : "#783d0c", width: 3 }),
+    }));
+    current.measurements.setStyle(new Style({
+      fill: new Fill({ color: "rgba(120,158,232,.18)" }),
+      stroke: new Stroke({ color: dark ? "#a8c7ff" : "#254bb1", width: 2.5, lineDash: [6, 3] }),
+    }));
+  }, [catalog, settings, theme]);
+
+  const viewLayers = catalog.layers.filter(layer => settings[layer.layerId].visible).map(layer => layer.layerId).join(",");
+
+  useEffect(() => {
+    const current = state.current;
+    if (!bounds || !current) return;
+    const controller = new AbortController();
+    const layers = viewLayers ? viewLayers.split(",") : [];
+    const timer = setTimeout(() => {
+      Promise.allSettled(layers.map(id => readOffice<MapResponse>(
+        "layers/" + id + "/features?limit=500&bbox=" + bounds.join(","), controller.signal)))
+        .then(responses => {
+          if (controller.signal.aborted) return;
+          setLoadError(responses.some(response => response.status === "rejected"));
+          responses.forEach((response, index) => {
+            const source = current.layers.get(layers[index])?.getSource();
+            source?.clear();
+            if (response.status === "fulfilled") {
+              source?.addFeatures(response.value.items.flatMap(item => mapFeature(item.geometry, item.featureId)));
+            }
+          });
+        });
+    }, 120);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [bounds, catalog, viewLayers]);
+
+  useEffect(() => {
+    const current = state.current;
+    if (!current) return;
+    const features = mapFeature(selected?.geometry ?? null, selected?.featureId);
+    current.focus.getSource()!.clear();
+    current.focus.getSource()!.addFeatures(features);
+    const shape = features[0]?.getGeometry();
+    if (shape) current.map.getView().fit(buffer(shape.getExtent(), 10), { padding: [34, 34, 34, 34], maxZoom: 22 });
+  }, [catalog, selected]);
+
+  useEffect(() => {
+    const current = state.current;
+    if (!mode || !current) return;
+    const interaction = new Draw({ source: current.measurements.getSource()!, type: mode, stopClick: true });
+    interaction.on("drawstart", () => current.measurements.getSource()!.clear());
+    interaction.on("drawend", ({ feature }) => {
+      const shape = feature.getGeometry();
+      if (shape instanceof LineString) setMeasured({ mode, value: shape.getLength() });
+      else if (shape instanceof Polygon) setMeasured({ mode, value: shape.getArea() });
+      setMode(null);
+    });
+    current.map.addInteraction(interaction);
+    return () => { current.map.removeInteraction(interaction); };
+  }, [catalog, mode]);
+
+  function zoom(delta: number) {
+    const view = state.current?.map.getView();
+    if (view) view.setZoom((view.getZoom() ?? 16) + delta);
+  }
+
+  async function fullExtent() {
+    setExtentError(false);
+    try {
+      const visible = viewLayers ? viewLayers.split(",") : [];
+      const results = await Promise.all(visible.map(id => readOffice<LayerExtent>("layers/" + id + "/extent")));
+      const extents = results.flatMap(item => item.bounds ? [item.bounds] : []);
+      const extent = extents.reduce<Bounds | null>((a, b) => !a ? b : [
+        Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3]),
+      ], null);
+      state.current?.map.getView().fit(buffer(extent ?? catalog.extent ?? home, 4), {
+        padding: [26, 26, 26, 26], maxZoom: 20,
+      });
+    } catch { setExtentError(true); }
+  }
+
+  function focusParcel() {
+    const current = state.current;
+    const shape = current?.focus.getSource()?.getFeatures()[0]?.getGeometry();
+    if (shape) current?.map.getView().fit(buffer(shape.getExtent(), 10), { padding: [34, 34, 34, 34], maxZoom: 22 });
+  }
+
+  function clearMeasurement() {
+    state.current?.measurements.getSource()?.clear();
+    setMode(null);
+    setMeasured(null);
+  }
+
+  return <section className="workspace-map office-map" aria-label={copy.mapRegion}>
+    <div className="map-strip">
+      <h2><Icon name="layers" />{copy.map}</h2><bdi className="technical" dir="ltr">EPSG:22992</bdi>
+    </div>
+    <div className={"map-surface" + (grid ? "" : " plain-map")} dir="ltr" data-extent={bounds?.join(",")}>
+      <div className="map-target" ref={mapTarget} tabIndex={0} aria-label={copy.mapRegion}
+        onPointerDownCapture={event => event.currentTarget.focus({ preventScroll: true })} />
+      <div className="map-controls">
+        <button type="button" className="icon-button" aria-label={copy.zoomIn} title={copy.zoomIn} onClick={() => zoom(1)}><Icon name="plus" /></button>
+        <button type="button" className="icon-button" aria-label={copy.zoomOut} title={copy.zoomOut} onClick={() => zoom(-1)}><Icon name="minus" /></button>
+        <button type="button" className="icon-button" aria-label={labels.fullExtent} title={labels.fullExtent} onClick={fullExtent}><Icon name="fit" /></button>
+        {selected?.geometry && <button type="button" className="icon-button"
+          aria-label={labels.focusParcel} title={labels.focusParcel} onClick={focusParcel}><Icon name="target" /></button>}
+      </div>
+      {(loadError || extentError || catalog.unavailable) && <p className="map-empty" role="status" dir={locale === "ar" ? "rtl" : "ltr"}>
+        {extentError ? labels.extentError : labels.layerLoadError}
+      </p>}
+    </div>
+    <div className="office-map-tools">
+      <div className="office-tool-row">
+        <button type="button" className="icon-button" aria-label={labels.distance} title={labels.distance}
+          aria-pressed={mode === "LineString"} onClick={() => setMode(mode === "LineString" ? null : "LineString")}><Icon name="ruler" /></button>
+        <button type="button" className="icon-button" aria-label={labels.area} title={labels.area}
+          aria-pressed={mode === "Polygon"} onClick={() => setMode(mode === "Polygon" ? null : "Polygon")}><Icon name="area" /></button>
+        {(measured || mode) && <button type="button" className="icon-button" aria-label={labels.clearMeasure}
+          title={labels.clearMeasure} onClick={clearMeasurement}><Icon name="close" /></button>}
+        <bdi dir="ltr" className="technical map-coordinates" aria-label={copy.coordinates}>{coordinates || "X / Y"}</bdi>
+      </div>
+      {mode && <p className="tool-note" role="status">{labels.measurementHint}</p>}
+      {measured && <output className="tool-note" aria-label={labels.measurements}>
+        <bdi dir="ltr">{new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(measured.value)}</bdi>
+        {" "}{measured.mode === "Polygon" ? (locale === "ar" ? "م²" : "m²") : (locale === "ar" ? "م" : "m")}
+      </output>}
+      <details className="office-layer-menu">
+        <summary><Icon name="layers" />{labels.layers}</summary>
+        <label className="office-layer-row"><input type="checkbox" checked={grid} onChange={event => setGrid(event.target.checked)} />{labels.showGrid}</label>
+        {catalog.layers.map((layer, index) => {
+          const setting = settings[layer.layerId];
+          const label = labels[layer.layerId as keyof typeof labels] ?? layer.label;
+          return <div className="office-layer-controls" key={layer.layerId}>
+            <label className="office-layer-row"><input type="checkbox" checked={setting.visible} onChange={event => {
+              const visible = event.target.checked;
+              setSettings(previous => ({ ...previous, [layer.layerId]: { ...previous[layer.layerId], visible } }));
+            }} />
+              <span className="swatch" aria-hidden="true" style={{ color: (theme === "dark" ? palette : lightPalette)[index % palette.length] }} />
+              {label}
+            </label>
+            <label className="opacity-control">{labels.opacity}<input aria-label={label + " " + labels.opacity}
+              type="range" min="10" max="100" step="5" value={setting.opacity} onChange={event => {
+                const opacity = Number(event.target.value);
+                setSettings(previous => ({ ...previous, [layer.layerId]: { ...previous[layer.layerId], opacity } }));
+              }} /><bdi dir="ltr">{setting.opacity}%</bdi></label>
+          </div>;
+        })}
+      </details>
+    </div>
+  </section>;
+}

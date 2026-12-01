@@ -6,9 +6,19 @@ import {
 } from "../../lib/workspace";
 import { WorkspaceShell } from "../../workspace-shell";
 import WorkspaceView from "../../workspace-view";
+import OfficeWorkbench from "../../office/workbench";
+import type { Layer, LayerExtent, WorkspaceMapCatalog } from "../../office/types";
 
 type FeatureSearch = { items: { featureId: string }[] };
 type FeatureMap = { items: ParcelMapFeature[] };
+
+async function readOfficeCatalog(): Promise<WorkspaceMapCatalog> {
+  const layers = await sessionRead<Layer[]>("layers");
+  const primary = layers?.find(layer => layer.layerId === "cp_parcel") ?? layers?.[0];
+  const extent = primary ? await sessionRead<LayerExtent>("layers/" + primary.layerId + "/extent") : null;
+  return { layers: layers ?? [], primaryLayer: primary?.layerId ?? null, extent: extent?.bounds ?? null,
+    unavailable: layers === null || Boolean(primary && !extent) };
+}
 
 type DraftComparison = {
   requestId: string; revision: number; scopeId: string; proposerId: string; spatialDecision: unknown;
@@ -47,6 +57,14 @@ export default async function RoleWorkspace({ params }: { params: Promise<{ role
   const { role: requested } = await params;
   const { roles, profile } = await requireWorkspace(requested);
   const role = requested as WorkspaceRole;
+  if (role === "office") {
+    const [catalog, preferences] = await Promise.all([readOfficeCatalog(), cookies()]);
+    const saved = Number(preferences.get(shareCookie(role))?.value);
+    return <WorkspaceShell roles={roles} profile={profile}>
+      <OfficeWorkbench catalog={catalog} profile={profile}
+        initialShare={Number.isFinite(saved) ? clampShare(saved) : workspaceShare(role)} />
+    </WorkspaceShell>;
+  }
   const [data, preferences] = await Promise.all([readWorkspace(role, profile), cookies()]);
   const savedShare = Number(preferences.get(shareCookie(role))?.value);
   const initialShare = Number.isFinite(savedShare) ? clampShare(savedShare) : workspaceShare(role);

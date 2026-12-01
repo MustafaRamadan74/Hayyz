@@ -160,6 +160,14 @@ The Editor's project-name form saves a review draft for the sample parcel using 
 
 Run `./scripts/Verify-Stage12.ps1 -InstallDevelopment` to exercise the role routes and browser preferences and update the local stack.
 
+## Office parcel workbench
+
+In the Office workspace, search parcel number, project or district across the accessible scope. Selecting a result opens its approved details and zooms to its geometry, even if the parcel was outside the map view. The map requests visible data by extent and provides local grid, layer visibility, opacity, zoom, fit and measurement controls. It uses EPSG:22992 and does not load an external basemap.
+
+The parcel file has Attributes, Documents, Sheets and History tabs. Clerks with the upload grant can attach PDFs or images and add a version to an existing document. Each version has its own preview and download. The export controls open the parcel PDF and offer CSV and GeoJSON downloads. The History tab lists published versions without exposing draft contents.
+
+Run `./scripts/Verify-Stage13.ps1 -InstallDevelopment` for the same-origin Office browser suite against a disposable database and the local PDF renderer.
+
 ## Project directories
 
 | Location | Responsibility |

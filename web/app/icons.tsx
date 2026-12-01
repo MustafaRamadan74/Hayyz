@@ -17,6 +17,13 @@ const paths = {
   close: "m6 6 12 12M18 6 6 18",
   menu: "M4 6h16M4 12h16M4 18h16",
   layers: "m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5",
+  target: "M12 2v5m0 10v5M2 12h5m10 0h5m-3 0a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-5 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
+  ruler: "m3 16 13-13 5 5L8 21zM7 12l2 2m2-6 2 2m2-6 2 2",
+  area: "M4 4h16v16H4zM4 4l16 16M10 4v3m10 3h-3",
+  search: "M15 15l6 6m-4-10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z",
+  file: "M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6",
+  download: "M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4",
+  upload: "M12 15V3M8 7l4-4 4 4M5 16v4h14v-4",
 } satisfies Record<string, string>;
 
 export function Icon({ name }: { name: keyof typeof paths }) {

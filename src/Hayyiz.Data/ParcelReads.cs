@@ -12,6 +12,7 @@ public sealed record FeatureCard(Guid FeatureId, string LayerId, string Label, s
     int Srid, JsonElement Attributes, JsonElement? Geometry, string? EwkbHex, long Version);
 public sealed record MapFeature(Guid FeatureId, JsonElement Geometry);
 public sealed record LinkedSheetRow(Guid SheetId, string SheetName, string SourceRowKey, JsonElement Values);
+public sealed record ApprovedFeatureVersion(long Version, string Operation, DateTimeOffset ApprovedAt);
 public readonly record struct MapBounds(double MinX, double MinY, double MaxX, double MaxY);
 
 public sealed class ParcelReads(HayyizDbContext db)
@@ -85,6 +86,17 @@ public sealed class ParcelReads(HayyizDbContext db)
             ORDER BY f.feature_id LIMIT {limit}
             """).ToListAsync(token);
 
+    public Task<double[]?> ExtentAsync(Guid actor, string layer, CancellationToken token) =>
+        db.Database.SqlQuery<double[]?>($"""
+            WITH area AS (
+                SELECT ST_Extent(p.shape) AS box
+                FROM catalog.feature_read p JOIN gis.feature_registry f USING (feature_id)
+                WHERE p.layer_id={layer} AND NOT f.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
+            )
+            SELECT CASE WHEN box IS NOT NULL THEN ARRAY[ST_XMin(box),ST_YMin(box),ST_XMax(box),ST_YMax(box)] END AS "Value"
+            FROM area
+            """).SingleAsync(token);
+
     public Task<FeatureCard?> CardAsync(Guid actor, Guid feature, bool export, CancellationToken token) =>
         db.Database.SqlQuery<FeatureCard>($"""
             SELECT f.feature_id AS "FeatureId",f.layer_id AS "LayerId",coalesce(nullif(f.label,''),f."OBJECTID"::text) AS "Label",
@@ -113,4 +125,22 @@ public sealed class ParcelReads(HayyizDbContext db)
             WHERE f.feature_id={feature} AND NOT r.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
               AND docs.feature_has_grant(f.feature_id,{actor},'Export')
             """).SingleOrDefaultAsync(token);
+
+    public Task<List<ApprovedFeatureVersion>> HistoryAsync(Guid actor, Guid feature, int page, int size, CancellationToken token) =>
+        db.Database.SqlQuery<ApprovedFeatureVersion>($"""
+            WITH published AS (
+                SELECT item_id,request_id,base_version+1 AS version,operation
+                FROM review.change_items WHERE feature_id={feature}
+                UNION ALL
+                SELECT i.item_id,i.request_id,1::bigint,i.operation
+                FROM review.published_creations c JOIN review.change_items i USING (item_id)
+                WHERE c.feature_id={feature}
+            )
+            SELECT p.version AS "Version",p.operation AS "Operation",r.decided_at AS "ApprovedAt"
+            FROM published p JOIN review.change_requests r USING (request_id)
+            JOIN gis.feature_registry f ON f.feature_id={feature}
+            WHERE r.status='approved' AND NOT f.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
+            ORDER BY p.version DESC,r.decided_at DESC,p.item_id
+            LIMIT {size} OFFSET {(page-1)*size}
+            """).ToListAsync(token);
 }

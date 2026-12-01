@@ -15,3 +15,5 @@ The browser pasted and saved District A قطعة MU 20, قطعة MU 20 and MU 20
 At a 1440 px desktop width, the dark and light maps rendered the four distinct approved, CAD, proposed and snap styles. At 390 px, the Arabic layout opened both drawers and restored keyboard focus after Escape without horizontal overflow. The three reference tests and production map and drawer tests passed. Office downloaded a valid PDF for the mixed-direction approved parcel.
 
 The development stack now serves the Stage 12 web image locally. Browser captures are stored under .local/stage12-review. Stage 12 is ready for owner review.
+
+Mustafa authorized Stage 13.

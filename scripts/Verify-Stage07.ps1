@@ -1,6 +1,6 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([switch]$InstallDevelopment, [scriptblock]$AdditionalChecks)
+param([switch]$InstallDevelopment, [scriptblock]$AdditionalChecks, [scriptblock]$BrowserOrigin)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
@@ -86,7 +86,7 @@ CREATE EXTENSION postgis;
 
         $webPort = Get-LoopbackPort
         $env:HAYYIZ_PLAYWRIGHT_ORIGIN = "http://127.0.0.1:$webPort"
-        $env:HAYYIZ_API_ORIGIN = $env:HAYYIZ_AUTH_TEST_ORIGIN
+        $env:HAYYIZ_API_ORIGIN = if ($BrowserOrigin) { & $BrowserOrigin } else { $env:HAYYIZ_AUTH_TEST_ORIGIN }
         $env:HAYYIZ_AUTH_BROWSER_FIXTURES = $scratch.FullName
         $webLaunch = @{
             WorkingDirectory=(Join-Path $root 'web'); WindowStyle='Hidden'; PassThru=$true
