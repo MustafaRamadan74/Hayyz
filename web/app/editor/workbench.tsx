@@ -22,6 +22,9 @@ import { idLabel, requestPath, type ReviewEvidence } from "../review/model";
 import Link from "next/link";
 import { jobLink } from "../imports/model";
 import { importCopy } from "../imports/copy";
+import CadReference from "./cad-reference";
+import type { CadOverlay, TraceMode } from "./cad";
+import { cadCopy } from "./cad-copy";
 import "./editor.css";
 import "../review/review.css";
 
@@ -43,6 +46,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
 }) {
   const { locale, copy } = usePreferences();
   const labels = editorCopy(locale);
+  const cadLabels = cadCopy(locale);
   const workflow = reviewCopy(locale);
   const [stylePreview, setStylePreview] = useState(false);
   const [selected, setSelected] = useState<FeatureDetails[]>(noSelection);
@@ -56,6 +60,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const [correction, setCorrection] = useState<Draft>();
   const [box, setBox] = useState(false);
   const [drawing, setDrawing] = useState<SketchType | null>(null);
+  const [cadOverlay, setCadOverlay] = useState<CadOverlay>();
+  const [trace, setTrace] = useState<TraceMode | null>(null);
   const [rules, setRules] = useState<SnapRules>({});
   const [tolerance, setTolerance] = useState("0.5");
   const [marker, setMarker] = useState<Point | null>(null);
@@ -69,14 +75,17 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const layer = catalog.layers.find(item => item.layerId === layerId);
   const grants = scopesFor(profile, layerId);
   const scope = saved?.request.scopeId ?? (grants.some(item => item.scopeId === scopeId) ? scopeId : grants[0]?.scopeId ?? "");
+  const cadOwner = layerId + ":" + scope;
+  const cad = cadOverlay?.owner === cadOwner ? cadOverlay : undefined;
+  const cadReady = Boolean(cad?.visible && !cad.raw && !cad.pick && cad.layers.some(item => item.paths.length));
   const isDraft = !saved || saved.request.status === "draft";
   const stale = (isDraft || saved?.request.status === "submitted") && saved?.request.items.some(item => item.stale);
-  const dirty = formDirty || drawing !== null || current !== saved?.snapshot;
+  const dirty = formDirty || drawing !== null || trace !== null || current !== saved?.snapshot;
   const activeSnap = Number(tolerance) > 0 && Number(tolerance) <= 100;
   const scanLayers = Object.entries(rules).flatMap(([layerId, mode]) => mode === "off" ? [] : [{ layerId, mode }]);
   const lockedSelection = Boolean(current || saved);
   const canEdit = isDraft && !stale && (!current || Boolean(current.edit));
-  const canSave = canEdit && current?.preview.canCreateDraft && current.edit && !formDirty && !drawing
+  const canSave = canEdit && current?.preview.canCreateDraft && current.edit && !formDirty && !drawing && !trace
     && (!("boundary" in current.edit) || current.edit.boundary.confirmed);
   const canSubmit = saved && isDraft && !stale && !dirty && saved.snapshot.preview.canCreateDraft;
   const [requestPage, setRequestPage] = useState(1);
@@ -132,6 +141,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     setFields({});
     setFormDirty(false);
     setDrawing(null);
+    setTrace(null);
     setSnap(null);
     setMarker(null);
   }
@@ -233,10 +243,19 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
 
   const onSketch = useCallback((value: string) => {
     if (!drawing) return;
-    setFields(previous => ({ ...previous, [drawing === "LineString" ? "toolWkt" : "geometryWkt"]: value }));
+    const usesLine = operation === "split" || operation === "reshape" || operation === "shared";
+    setFields(previous => ({ ...previous, [usesLine ? "toolWkt" : "geometryWkt"]: value }));
     setFormDirty(true);
     setDrawing(null);
-  }, [drawing]);
+  }, [drawing, operation]);
+
+  const onTrace = useCallback((value: string) => {
+    setFields(previous => ({ ...previous, [operation === "reshape" ? "toolWkt" : "geometryWkt"]: value }));
+    setStatus(cadLabels.traced);
+    setError("");
+    setFormDirty(true);
+    setTrace(null);
+  }, [operation, cadLabels.traced]);
 
   function update(patch: Fields) {
     setFields(previous => ({ ...previous, ...patch }));
@@ -260,6 +279,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       });
       setFormDirty(false);
       setDrawing(null);
+      setTrace(null);
     });
   }
 
@@ -344,21 +364,40 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     : operation !== "merge" && operation !== "shared" && operation !== "draw" && selected.length !== requiredCount
       ? labels.selectOne : "";
   const topology = previousCommand?.operation === "split" || previousCommand?.operation === "merge";
+  const mapAvailable = !cad?.raw && !cad?.pick;
+  const cadTool = operation === "reshape" ? "edge" : (operation === "replace" || operation === "draw")
+    && layer?.geometryType.includes("Polygon") ? "perimeter" : null;
+
+  function cancelMapEdit() {
+    setDrawing(null);
+    setTrace(null);
+  }
 
   const mapControls = <>
-    <button type="button" className="ui-button secondary" aria-pressed={!box && !drawing} disabled={busy}
-      onClick={() => { setBox(false); setDrawing(null); }}>{labels.select}</button>
-    <button type="button" className="ui-button secondary" aria-pressed={box} disabled={busy || lockedSelection}
-      onClick={() => { setBox(!box); setDrawing(null); }}>{labels.box}</button>
+    <button type="button" className="ui-button secondary" aria-pressed={!box && !drawing && !trace} disabled={busy || !mapAvailable}
+      onClick={() => { setBox(false); cancelMapEdit(); }}>{labels.select}</button>
+    <button type="button" className="ui-button secondary" aria-pressed={box} disabled={busy || lockedSelection || !mapAvailable}
+      onClick={() => { setBox(!box); cancelMapEdit(); }}>{labels.box}</button>
     <label className="editor-tool-picker">{labels.selectTool}
       <select value={operation} disabled={busy || !canEdit || topology} onChange={event => changeTool(event.target.value as Operation)}>
         {operations.map(tool => <option key={tool} value={tool}>{labels[tool]}</option>)}
       </select>
     </label>
     {(line || shape) && <button type="button" className="ui-button secondary" aria-pressed={Boolean(drawing)}
-      disabled={busy || !canEdit || Boolean(blocked)}
-      onClick={() => { setBox(false); setDrawing(drawing ? null : sketchType); }}>{line ? labels.sketchLine : labels.sketchShape}</button>}
-    <button type="button" className="ui-button secondary" onClick={() => { setStylePreview(true); setDrawing(null); }}>
+      disabled={busy || !canEdit || Boolean(blocked) || !mapAvailable}
+      onClick={() => { setBox(false); setTrace(null); setDrawing(drawing ? null : sketchType); }}>{line ? labels.sketchLine : labels.sketchShape}</button>}
+    {cadReady && cadTool && <>
+      <button type="button" className="ui-button secondary" aria-pressed={Boolean(trace)}
+        disabled={busy || !canEdit || Boolean(blocked) || !activeSnap}
+        onClick={() => { setBox(false); setDrawing(null); setTrace(trace ? null : cadTool); }}>
+        {cadTool === "edge" ? cadLabels.traceEdge : cadLabels.traceRing}
+      </button>
+      {trace && cadTool === "edge" && <label className="cad-trace-check">
+        <input type="checkbox" checked={trace === "long-edge"}
+          onChange={event => setTrace(event.target.checked ? "long-edge" : "edge")} />{cadLabels.traceLong}
+      </label>}
+    </>}
+    <button type="button" className="ui-button secondary" onClick={() => { setStylePreview(true); cancelMapEdit(); }}>
       {labels.stylePreview}
     </button>
   </>;
@@ -370,7 +409,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     </div> : <EditMap catalog={catalog} selected={selected} layerId={layerId} scope={scope} preview={current?.preview}
       rules={rules} tolerance={activeSnap ? Number(tolerance) : 0} drawing={drawing}
       box={box} marker={marker} sketchWkt={formDirty ? liveSketch ?? "" : ""} onSelect={choose} onSketch={onSketch}
-      onCancel={() => setDrawing(null)} controls={mapControls} />}
+      onCancel={cancelMapEdit} controls={mapControls} cad={cad} trace={trace} onTrace={onTrace} />}
     panel={<div className="pane-inner editor-panel">
       <header className="editor-panel-header">
         <h2>{copy.parcels}</h2>
@@ -413,6 +452,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
               onChange={event => { setTolerance(event.target.value); setSnap(null); }} /></label>
           </div>
         </details>
+        <CadReference key={cadOwner} owner={cadOwner} layer={layerId} scope={scope} onOverlay={setCadOverlay}
+          editing={Boolean(drawing || trace || stylePreview)} />
         <section className="editor-tool" aria-label={labels.editTools}>
           <h3>{labels[operation]}</h3>
           {stale ? <p role="alert">{labels.stale}</p> : canEdit && layer ? <ToolForm operation={operation} layer={layer}

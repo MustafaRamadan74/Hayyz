@@ -35,7 +35,8 @@ type Shape = {
 };
 export type Preview = {
   beforeAreaSquareMetres: number; afterAreaSquareMetres: number; sourceAreas: number[];
-  results: Shape[]; messages: { code: string; message: string }[]; attributeConflicts: string[];
+  addedAreaSquareMetres?: number; removedAreaSquareMetres?: number;
+  results: Shape[]; messages: { code: string; message: string; areaSquareMetres?: number }[]; attributeConflicts: string[];
   canCreateDraft: boolean;
 };
 
@@ -88,6 +89,7 @@ export function restore(draft: Draft, sources: FeatureDetails[]): Snapshot {
   return { edit, sources: base, preview: {
     sourceAreas, beforeAreaSquareMetres: details?.beforeAreaSquareMetres ?? sourceAreas.reduce((sum, item) => sum + item, 0),
     afterAreaSquareMetres: details?.afterAreaSquareMetres ?? results.reduce((sum, shape) => sum + shape.areaSquareMetres, 0),
+    addedAreaSquareMetres: details?.addedAreaSquareMetres, removedAreaSquareMetres: details?.removedAreaSquareMetres,
     results, messages: details?.messages ?? [], attributeConflicts: [], canCreateDraft: !draft.items.some(item => item.stale),
   } };
 }

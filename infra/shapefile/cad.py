@@ -1,0 +1,140 @@
+"""Read bounded CAD reference vectors in a short-lived GDAL process."""
+import json
+import math
+from pathlib import Path
+import re
+import resource
+import sys
+from tempfile import TemporaryDirectory
+
+from osgeo import gdal, ogr, osr
+
+MAX_CAD_UPLOAD = 8 * 1024 * 1024
+MAX_VECTORS = 4_000
+MAX_VERTICES = 100_000
+UNIT_METRES = {"m": 1, "mm": .001, "cm": .01, "ft": .3048, "in": .0254}
+DXF_UNITS = {1: "in", 2: "ft", 4: "mm", 5: "cm", 6: "m"}
+
+
+def declared_units(payload):
+    header = payload[:262144]
+    match = re.search(rb"(?m)^\s*9\s*\r?\n\$INSUNITS\s*\r?\n[ \t]*70[ \t]*\r?\n[ \t]*(\d+)[ \t]*\r?$", header)
+    return DXF_UNITS.get(int(match[1])) if match else None
+
+
+def projector(srid, units):
+    if not srid:
+        return lambda x, y: [x, y]
+    source = osr.SpatialReference()
+    try:
+        source.ImportFromEPSG(srid)
+    except RuntimeError as error:
+        raise ValueError("The source EPSG code is unavailable.") from error
+    target = osr.SpatialReference()
+    target.ImportFromEPSG(22992)
+    for crs in (source, target):
+        crs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    if source.IsProjected() and units in UNIT_METRES:
+        factor = UNIT_METRES[units] / source.GetLinearUnits()
+    elif source.IsGeographic() and units == "deg":
+        factor = math.pi / (180 * source.GetAngularUnits())
+    else:
+        raise ValueError("The chosen drawing units do not match the source CRS.")
+    transform = osr.CoordinateTransformation(source, target)
+
+    def project(x, y):
+        try:
+            return list(transform.TransformPoint(x * factor, y * factor)[:2])
+        except RuntimeError as error:
+            raise ValueError("A drawing coordinate is outside the source CRS.") from error
+
+    return project
+
+
+def read_shapes(geometry):
+    kind = ogr.GT_Flatten(geometry.GetGeometryType())
+    if kind == ogr.wkbPoint:
+        yield [geometry.GetPoint(0)]
+    elif kind in (ogr.wkbLineString, ogr.wkbLinearRing):
+        yield [geometry.GetPoint(i) for i in range(geometry.GetPointCount())]
+    elif kind in (ogr.wkbPolygon, ogr.wkbMultiPolygon, ogr.wkbMultiLineString,
+                  ogr.wkbMultiPoint, ogr.wkbGeometryCollection):
+        for index in range(geometry.GetGeometryCount()):
+            yield from read_shapes(geometry.GetGeometryRef(index))
+
+
+def decode(payload, extension, srid, units, directory):
+    driver = "DXF"
+    if extension == "dwg":
+        signature = payload[:6]
+        if signature != b"AC1015":
+            revision = signature.decode("ascii") if re.fullmatch(rb"AC[0-9]{4}", signature) else "unrecognized"
+            raise ValueError(f"DWG version {revision} is unsupported. Use DWG R2000 (AC1015) or ASCII DXF.")
+        driver = "CAD"
+    elif payload.startswith(b"AutoCAD Binary DXF"):
+        raise ValueError("Binary DXF is unsupported. Export ASCII DXF.")
+    path = Path(directory) / ("reference." + extension)
+    path.write_bytes(payload)
+    gdal.SetConfigOption("DXF_FEATURE_LIMIT_PER_BLOCK", "500")
+    dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR, allowed_drivers=[driver])
+    if dataset is None:
+        raise ValueError("The drawing could not be opened.")
+    project = projector(srid, units)
+    layers, vector_count, vertex_count, entity_count, ignored = {}, 0, 0, 0, 0
+    for layer in dataset:
+        for feature in layer:
+            entity_count += 1
+            if entity_count > 10_000:
+                raise ValueError("The drawing exceeds the 10,000 entity limit.")
+            if driver == "DXF" and (feature.GetField("PaperSpace") or (feature.GetStyleString() or "").startswith("LABEL(")):
+                ignored += 1
+                continue
+            name = feature.GetField("Layer") if driver == "DXF" else layer.GetName()
+            name = (name or "0").strip()
+            if len(name) > 120 or not name or any(ord(c) < 32 for c in name):
+                raise ValueError("A drawing layer has an invalid name.")
+            geometry = feature.GetGeometryRef()
+            if geometry is None or geometry.IsEmpty():
+                ignored += 1
+                continue
+            if geometry.WkbSize() > 2_000_000:
+                raise ValueError("A drawing entity exceeds the geometry limit.")
+            shape = geometry.GetLinearGeometry(4.0)
+            if shape.WkbSize() > 2_000_000:
+                raise ValueError("A drawing curve exceeds the geometry limit.")
+            count_before = vector_count
+            for points in read_shapes(shape):
+                vector_count += 1
+                vertex_count += len(points)
+                if vector_count > MAX_VECTORS or vertex_count > MAX_VERTICES or (name not in layers and len(layers) >= 64):
+                    raise ValueError("The drawing exceeds 64 layers, 4,000 vectors or 100,000 vertices. Export the working area.")
+                if not all(math.isfinite(v) and abs(v) <= 1e10 for point in points for v in point[:2]):
+                    raise ValueError("A drawing coordinate is outside the supported range.")
+                positions = [project(x, y) for x, y, *_ in points]
+                if not all(math.isfinite(v) and abs(v) <= 1e10 for point in positions for v in point):
+                    raise ValueError("A drawing coordinate is outside the target grid.")
+                if positions:
+                    layers.setdefault(name, []).append(positions)
+            ignored += int(count_before == vector_count)
+    if not layers:
+        raise ValueError("The drawing has no supported model-space points or lines.")
+    return {"format": "DWG R2000" if driver == "CAD" else "ASCII DXF",
+            "declaredUnits": declared_units(payload) if extension == "dxf" else None,
+            "projected": bool(srid), "ignored": ignored,
+            "layers": [{"name": name, "paths": paths} for name, paths in sorted(layers.items())]}
+
+
+if __name__ == "__main__":
+    try:
+        extension, srid, units, directory = sys.argv[1:]
+        resource.setrlimit(resource.RLIMIT_CPU, (14, 15))
+        gdal.UseExceptions()
+        osr.UseExceptions()
+        value = decode(sys.stdin.buffer.read(MAX_CAD_UPLOAD), extension, int(srid), units, directory)
+        sys.stdout.write(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+    except ValueError as error:
+        sys.stdout.write(json.dumps({"message": str(error)}))
+        sys.exit(2)
+    except (OSError, RuntimeError, UnicodeError):
+        sys.stdout.write(json.dumps({"message": "The drawing could not be decoded or projected."}))
+        sys.exit(2)

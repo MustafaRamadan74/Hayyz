@@ -35,6 +35,10 @@ export default function Comparison({ snapshot }: { snapshot: Snapshot }) {
         <dt>{label}</dt><dd>{size(total[index])}</dd>
       </div>)}
     </dl>
+    {Boolean(preview.addedAreaSquareMetres || preview.removedAreaSquareMetres) && <dl className="editor-area-delta">
+      <div><dt>{labels.areaAdded}</dt><dd>{size(preview.addedAreaSquareMetres ?? 0)}</dd></div>
+      <div><dt>{labels.areaRemoved}</dt><dd>{size(preview.removedAreaSquareMetres ?? 0)}</dd></div>
+    </dl>}
     {shared && <ul className="editor-pair">
       {sources.map((source, index) => <li key={source.featureId}>
         <bdi dir="auto">{source.label}</bdi>
@@ -61,7 +65,9 @@ export default function Comparison({ snapshot }: { snapshot: Snapshot }) {
       <summary>{labels.warnings}</summary>
       <ul className="editor-warnings">
         {preview.messages.map(message => <li key={message.code}>
-          {message.code === "splitIdentifiers" ? labels.splitHint : message.message}
+          {message.code === "overlap" && message.areaSquareMetres !== undefined ?
+            <>{labels.overlapArea} {size(message.areaSquareMetres)}</> :
+            message.code === "splitIdentifiers" ? labels.splitHint : message.message}
         </li>)}
       </ul>
     </details>}

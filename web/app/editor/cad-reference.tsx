@@ -1,0 +1,214 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { sessionUpload } from "../lib/session-client";
+import { usePreferences } from "../preferences";
+import { alignCad, drawingUnits, type CadDrawing, type CadLayer, type CadOverlay, type DrawingUnit } from "./cad";
+import { cadCopy } from "./cad-copy";
+import { editorCopy } from "./copy";
+import type { Point, SnapRules } from "./model";
+
+type Controls = [string, string, string, string];
+type Pick = { side: "cad" | "grid"; index: 0 | 2 };
+const blank: Controls = ["", "", "", ""];
+const noLayers: CadLayer[] = [];
+
+function points(values: Controls): [Point, Point] | null {
+  if (values.some(value => !value.trim() || !Number.isFinite(Number(value)) || Math.abs(Number(value)) > 1e10)) return null;
+  return [[Number(values[0]), Number(values[1])], [Number(values[2]), Number(values[3])]];
+}
+
+export default function CadReference({ owner, layer, scope, onOverlay, editing }: {
+  owner: string; layer: string; scope: string; onOverlay: (overlay: CadOverlay | undefined) => void; editing: boolean;
+}) {
+  const { locale } = usePreferences();
+  const labels = cadCopy(locale);
+  const snaps = editorCopy(locale);
+  const [file, setFile] = useState<File>();
+  const [document, setDocument] = useState<CadDrawing>();
+  const [aligned, setAligned] = useState<CadLayer[]>();
+  const [enabled, setEnabled] = useState<string[]>([]);
+  const [method, setMethod] = useState<"local" | "epsg">("local");
+  const [units, setUnits] = useState("");
+  const [epsg, setEpsg] = useState("");
+  const [cad, setCad] = useState<Controls>(blank);
+  const [grid, setGrid] = useState<Controls>(blank);
+  const [visible, setVisible] = useState(true);
+  const [opacity, setOpacity] = useState(70);
+  const [snap, setSnap] = useState<SnapRules[string]>("off");
+  const [raw, setRaw] = useState(false);
+  const [fit, setFit] = useState(0);
+  const [pick, setPick] = useState<Pick>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const display = raw ? document?.layers ?? noLayers : aligned ?? noLayers;
+  const layers = useMemo(() => display.filter(item => enabled.includes(item.name)), [display, enabled]);
+
+  useEffect(() => {
+    function point([x, y]: Point) {
+      if (!pick) return;
+      const update = pick.side === "cad" ? setCad : setGrid;
+      update(old => {
+        const values = [...old] as Controls;
+        values[pick.index] = String(x);
+        values[pick.index + 1] = String(y);
+        return values;
+      });
+      setPick(undefined);
+      setAligned(undefined);
+    }
+    onOverlay(document ? { owner, layers, raw, visible: raw || visible, opacity: raw ? 1 : opacity / 100,
+      snap: raw ? "off" : snap, fit, pick: pick ? { point } : null } : undefined);
+  }, [owner, document, layers, raw, visible, opacity, snap, fit, pick, onOverlay]);
+
+  async function read(source: File, projected: boolean) {
+    const form = new FormData();
+    form.set("file", source);
+    form.set("layerId", layer);
+    form.set("scopeId", scope);
+    if (projected) {
+      form.set("sourceSrid", epsg);
+      form.set("units", units);
+    }
+    const response = await sessionUpload("cad/references", form, crypto.randomUUID());
+    if (response.ok) return response.json() as Promise<CadDrawing>;
+    const problem = await response.json().catch(() => null);
+    throw new Error(problem?.title ?? labels.uploadError);
+  }
+
+  async function upload() {
+    if (!file || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const loaded = await read(file, false);
+      setDocument(loaded);
+      setEnabled(loaded.layers.map(item => item.name));
+      setAligned(undefined);
+      setCad(blank);
+      setGrid(blank);
+      setRaw(false);
+      setVisible(true);
+      setUnits(loaded.declaredUnits ?? "");
+      setPick(undefined);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : labels.uploadError);
+    } finally { setBusy(false); }
+  }
+
+  async function align() {
+    if (!document || !file || busy) return;
+    setError("");
+    if (!units) { setError(labels.sourceRequired); return; }
+    if (method === "local") {
+      const source = points(cad), target = points(grid);
+      if (!source || !target) { setError(labels.coordinatesRequired); return; }
+      if (!(units in drawingUnits)) { setError(labels.sourceRequired); return; }
+      const result = alignCad(document.layers, units as DrawingUnit, source, target);
+      if (result === "coincident") { setError(labels.coincident); return; }
+      if (result === "units") { setError(labels.unitMismatch); return; }
+      if (result === "outside") { setError(labels.outOfRange); return; }
+      setAligned(result);
+    } else {
+      if (!/^[1-9][0-9]{0,5}$/.test(epsg)) { setError(labels.epsgRequired); return; }
+      setBusy(true);
+      try {
+        setAligned((await read(file, true)).layers);
+      } catch (error) {
+        setError(error instanceof Error ? error.message : labels.uploadError);
+        return;
+      } finally { setBusy(false); }
+    }
+    setRaw(false);
+    setVisible(true);
+    setPick(undefined);
+  }
+
+  function coordinates(side: Pick["side"], values: Controls) {
+    const update = side === "cad" ? setCad : setGrid;
+    const label = side === "cad" ? labels.cadPoint : labels.gridPoint;
+    return ([0, 2] as const).map((index, order) => <fieldset key={index} className="cad-pair">
+      <legend>{label} {order + 1}</legend>
+      {([labels.east, labels.north]).map((axis, column) => <label key={axis}>{axis}
+        <input dir="ltr" inputMode="decimal" type="number" step="any" aria-label={label + " " + (order + 1) + " " + axis}
+          value={values[index + column]} onChange={event => {
+            update(values.map((value, i) => i === index + column ? event.target.value : value) as Controls);
+            setAligned(undefined);
+          }} />
+      </label>)}
+      <button className="ui-button secondary" type="button" aria-label={(side === "cad" ? labels.captureCad : labels.capture) + " " + (order + 1)}
+        onClick={() => { setRaw(side === "cad"); setPick({ side, index }); if (side === "cad") setFit(old => old + 1); }}>
+        {side === "cad" ? labels.captureCad : labels.capture}
+      </button>
+    </fieldset>);
+  }
+
+  return <details className="editor-details cad-reference">
+    <summary>{labels.cad}</summary>
+    <fieldset disabled={!scope || busy || editing} className="editor-fieldset">
+      <div className="cad-actions">
+        <label>{labels.file}<input type="file" accept=".dxf,.dwg" onChange={event => {
+          setFile(event.target.files?.[0]); setDocument(undefined); setAligned(undefined); setRaw(false); setPick(undefined); setError("");
+        }} /></label>
+        <button className="ui-button secondary" type="button" disabled={!file} onClick={() => void upload()}>{labels.read}</button>
+      </div>
+      <p className="editor-note">{labels.formats}</p>
+      {document && <>
+        <div className="cad-status"><bdi dir="ltr" className="technical">{document.format}</bdi>
+          <span>{aligned ? labels.aligned : labels.pending}</span>
+        </div>
+        {document.ignored > 0 && <p className="editor-note">{labels.exported} <bdi dir="ltr">{document.ignored}</bdi></p>}
+        <div className="editor-fields">
+          <label>{labels.alignment}<select value={method} onChange={event => {
+            setMethod(event.target.value === "epsg" ? "epsg" : "local");
+            if (event.target.value === "local" && units === "deg") setUnits("");
+            setAligned(undefined); setPick(undefined);
+          }}><option value="local">{labels.local}</option><option value="epsg">{labels.epsg}</option></select></label>
+          <label>{labels.units}<select value={units} onChange={event => { setUnits(event.target.value); setAligned(undefined); }}>
+            <option value="">{labels.chooseUnits}</option>
+            {(Object.keys(drawingUnits) as DrawingUnit[]).map(unit => <option key={unit} value={unit}>{labels[unit]}</option>)}
+            {method === "epsg" && <option value="deg">{labels.deg}</option>}
+          </select></label>
+          {method === "epsg" && <label>{labels.sourceEpsg}<input dir="ltr" type="number" min="1" max="999999"
+            value={epsg} onChange={event => { setEpsg(event.target.value); setAligned(undefined); }} /></label>}
+        </div>
+        {method === "local" && <>
+          <p className="editor-note">{labels.pointsHint}</p>
+          <div className="cad-control-points">{coordinates("cad", cad)}{coordinates("grid", grid)}</div>
+        </>}
+        <div className="cad-actions">
+          <button className="ui-button primary" type="button" onClick={() => void align()}>{labels.apply}</button>
+          <button className="ui-button secondary" type="button" onClick={() => {
+            setRaw(!raw); setPick(undefined);
+          }}>{raw ? labels.doneRaw : labels.showRaw}</button>
+          <button className="ui-button secondary" type="button" disabled={!layers.length}
+            onClick={() => setFit(old => old + 1)}>{labels.fit}</button>
+          {pick && <button className="ui-button secondary" type="button" onClick={() => setPick(undefined)}>
+            {labels.cancelPick}
+          </button>}
+        </div>
+        <fieldset className="cad-layers"><legend>{labels.layers}</legend>
+          {document.layers.map(item => <label key={item.name}>
+            <input type="checkbox" checked={enabled.includes(item.name)}
+              onChange={event => setEnabled(old => event.target.checked ? [...old, item.name] : old.filter(name => name !== item.name))} />
+            <bdi dir="auto">{item.name}</bdi>
+          </label>)}
+        </fieldset>
+        <div className="editor-fields">
+          <label className="cad-check">
+            <input type="checkbox" checked={visible} disabled={raw} onChange={event => setVisible(event.target.checked)} />{labels.show}
+          </label>
+          <label>{labels.opacity}<input type="range" min="10" max="100" step="5" value={opacity} disabled={raw}
+            onChange={event => setOpacity(event.target.valueAsNumber)} /></label>
+          <label>{labels.snap}<select value={snap} disabled={raw || !aligned || !visible}
+            onChange={event => setSnap(event.target.value as SnapRules[string])}>
+            <option value="off">{snaps.from}</option><option value="vertex">{snaps.vertex}</option><option value="edge">{snaps.edge}</option>
+          </select></label>
+        </div>
+      </>}
+    </fieldset>
+    {busy && <p className="editor-note" role="status">{labels.reading}</p>}
+    {error && <p className="editor-note" role="alert">{error}</p>}
+  </details>;
+}

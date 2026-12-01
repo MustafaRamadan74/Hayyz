@@ -7,6 +7,8 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 import struct
+import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
@@ -14,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from osgeo import gdal, ogr
+from cad import MAX_CAD_UPLOAD, UNIT_METRES
 
 MAX_UPLOAD = 16 * 1024 * 1024
 MAX_EXPANDED = 48 * 1024 * 1024
@@ -31,6 +34,7 @@ GEOMETRIES = {1: "Point", 3: "MultiLineString", 5: "MultiPolygon", 8: "MultiPoin
 FIELD_TYPES = {ogr.OFTInteger: "integer", ogr.OFTInteger64: "integer", ogr.OFTReal: "number",
                ogr.OFTDate: "date", ogr.OFTString: "text"}
 SLOTS = BoundedSemaphore(2)
+CAD_SLOTS = BoundedSemaphore(2)
 
 gdal.UseExceptions()
 gdal.SetConfigOption("SHAPE_RESTORE_SHX", "NO")
@@ -219,6 +223,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route = urlsplit(self.path)
+        if route.path == "/cad":
+            self.read_cad(parse_qs(route.query))
+            return
         if route.path != "/decode":
             self.send_json(404, {})
             return
@@ -244,6 +251,38 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(422, {"message": message})
         finally:
             SLOTS.release()
+
+    def read_cad(self, query):
+        if not CAD_SLOTS.acquire(blocking=False):
+            self.send_json(503, {"message": "CAD reader is busy."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= MAX_CAD_UPLOAD:
+                self.send_json(413, {"message": "Upload a drawing of at most 8 MiB."})
+                return
+            extension = query.get("format", [""])[0]
+            srid = query.get("srid", ["0"])[0]
+            units = query.get("units", [""])[0]
+            if (extension not in {"dxf", "dwg"} or not re.fullmatch(r"0|[1-9][0-9]{0,5}", srid)
+                    or (srid != "0" and units not in UNIT_METRES and units != "deg")):
+                raise ValueError("Invalid CAD format, EPSG code or drawing units.")
+            payload = self.rfile.read(length)
+            if len(payload) != length:
+                raise ValueError("The uploaded drawing was incomplete.")
+            with TemporaryDirectory(prefix="cad-") as directory:
+                result = subprocess.run([sys.executable, str(Path(__file__).with_name("cad.py")),
+                                         extension, srid, units, directory], input=payload,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=False)
+            if result.returncode not in {0, 2} or not 0 < len(result.stdout) < MAX_RESPONSE:
+                raise ValueError("The drawing could not be decoded within the preview limits.")
+            self.send_json(200 if result.returncode == 0 else 422, json.loads(result.stdout))
+        except subprocess.TimeoutExpired:
+            self.send_json(422, {"message": "CAD decoding timed out. Export a smaller drawing."})
+        except (ValueError, OSError):
+            self.send_json(422, {"message": "The drawing could not be decoded. Check the file and its format."})
+        finally:
+            CAD_SLOTS.release()
 
 
 if __name__ == "__main__":
