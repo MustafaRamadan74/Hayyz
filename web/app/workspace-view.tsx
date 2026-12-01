@@ -2,14 +2,13 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { usePreferences, savePreference } from "./preferences";
 import { RoleName } from "./workspace-shell";
 import { Icon } from "./icons";
-import { sessionPost } from "./lib/session-client";
 import {
-  clampShare, shareCookie, textDirection, type Parcel, type Profile, type ProjectDraft, type WorkspaceData, type WorkspaceRole,
+  clampShare, shareCookie, textDirection, type WorkspaceData, type WorkspaceRole,
 } from "./lib/workspace";
 
 const WorkspaceMap = dynamic(() => import("./workspace-map"), { ssr: false });
@@ -19,64 +18,7 @@ function Natural({ value }: { value: string }) {
   return <bdi dir={textDirection(value)}>{value}</bdi>;
 }
 
-function ProjectForm({ parcel, profile, initialDraft }: { parcel: Parcel; profile: Profile; initialDraft: ProjectDraft | null }) {
-  const { copy } = usePreferences();
-  const uid = useId();
-  const scopes = profile.grants.filter(grant => grant.action === "ProposeEdit" && grant.layerId === parcel.layerId);
-  const [draft, setDraft] = useState(initialDraft);
-  const [scope, setScope] = useState(initialDraft?.scopeId ?? scopes[0]?.scopeId ?? "");
-  const [value, setValue] = useState((initialDraft ? initialDraft.project : parcel.project) ?? "");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setPending(true);
-    setError(false);
-    try {
-      const reusable = draft?.scopeId === scope && draft.baseVersion === parcel.version ? draft : null;
-      const items = [{ layerId: parcel.layerId, featureId: parcel.featureId, baseVersion: parcel.version,
-        operation: "update", attributes: { project_name: value === "" ? null : value } }];
-      const result = reusable
-        ? await sessionPost("review/requests/" + reusable.requestId, { revision: reusable.revision, items }, "PUT")
-        : await sessionPost("review/requests", { scopeId: scope, items });
-      if (!result.ok) throw new Error("Draft could not be saved.");
-      const saved = await result.json();
-      setDraft({ requestId: saved.requestId, revision: saved.revision, scopeId: saved.scopeId,
-        project: saved.items[0].proposed.attributes.project_name, baseVersion: saved.items[0].baseVersion });
-    } catch {
-      setError(true);
-    } finally {
-      setPending(false);
-    }
-  }
-
-  if (!scopes.length) return null;
-  return <section className="draft-section" aria-labelledby={uid + "-title"}>
-    <h3 id={uid + "-title"}>{copy.draft}</h3>
-    <form className="ui-form" onSubmit={save} aria-busy={pending}>
-      {scopes.length > 1 && <>
-        <label htmlFor={uid + "-scope"}>{copy.scope}</label>
-        <select id={uid + "-scope"} value={scope} onChange={event => setScope(event.target.value)}>
-          {scopes.map(grant => <option key={grant.scopeId} value={grant.scopeId}>{grant.scopeCode}</option>)}
-        </select>
-      </>}
-      <label htmlFor={uid + "-project"}>{copy.project}</label>
-      <textarea id={uid + "-project"} dir={textDirection(value)} rows={2} maxLength={100} value={value}
-        onChange={event => setValue(event.target.value)} />
-      <button type="submit" className="ui-button primary" disabled={pending || !scope} aria-describedby={error ? uid + "-error" : undefined}>
-        {pending ? copy.saving : copy.saveDraft}
-      </button>
-    </form>
-    {error && <p id={uid + "-error"} className="inline-status" role="alert">{copy.draftError}</p>}
-    {draft && <div className="saved-draft" role="status">
-      <span className="saved-status"><span aria-hidden="true" />{copy.saved}</span>
-      <span className="saved-value" aria-label={copy.draftValue}><Natural value={draft.project ?? copy.emptyValue} /></span>
-    </div>}
-  </section>;
-}
-
-function WorkspacePanel({ role, data, profile }: { role: WorkspaceRole; data: WorkspaceData; profile: Profile }) {
+function WorkspacePanel({ role, data }: { role: WorkspaceRole; data: WorkspaceData }) {
   const router = useRouter();
   const { copy, locale } = usePreferences();
   const { parcel, reviews, accounts, unavailable } = data;
@@ -115,17 +57,16 @@ function WorkspacePanel({ role, data, profile }: { role: WorkspaceRole; data: Wo
         <div><dt>{copy.district}</dt><dd><Natural value={parcel.district ?? copy.emptyValue} /></dd></div>
         <div><dt>{copy.version}</dt><dd><bdi dir="ltr">{parcel.version}</bdi></dd></div>
       </dl>
-      {role === "editor" && <ProjectForm parcel={parcel} profile={profile} initialDraft={data.draft} />}
     </> : <p className="panel-empty" role="status">{copy.noParcel}</p>}
   </section>;
 }
 
-export default function WorkspaceView({ role, profile, data, initialShare }: {
-  role: WorkspaceRole; profile: Profile; data: WorkspaceData; initialShare: number;
+export default function WorkspaceView({ role, data, initialShare }: {
+  role: WorkspaceRole; data: WorkspaceData; initialShare: number;
 }) {
   return <WorkspaceLayout role={role} initialShare={initialShare}
-    map={<WorkspaceMap features={data.features} selected={data.parcel?.featureId} sample={role === "editor"} />}
-    panel={<WorkspacePanel role={role} data={data} profile={profile} />} />;
+    map={<WorkspaceMap features={data.features} selected={data.parcel?.featureId} />}
+    panel={<WorkspacePanel role={role} data={data} />} />;
 }
 
 export function WorkspaceLayout({ role, initialShare, map, panel }: {

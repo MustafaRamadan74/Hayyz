@@ -102,15 +102,20 @@ test("supports persistent mouse and keyboard sizing and a stable map in RTL", as
 test("follows each input and saved value's direction independently of the workspace", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await login(page, "editor01", "editor");
+  await page.getByLabel("Find a feature").fill("MU 20");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.locator(".editor-results").getByRole("button", { name: "MU 20", exact: true }).click();
   const field = page.getByRole("textbox", { name: "Project name" });
-  const samples = [["District A قطعة MU 20", "rtl"], ["قطعة MU 20", "rtl"], ["MU 20 West", "ltr"]] as const;
+  const samples = [["District A تعديل MU 20", "rtl"], ["قطعة MU 20", "rtl"], ["MU 20 West", "ltr"]] as const;
   for (const [value, direction] of samples) {
     await field.fill("");
     await page.evaluate(text => navigator.clipboard.writeText(text), value);
     await field.press("Control+V");
     await expect(field).toHaveValue(value);
     await expect(field).toHaveAttribute("dir", direction);
+    await page.getByRole("button", { name: "Preview edit" }).click();
     await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
     const saved = page.locator(".saved-value bdi");
     await expect(saved).toHaveText(value);
     await expect(saved).toHaveAttribute("dir", direction);
@@ -119,16 +124,27 @@ test("follows each input and saved value's direction independently of the worksp
   await page.keyboard.insertText("Z");
   await expect(field).toHaveValue("MUZ 20 West");
   expect(await field.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(3);
-  await page.reload();
+  const leave = page.waitForEvent("dialog");
+  const navigation = page.getByRole("link", { name: "Messages", exact: true }).click();
+  const confirmation = await leave;
+  expect(confirmation.message()).toContain("without saving");
+  await confirmation.dismiss();
+  await navigation;
+  expect(page.url()).toContain("/workspace/editor");
+  const unload = page.waitForEvent("dialog");
+  const reload = page.reload();
+  await (await unload).accept();
+  await reload;
   await expect(page.locator(".saved-value bdi")).toHaveText("MU 20 West");
   await page.getByRole("button", { name: "Switch to Arabic" }).click();
   await expect(page.getByRole("textbox", { name: "اسم المشروع" })).toHaveAttribute("dir", "ltr");
-  await expect(page.locator(".data-list bdi").filter({ hasText: "District A قطعة MU 20" })).toHaveAttribute("dir", "rtl");
+  await expect(page.locator(".editor-table td bdi").filter({ hasText: "District A قطعة MU 20" })).toHaveAttribute("dir", "rtl");
 });
 
 test("shows the approved, CAD, proposed and snap styles in both themes", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page, "editor01", "editor");
+  await page.getByRole("button", { name: "Map style preview" }).click();
   const map = page.getByRole("region", { name: "Workspace map" });
   const canvas = map.locator("canvas").first();
   await expect(canvas).toBeVisible();
@@ -158,6 +174,7 @@ test("shows the approved, CAD, proposed and snap styles in both themes", async (
       await page.getByRole("button", { name: "Switch to light mode" }).click();
       await page.reload();
       await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await page.getByRole("button", { name: "Map style preview" }).click();
     }
   }
 });

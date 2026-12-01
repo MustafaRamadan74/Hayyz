@@ -15,3 +15,5 @@ The test opened the seeded PDF, appended versions 2 and 3 from the English and A
 The API authorization regression passed for all eight demo accounts across 96 scope and action checks. Browser captures from the disposable data are available under .local/stage13-review. [OpenLayers map API](https://openlayers.org/en/latest/apidoc/module-ol_Map-Map.html) · [W3C tabs pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)
 
 The nine Stage 12 role and locale browser regressions passed. The production build serves the Office workbench through the local Docker stack. The read-only Office layer, measurement and document check passed on the installed version together with the three reference browser regressions. Stage 13 is ready for owner review.
+
+Mustafa authorized Stage 14.

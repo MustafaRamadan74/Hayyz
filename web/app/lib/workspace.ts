@@ -31,14 +31,12 @@ export type Parcel = {
 export type ParcelGeometry = { type: string; coordinates: unknown };
 export type ParcelMapFeature = { featureId: string; geometry: ParcelGeometry };
 export type ReviewSummary = { requestId: string; status: string; createdAt: string };
-export type ProjectDraft = { requestId: string; revision: number; scopeId: string; project: string | null; baseVersion: number };
 export type AccountSummary = { id: string; userName: string; active: boolean; roles: string[] };
 export type WorkspaceData = {
   parcel: Parcel | null;
   features: ParcelMapFeature[];
   reviews: ReviewSummary[];
   accounts: AccountSummary[];
-  draft: ProjectDraft | null;
   unavailable: boolean;
 };
 

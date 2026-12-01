@@ -72,11 +72,28 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
         await SetActorAsync(actor, token);
         var id = await InsertDraftAsync(actor, scope, supersedes, token);
         await SaveItemsAsync(id, actor, scope, items, token);
+        await WriteSpatialEvidenceAsync(id, operation, evidence, token);
+        return id;
+    }
+
+    internal async Task UpdateSpatialDraftAsync(Guid id, Guid actor, Guid scope, int revision,
+        ReviewDraftItem[] items, string operation, JsonElement evidence, CancellationToken token)
+    {
+        ValidateItems(items);
+        var request = await LockAsync(id, actor, token);
+        CheckEditable(request, actor, revision);
+        if (request.ScopeId != scope) throw Conflict("A saved draft must keep its original scope.");
+        await ReplaceDraftItemsAsync(id, actor, scope, items, token);
+        await WriteSpatialEvidenceAsync(id, operation, evidence, token);
+    }
+
+    private async Task WriteSpatialEvidenceAsync(Guid id, string operation, JsonElement evidence, CancellationToken token)
+    {
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO review.spatial_edits (request_id,operation,details)
             VALUES ({id},{operation},{evidence.GetRawText()}::jsonb)
+            ON CONFLICT (request_id) DO UPDATE SET operation=EXCLUDED.operation, details=EXCLUDED.details
             """, token);
-        return id;
     }
 
     public async Task SaveAsync(Guid id, Guid actor, int revision, ReviewDraftItem[] items, CancellationToken token)
@@ -87,11 +104,17 @@ public sealed class ReviewWorkflow(HayyizDbContext db, ReviewPublication publica
         CheckEditable(request, actor, revision);
         if (await HasSpatialDecisionAsync(id, token))
             throw Conflict("Recalculate this draft through the spatial editing API to preserve its operation and evidence.");
+        await ReplaceDraftItemsAsync(id, actor, request.ScopeId, items, token);
+        await transaction.CommitAsync(token);
+    }
+
+    private async Task ReplaceDraftItemsAsync(Guid id, Guid actor, Guid scope, ReviewDraftItem[] items,
+        CancellationToken token)
+    {
         await ClearSnapshotsAsync(id, token);
         await db.Database.ExecuteSqlAsync($"DELETE FROM review.change_items WHERE request_id={id}", token);
-        await SaveItemsAsync(id, actor, request.ScopeId, items, token);
+        await SaveItemsAsync(id, actor, scope, items, token);
         await db.Database.ExecuteSqlAsync($"UPDATE review.change_requests SET revision=revision+1 WHERE request_id={id}", token);
-        await transaction.CommitAsync(token);
     }
 
     public async Task SubmitAsync(Guid id, Guid actor, int revision, CancellationToken token)

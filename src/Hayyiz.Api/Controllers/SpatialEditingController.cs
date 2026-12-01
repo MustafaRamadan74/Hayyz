@@ -29,10 +29,47 @@ public sealed class SpatialEditingController(SpatialEditing editing, ReviewWorkf
         return draft is null ? NotFound() : CreatedAtAction(nameof(ReviewController.Read), "Review", new { id }, draft);
     });
 
+    [HttpPut("drafts/{id:guid}")]
+    [RequestSizeLimit(RequestLimit)]
+    public Task<IActionResult> Save(Guid id, SpatialDraftRevision draft, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        await editing.DraftAsync(draft.Command, Actor, token, id, draft.Revision);
+        return Ok(await review.ReadAsync(id, Actor, token));
+    });
+
+    [HttpPost("shared-preview")]
+    [RequestSizeLimit(RequestLimit)]
+    public Task<IActionResult> PreviewBoundary(SharedBoundaryCommand boundary, CancellationToken token) =>
+        ExecuteAsync(async () => Ok(await editing.PreviewBoundaryAsync(boundary, Actor, token)));
+
+    [HttpPost("shared-drafts")]
+    [RequestSizeLimit(RequestLimit)]
+    public Task<IActionResult> CreateBoundary(SharedBoundaryCommand boundary, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        var id = await editing.DraftBoundaryAsync(boundary, Actor, token);
+        return CreatedAtAction(nameof(ReviewController.Read), "Review", new { id }, await review.ReadAsync(id, Actor, token));
+    });
+
+    [HttpPut("shared-drafts/{id:guid}")]
+    [RequestSizeLimit(RequestLimit)]
+    public Task<IActionResult> SaveBoundary(Guid id, SharedBoundaryRevision draft, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        await editing.DraftBoundaryAsync(draft.Boundary, Actor, token, id, draft.Revision);
+        return Ok(await review.ReadAsync(id, Actor, token));
+    });
+
     [HttpPost("snap")]
     [ProducesResponseType<SpatialSnap>(StatusCodes.Status200OK)]
     public Task<IActionResult> Snap(SpatialSnapRequest request, CancellationToken token) =>
         ExecuteAsync(async () => Ok(await editing.SnapAsync(request, Actor, token)));
+
+    [HttpPost("snap-layers")]
+    public Task<IActionResult> SnapLayers(SpatialLayerSnapRequest request, CancellationToken token) =>
+        ExecuteAsync(async () =>
+        {
+            var snap = await editing.SnapLayersAsync(request, Actor, token);
+            return snap is null ? NoContent() : Ok(snap);
+        });
 
     private async Task<IActionResult> ExecuteAsync(Func<Task<IActionResult>> action)
     {

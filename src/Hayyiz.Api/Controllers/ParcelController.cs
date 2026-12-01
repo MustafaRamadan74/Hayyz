@@ -37,7 +37,7 @@ public sealed class ParcelController(ParcelReads parcels) : ControllerBase
 
     [HttpGet("layers/{layerId}/features")]
     public async Task<ActionResult<MapFeatures>> Map(string layerId, [FromQuery, StringLength(120)] string bbox,
-        [FromQuery, Range(1, 500)] int limit = 200, CancellationToken token = default)
+        [FromQuery, Range(1, 500)] int limit = 200, [FromQuery] Guid? scope = null, CancellationToken token = default)
     {
         var values = new double[4];
         var segments = bbox.Split(',');
@@ -47,7 +47,7 @@ public sealed class ParcelController(ParcelReads parcels) : ControllerBase
             return BadRequest(new { message = "Supply minX,minY,maxX,maxY in EPSG:22992." });
         if (!(await parcels.LayersAsync(Actor, token)).Any(layer => layer.LayerId == layerId)) return NotFound();
         return new MapFeatures(22992, await parcels.InBoundsAsync(Actor, layerId,
-            new MapBounds(values[0], values[1], values[2], values[3]), limit, token));
+            new MapBounds(values[0], values[1], values[2], values[3]), limit, token, scope));
     }
 
     [HttpGet("features/search")]

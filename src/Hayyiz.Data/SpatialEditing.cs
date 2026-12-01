@@ -6,20 +6,28 @@ namespace Hayyiz.Data;
 
 public sealed record SpatialSourceSelection(Guid FeatureId, long BaseVersion);
 public sealed record SpatialPoint(double X, double Y);
-public sealed record SpatialReferenceSnap(Guid ReferenceFeatureId, string Mode, double? ToleranceMetres);
+public sealed record SpatialReferenceSnap(Guid ReferenceFeatureId, string Mode, double? ToleranceMetres,
+    long? ExpectedVersion = null);
 public sealed record SpatialVertexEdit(int Part, int Ring, int Index, string Action, double? X, double? Y,
     SpatialReferenceSnap? SnapTo);
 public sealed record SpatialSnapRequest(Guid ScopeId, Guid ReferenceFeatureId, int Srid, string Mode,
     double X, double Y, double? ToleranceMetres);
 public sealed record SpatialSnap(Guid ReferenceFeatureId, long ReferenceVersion, string Mode, SpatialPoint Source,
     SpatialPoint? Target, double DistanceMetres, double ToleranceMetres);
+public sealed record SpatialSnapLayer(string LayerId, string Mode);
+public sealed record SpatialLayerSnapRequest(Guid ScopeId, int Srid, double X, double Y, double ToleranceMetres,
+    SpatialSnapLayer[]? Layers);
 
 public sealed record SpatialCommand(
     string LayerId, Guid ScopeId, int Srid, string Operation, SpatialSourceSelection[]? Sources,
     string? GeometryWkt, string? ToolWkt, int? Part, string? PathToReplace, double? ToleranceMetres,
     double? DeltaX, double? DeltaY, double? AngleDegrees, double? PivotX, double? PivotY, SpatialVertexEdit? Vertex,
     string? CoverageWkt, JsonElement? Attributes, JsonElement[]? ResultAttributes, Guid[][]? ResultSheetRowIds,
-    Guid? SupersedesRequestId);
+    Guid? SupersedesRequestId, string? BasisWkt = null);
+
+public sealed record SharedBoundaryCommand(SpatialCommand[]? Commands, bool Confirmed);
+public sealed record SpatialDraftRevision(int Revision, SpatialCommand Command);
+public sealed record SharedBoundaryRevision(int Revision, SharedBoundaryCommand Boundary);
 
 public sealed record SpatialResult(int Position, Guid? FeatureId, string? SuggestedBusinessId, string? GeometryWkt,
     string? GeometryEwkbHex, JsonElement? Geometry, double AreaSquareMetres, double LengthMetres, int HoleCount,
@@ -27,7 +35,8 @@ public sealed record SpatialResult(int Position, Guid? FeatureId, string? Sugges
 
 public sealed record SpatialPreview(string Operation, int Srid, double CoordinateResolutionMetres,
     double BeforeAreaSquareMetres, double AfterAreaSquareMetres, double AddedAreaSquareMetres, double RemovedAreaSquareMetres,
-    SpatialResult[] Results, JsonElement[] Snaps, JsonElement[] Messages, string[] AttributeConflicts, bool CanCreateDraft);
+    SpatialResult[] Results, JsonElement[] Snaps, JsonElement[] Messages, string[] AttributeConflicts, bool CanCreateDraft,
+    double[] SourceAreas);
 
 public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
 {
@@ -42,7 +51,8 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
         return plan.Preview;
     }
 
-    public async Task<Guid> DraftAsync(SpatialCommand command, Guid actor, CancellationToken token)
+    public async Task<Guid> DraftAsync(SpatialCommand command, Guid actor, CancellationToken token,
+        Guid? requestId = null, int revision = 0)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
         var plan = await BuildAsync(command, actor, token);
@@ -54,6 +64,8 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
         {
             preview.Srid, preview.CoordinateResolutionMetres, preview.BeforeAreaSquareMetres, preview.AfterAreaSquareMetres,
             preview.AddedAreaSquareMetres, preview.RemovedAreaSquareMetres, preview.Messages, preview.Snaps,
+            preview.SourceAreas,
+            command,
             command.CoverageWkt,
             sources = command.Sources,
             results = preview.Results.Select((result, index) => new
@@ -62,10 +74,82 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
                 sheetRowIds = command.ResultSheetRowIds?[index]
             })
         }, Json);
-        var id = await review.CreateSpatialDraftAsync(actor, command.ScopeId, plan.Items, command.Operation,
-            evidence, command.SupersedesRequestId, token);
+        var id = await PersistAsync(actor, command.ScopeId, plan, evidence, command.SupersedesRequestId,
+            requestId, revision, token);
         await transaction.CommitAsync(token);
         return id;
+    }
+
+    public async Task<SpatialPreview> PreviewBoundaryAsync(SharedBoundaryCommand boundary, Guid actor, CancellationToken token)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var plan = await BuildBoundaryAsync(boundary, actor, token);
+        await transaction.CommitAsync(token);
+        return plan.Preview;
+    }
+
+    public async Task<Guid> DraftBoundaryAsync(SharedBoundaryCommand boundary, Guid actor, CancellationToken token,
+        Guid? requestId = null, int revision = 0)
+    {
+        if (!boundary.Confirmed) throw Invalid("Confirm that both neighbors belong in the same request.");
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        var plan = await BuildBoundaryAsync(boundary, actor, token);
+        var preview = plan.Preview;
+        var evidence = JsonSerializer.SerializeToElement(new { boundary, preview.SourceAreas,
+            preview.BeforeAreaSquareMetres, preview.AfterAreaSquareMetres, preview.Messages,
+            results = preview.Results.Select(result => new { result.FeatureId, result.AreaSquareMetres }) }, Json);
+        var id = await PersistAsync(actor, boundary.Commands![0].ScopeId, plan, evidence, null, requestId, revision, token);
+        await transaction.CommitAsync(token);
+        return id;
+    }
+
+    private async Task<Guid> PersistAsync(Guid actor, Guid scope, SpatialPlan plan, JsonElement evidence, Guid? supersedes,
+        Guid? requestId, int revision, CancellationToken token)
+    {
+        if (requestId is not Guid id)
+            return await review.CreateSpatialDraftAsync(actor, scope, plan.Items, plan.Preview.Operation, evidence, supersedes, token);
+        if (supersedes.HasValue) throw Invalid("A saved draft keeps its original predecessor.");
+        await review.UpdateSpatialDraftAsync(id, actor, scope, revision, plan.Items, plan.Preview.Operation, evidence, token);
+        return id;
+    }
+
+    private async Task<SpatialPlan> BuildBoundaryAsync(SharedBoundaryCommand boundary, Guid actor, CancellationToken token)
+    {
+        if (boundary.Commands is not [ { Operation: "reshape", Sources: [{ } a] } first,
+            { Operation: "reshape", Sources: [{ } b] } second ] || a.FeatureId == b.FeatureId
+            || first.LayerId != second.LayerId || first.ScopeId != second.ScopeId || first.Srid != second.Srid
+            || first.ToolWkt != second.ToolWkt || first.BasisWkt is not null || second.BasisWkt is not null
+            || first.SupersedesRequestId.HasValue || second.SupersedesRequestId.HasValue)
+            throw Invalid("Select two different neighbors in one layer and scope and supply the same reshape line.");
+
+        var left = await BuildAsync(first, actor, token, includeQuality: false);
+        var right = await BuildAsync(second, actor, token, includeQuality: false);
+        var ids = new[] { a.FeatureId, b.FeatureId };
+        var results = new[] { left.Preview.Results[0], right.Preview.Results[0] with { Position = 2 } };
+        var wkts = results.Select(result => result.GeometryWkt).ToArray();
+        var valid = await db.Database.SqlQuery<bool>($"""
+            WITH shapes AS (
+                SELECT (SELECT shape FROM catalog.feature_read WHERE feature_id={a.FeatureId}) AS old_a,
+                       (SELECT shape FROM catalog.feature_read WHERE feature_id={b.FeatureId}) AS old_b,
+                       ST_GeomFromText({wkts[0]},{first.Srid}) AS new_a,
+                       ST_GeomFromText({wkts[1]},{first.Srid}) AS new_b
+            ) SELECT coalesce(
+                ST_Length(ST_Intersection(ST_Boundary(old_a),ST_Boundary(old_b))) > 0.0001
+                AND ST_Area(ST_Intersection(old_a,old_b)) <= 0.000001
+                AND ST_Length(ST_Intersection(ST_Boundary(new_a),ST_Boundary(new_b))) > 0.0001
+                AND ST_Area(ST_Intersection(new_a,new_b)) <= 0.000001
+                AND ST_Area(ST_SymDifference(ST_Union(old_a,old_b),ST_Union(new_a,new_b))) <= 0.000001
+                AND NOT ST_Equals(old_a,new_a) AND NOT ST_Equals(old_b,new_b), false) AS "Value" FROM shapes
+            """).SingleAsync(token);
+        if (!valid) throw Invalid("The new shared edge must change both neighbors without a gap, overlap or change to their outer boundary. Check both ring directions.");
+
+        var quality = await ReadQualityAsync(first, actor, ids, wkts, token);
+        var preview = new SpatialPreview("reshape", first.Srid, left.Preview.CoordinateResolutionMetres,
+            left.Preview.BeforeAreaSquareMetres + right.Preview.BeforeAreaSquareMetres,
+            left.Preview.AfterAreaSquareMetres + right.Preview.AfterAreaSquareMetres, 0, 0,
+            results, [.. left.Preview.Snaps, .. right.Preview.Snaps], quality, [], true,
+            [left.Preview.BeforeAreaSquareMetres,right.Preview.BeforeAreaSquareMetres]);
+        return new SpatialPlan(preview, [.. left.Items, .. right.Items]);
     }
 
     public async Task<SpatialSnap> SnapAsync(SpatialSnapRequest request, Guid actor, CancellationToken token)
@@ -89,7 +173,35 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
         return raw[0].Deserialize<SpatialSnap>(Json)!;
     }
 
-    private async Task<SpatialPlan> BuildAsync(SpatialCommand command, Guid actor, CancellationToken token)
+    public async Task<SpatialSnap?> SnapLayersAsync(SpatialLayerSnapRequest request, Guid actor, CancellationToken token)
+    {
+        if (request.ScopeId == Guid.Empty || request.Srid != 22992 || !ValidCoordinate(request.X) || !ValidCoordinate(request.Y)
+            || request.ToleranceMetres is <= 0 or > 100 || !double.IsFinite(request.ToleranceMetres)
+            || request.Layers is not { Length: >= 1 and <= 32 }
+            || request.Layers.Any(item => item is null || string.IsNullOrWhiteSpace(item.LayerId)
+                || item.Mode is not ("vertex" or "edge")))
+            throw Invalid("Choose reference layers, a finite point and a snap tolerance between 0 and 100 metres.");
+        var layers = request.Layers.Select(item => item.LayerId).ToArray();
+        var modes = request.Layers.Select(item => item.Mode).ToArray();
+        var found = await db.Database.SqlQuery<JsonElement>($"""
+            WITH point AS (SELECT ST_SetSRID(ST_MakePoint({request.X},{request.Y}),{request.Srid}) AS shape),
+            candidates AS MATERIALIZED (
+                SELECT p.feature_id, f.version,
+                       spatial.snap_geometry(p.shape,pt.shape,r.mode,{request.ToleranceMetres}) AS snap
+                FROM unnest({layers},{modes}) AS r(layer_id,mode)
+                JOIN catalog.layers l ON l.layer_id=r.layer_id AND l.srid={request.Srid}
+                JOIN catalog.feature_read p ON p.layer_id=l.layer_id
+                JOIN gis.feature_registry f USING (feature_id) CROSS JOIN point pt
+                WHERE NOT f.archived AND ST_DWithin(p.shape,pt.shape,{request.ToleranceMetres})
+                  AND ST_IsValid(p.shape) AND review.can_use({actor},{request.ScopeId},f.layer_id,f.feature_id,'View')
+            ) SELECT snap || jsonb_build_object('referenceFeatureId',feature_id,'referenceVersion',version) AS "Value"
+            FROM candidates WHERE snap->'target' <> 'null'::jsonb
+            ORDER BY (snap->>'distanceMetres')::double precision,feature_id LIMIT 1
+            """).ToListAsync(token);
+        return found.Count > 0 ? found[0].Deserialize<SpatialSnap>(Json) : null;
+    }
+
+    private async Task<SpatialPlan> BuildAsync(SpatialCommand command, Guid actor, CancellationToken token, bool includeQuality = true)
     {
         var selections = command.Sources ?? [];
         Validate(command, selections);
@@ -117,6 +229,11 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
             throw Missing("One or more source features are unavailable in this scope.");
         if (selections.Where((selection, index) => selection.BaseVersion != sources[index].Version).Any())
             throw new ReviewWorkflowException(ReviewFailure.Conflict, "A source version changed. Reload the approved feature before previewing.");
+        var sourceAreas = sources.Select(source => source.Area).ToArray();
+        if (command.Operation == "archive")
+            return new SpatialPlan(new SpatialPreview(command.Operation, layer.Srid, 0.0001, sources[0].Area, 0, 0,
+                sources[0].Area, [], [], [], [], true, sourceAreas),
+                [new ReviewDraftItem(command.LayerId, "archive", sources[0].FeatureId, sources[0].Version, null, null, null, null)]);
 
         SpatialSnap? vertexSnap = null;
         var sketch = command;
@@ -124,19 +241,22 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
         {
             vertexSnap = await SnapAsync(new SpatialSnapRequest(command.ScopeId,snap.ReferenceFeatureId,command.Srid,
                 snap.Mode,v.X!.Value,v.Y!.Value,snap.ToleranceMetres), actor, token);
+            if (snap.ExpectedVersion is long version && (vertexSnap.ReferenceVersion != version || vertexSnap.Target is null))
+                throw new ReviewWorkflowException(ReviewFailure.Conflict, "The snap reference changed. Snap the coordinates again.");
             if (vertexSnap.Target is { } target)
                 sketch = command with { Vertex = v with { X = target.X, Y = target.Y } };
         }
 
         var data = JsonSerializer.Serialize(sketch, Json);
         var wkts = sources.Select(item => item.Wkt).ToArray();
+        var workingWkts = command.BasisWkt is { } basis ? new[] { basis } : wkts;
         var shapes = await db.Database.SqlQuery<ProposedShape>($"""
             SELECT p.result_no AS "Position",ST_AsText(p.shape,17) AS "Wkt",encode(ST_AsEWKB(p.shape),'hex') AS "EwkbHex",
                    ST_AsGeoJSON(p.shape,17)::jsonb AS "Geometry",coalesce(ST_Area(p.shape),0) AS "Area",
                    coalesce(CASE WHEN {layer.Family}='polygon' THEN ST_Perimeter(p.shape) ELSE ST_Length(p.shape) END,0) AS "Length",
                    (SELECT coalesce(sum(ST_NumInteriorRings(d.geom)),0)::integer
                     FROM ST_Dump(ST_CollectionExtract(p.shape,3)) d) AS "Holes",p.snaps AS "Snaps"
-            FROM spatial.propose({command.Operation},{layer.GeometryType},{layer.Srid},{wkts},{data}::jsonb) p
+            FROM spatial.propose({command.Operation},{layer.GeometryType},{layer.Srid},{workingWkts},{data}::jsonb) p
             ORDER BY p.result_no
             """).ToListAsync(token);
         if ((command.ResultAttributes is { } attrs && attrs.Length != shapes.Count)
@@ -190,13 +310,12 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
         }
 
         var resultWkts = shapes.Select(shape => shape.Wkt).ToArray();
-        var quality = layer.Family == "polygon" ? await db.Database.SqlQuery<JsonElement>($"""
-            SELECT spatial.quality({command.LayerId},{command.ScopeId},{actor},{ids},{resultWkts},{layer.Srid},{command.CoverageWkt}) AS "Value"
-            """).SingleAsync(token) : JsonSerializer.SerializeToElement(Array.Empty<JsonElement>());
+        var quality = layer.Family == "polygon" && includeQuality
+            ? await ReadQualityAsync(command, actor, ids, resultWkts, token) : [];
         var area = await AreaDifferenceAsync(wkts,resultWkts,layer.Srid,token);
         var snaps = shapes[0].Snaps.EnumerateArray().ToList();
         if (vertexSnap is not null) snaps.Add(JsonSerializer.SerializeToElement(vertexSnap,Json));
-        var messages = quality.EnumerateArray().ToList();
+        var messages = quality.ToList();
         var needsIdentifiers = splitKey is not null && businessIds.Count != shapes.Count;
         if (needsIdentifiers)
             messages.Add(JsonSerializer.SerializeToElement(new
@@ -205,8 +324,14 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
             }, Json));
         return new SpatialPlan(new SpatialPreview(command.Operation,layer.Srid,0.0001,
             sources.Sum(source => source.Area),shapes.Sum(result => result.Area),area.Added,area.Removed,
-            results.ToArray(),snaps.ToArray(),messages.ToArray(),unresolved,unresolved.Length == 0 && !needsIdentifiers),items.ToArray());
+            results.ToArray(),snaps.ToArray(),messages.ToArray(),unresolved,unresolved.Length == 0 && !needsIdentifiers,
+            sourceAreas),items.ToArray());
     }
+
+    private async Task<JsonElement[]> ReadQualityAsync(SpatialCommand command, Guid actor, Guid[] ids, string?[] wkts,
+        CancellationToken token) => (await db.Database.SqlQuery<JsonElement>($"""
+            SELECT spatial.quality({command.LayerId},{command.ScopeId},{actor},{ids},{wkts},{command.Srid},{command.CoverageWkt}) AS "Value"
+            """).SingleAsync(token)).EnumerateArray().ToArray();
 
     private Task<AreaDifference> AreaDifferenceAsync(string?[] sources, string?[] proposed, int srid, CancellationToken token) =>
         db.Database.SqlQuery<AreaDifference>($"""
@@ -262,7 +387,7 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
     {
         if (string.IsNullOrWhiteSpace(command.LayerId) || command.LayerId.Length > 80 || command.ScopeId == Guid.Empty
             || command.Operation is not ("draw" or "replace" or "vertices" or "reshape" or "move" or "rotate"
-                or "split" or "merge" or "attributes" or "multipart" or "holes"))
+                or "split" or "merge" or "attributes" or "multipart" or "holes" or "archive"))
             throw Invalid("Supply a layer, scope and supported editing operation.");
         var correctCount = command.Operation switch
         {
@@ -280,6 +405,9 @@ public sealed class SpatialEditing(HayyizDbContext db, ReviewWorkflow review)
                 || rows.Contains(Guid.Empty) || rows.Distinct().Count() != rows.Length) == true
             || command.CoverageWkt is { Length: < 1 or > 500_000 })
             throw Invalid("Supply attribute objects, distinct sheet IDs and a bounded coverage geometry.");
+        if (command.BasisWkt is { } basis && (basis.Length is < 1 or > 500_000
+            || command.Operation is not ("vertices" or "move" or "rotate" or "reshape" or "split")))
+            throw Invalid("A working geometry is available only for an edit of a single existing shape.");
         switch (command.Operation)
         {
             case "draw" or "replace" or "multipart" or "holes" when command.GeometryWkt is not { Length: >= 1 and <= 500_000 }:

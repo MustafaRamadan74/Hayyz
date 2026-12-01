@@ -76,13 +76,15 @@ public sealed class ParcelReads(HayyizDbContext db)
         return JsonSerializer.Deserialize<FeaturePage>(json)!;
     }
 
-    public Task<List<MapFeature>> InBoundsAsync(Guid actor, string layer, MapBounds bbox, int limit, CancellationToken token) =>
+    public Task<List<MapFeature>> InBoundsAsync(Guid actor, string layer, MapBounds bbox, int limit, CancellationToken token,
+        Guid? scope = null) =>
         db.Database.SqlQuery<MapFeature>($"""
             WITH envelope AS (SELECT ST_MakeEnvelope({bbox.MinX},{bbox.MinY},{bbox.MaxX},{bbox.MaxY},22992) AS shape)
             SELECT f.feature_id AS "FeatureId", ST_AsGeoJSON(f.shape,17)::jsonb AS "Geometry"
             FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id) CROSS JOIN envelope b
             WHERE f.layer_id={layer} AND NOT r.archived AND f.shape && b.shape AND ST_Intersects(f.shape,b.shape)
               AND docs.feature_has_grant(f.feature_id,{actor},'View')
+              AND ({scope}::uuid IS NULL OR review.can_use({actor},{scope}::uuid,f.layer_id,f.feature_id,'View'))
             ORDER BY f.feature_id LIMIT {limit}
             """).ToListAsync(token);
 

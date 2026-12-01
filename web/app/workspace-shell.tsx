@@ -31,6 +31,7 @@ export function WorkspaceShell({ profile, roles, children }: {
   const title = role ? copy[role] : pathname === "/account" ? copy.account : copy.messages;
 
   async function signOut() {
+    if (!window.dispatchEvent(new Event("hayyiz:leave-workspace", { cancelable: true }))) return;
     setPending(true);
     setFailure(false);
     try {

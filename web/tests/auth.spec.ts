@@ -6,6 +6,8 @@ const folder = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
 test.skip(!folder, "Run the stage 07 verifier with its disposable browser credentials.");
 
 test("signs in and out through the same-origin website", async ({ page, request }) => {
+  // The disposable verifier starts a fresh Next development server for this route.
+  test.setTimeout(90_000);
   const rows = readFileSync(join(folder!, "demo-logins.txt"), "utf8").split(/\r?\n/);
   const password = rows.find(line => line.startsWith("clerk01\t"))?.split("\t")[1];
   if (!password) throw new Error("Missing disposable browser fixture.");
@@ -16,7 +18,7 @@ test("signs in and out through the same-origin website", async ({ page, request 
   try { await page.getByLabel("Password").fill(password); }
   catch { throw new Error("Could not populate the disposable sign-in form."); }
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).toHaveURL(/\/workspace\/office$/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/workspace\/office$/, { timeout: 55_000 });
   await expect(page.getByRole("heading", { name: "Office workspace" })).toBeVisible();
   const session = (await page.context().cookies()).find(cookie => cookie.name === "hayyiz_session");
   expect(session?.httpOnly).toBe(true);
