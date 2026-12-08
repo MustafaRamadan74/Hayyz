@@ -21,7 +21,7 @@ export function PreferencesProvider({ initialLocale, initialTheme, children }: {
 
   function toggleLocale() {
     const next = locale === "en" ? "ar" : "en";
-    savePreference("hayyiz_locale", next);
+    savePreference("acud_locale", next);
     document.documentElement.lang = next;
     document.documentElement.dir = next === "ar" ? "rtl" : "ltr";
     setLocale(next);
@@ -29,7 +29,7 @@ export function PreferencesProvider({ initialLocale, initialTheme, children }: {
 
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
-    savePreference("hayyiz_theme", next);
+    savePreference("acud_theme", next);
     document.documentElement.dataset.theme = next;
     setTheme(next);
   }

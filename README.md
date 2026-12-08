@@ -1,12 +1,12 @@
-# Hayyiz
+# ACUD
 
-Local Web GIS for scoped land and asset records. Hayyiz includes parcel files, reviewed GIS edits, sheet reconciliation, Shapefile publication, CAD tracing, staff messages and a local PostGIS map in Egypt 1907 / Red Belt (EPSG:22992).
+Local Web GIS for scoped land and asset records. ACUD includes parcel files, reviewed GIS edits, sheet reconciliation, Shapefile publication, CAD tracing, staff messages and a local PostGIS map in Egypt 1907 / Red Belt (EPSG:22992).
 
-Start with the [local runbook](docs/local-runbook.md) for setup, accounts and backups. The [release acceptance report](docs/phase-20.md) records the workflow coverage and operating limits.
+Start with the [local runbook](docs/local-runbook.md) for setup, accounts and backups. The [operational baseline](docs/operational-baseline.md) tracks the workflow addendum and [HostedDemo](docs/hosted-demo.md) records the HTTPS deployment inputs. The [release acceptance report](docs/phase-20.md) preserves the original release evidence.
 
 ## Start on Windows
 
-Use PowerShell 7.3 or later in the Hayyiz directory with Docker Desktop running Linux containers. The first build needs internet access to retrieve packages and images. The web page serves its own fonts and map assets.
+Use PowerShell 7.3 or later in the ACUD directory with Docker Desktop running Linux containers. The first build needs internet access to retrieve packages and images. The web page serves its own fonts and map assets.
 
 ```powershell
 ./scripts/Initialize-Local.ps1
@@ -25,7 +25,7 @@ These endpoints are local development diagnostics. The development startup provi
 
 ## Connect pgAdmin Desktop
 
-Use Tools → Import/Export Servers → Import and choose `infra/pgadmin/servers.json`. Select **Hayyiz local development**. The password is the value of `DB_OWNER_PASSWORD` in the private `.env` file in this folder.
+Use Tools → Import/Export Servers → Import and choose `infra/pgadmin/servers.json`. Select **ACUD local development**. The password is the value of `DB_OWNER_PASSWORD` in the private `.env` file in this folder.
 
 For manual registration use host `127.0.0.1`, port `5439`, maintenance database `hayyiz` and PostgreSQL username `hayyiz_owner`. A separate database role `hayyiz_api` serves API queries. Open Query Tool and run `SELECT postgis_full_version();` to confirm the spatial extension.
 
@@ -43,14 +43,14 @@ For individual development commands, activate the tools in the current PowerShel
 ```powershell
 . ./scripts/Use-LocalTools.ps1
 dotnet tool restore
-dotnet restore Hayyiz.sln --locked-mode
-dotnet build Hayyiz.sln --no-restore
+dotnet restore ACUD.sln --locked-mode
+dotnet build ACUD.sln --no-restore
 npm.cmd --prefix web ci
 npm.cmd --prefix web run build
 npm.cmd --prefix web run test:e2e
 ```
 
-The verifier supplies `HAYYIZ_TEST_CONNECTION` to xUnit for the isolated `hayyiz_spatial_test` database on loopback port 55439. It writes a fresh rectangle, restarts that database, and checks the same row from a new EF context. The normal workspace uses a different database, volume and credentials. The local settings template is `.env.example`. On the web server, `HAYYIZ_API_ORIGIN` selects the internal API and `HAYYIZ_PUBLIC_API_ORIGIN` controls the browser-facing diagnostic links.
+The verifier supplies `ACUD_TEST_CONNECTION` to xUnit for the isolated `hayyiz_spatial_test` database on loopback port 55439. It writes a fresh rectangle, restarts that database, and checks the same row from a new EF context. The normal workspace uses a different database, volume and credentials. The local settings template is `.env.example`. On the web server, `ACUD_API_ORIGIN` selects the internal API and `ACUD_PUBLIC_API_ORIGIN` controls the browser-facing diagnostic links.
 
 Playwright uses the local Chromium engine in Microsoft Edge to print the reference page. Open the generated `reference.pdf` under `web/test-results` to review the compatibility sample.
 
@@ -94,7 +94,7 @@ Use pgAdmin to inspect `docs.document_version_metadata`, `imports.jobs`, `import
 
 ## Development accounts and fixtures
 
-Use `./scripts/Initialize-Local.ps1` before the first Compose startup or when upgrading a development checkout. It creates the private credentials directory. `docker compose up --build -d --wait` migrates the local database and provisions the eight demo usernames on first startup. The restricted `hayyiz_seed` role provisions accounts and fixtures separately from the API and database migrator. The initial credentials are in `.local/demo-credentials/demo-logins.txt`.
+Use `./scripts/Initialize-Local.ps1` before the first Compose startup or when upgrading a development checkout. It creates the private credentials directory and the default development share beside the checkout. `docker compose up --build -d --wait` migrates the local database and provisions twelve demo usernames on first startup. The restricted `hayyiz_seed` role provisions accounts and fixtures separately from the API and database migrator. The initial credentials are in `.local/demo-credentials/demo-logins.txt`.
 
 ```powershell
 docker compose run --rm --no-deps provision-dev accounts provision --if-missing
@@ -102,17 +102,17 @@ docker compose run --rm --no-deps provision-dev seed --profile small
 docker compose run --rm --no-deps provision-dev accounts reset clerk01
 ```
 
-Provisioning preserves existing passwords. The explicit reset writes a private `demo-reset-clerk01.txt` for that user. For local .NET commands, set `HAYYIZ_ENVIRONMENT=Development`, configure `HAYYIZ_SEED_CONNECTION` for `hayyiz_seed` and point `HAYYIZ_DEMO_CREDENTIALS_DIR` to the protected directory. Then use `dotnet run --project src/Hayyiz.Seed -- accounts provision --if-missing` or `dotnet run --project src/Hayyiz.Seed -- seed --profile small`. The separate Compose preparation service is the only service given the migration credentials.
+Provisioning preserves existing passwords. The explicit reset writes a private `demo-reset-clerk01.txt` for that user. For local .NET commands, set `ACUD_ENVIRONMENT=Development`, configure `ACUD_SEED_CONNECTION` for `hayyiz_seed` and point `ACUD_DEMO_CREDENTIALS_DIR` to the protected directory. Then use `dotnet run --project src/ACUD.Seed -- accounts provision --if-missing` or `dotnet run --project src/ACUD.Seed -- seed --profile small`. The separate Compose preparation service is the only service given the migration credentials.
 
-The small bundle adds ten spatial features, including two parcels called MU 20 in separate scopes, reference PDFs and a JPEG, a sheet, review requests and a conversation. CSV, XLSX, polygon and point Shapefile ZIPs and DXF samples are in `src/Hayyiz.Seed/Samples`. The medium and stress profiles add 1,000 and 10,000 performance parcels respectively. Switching to a smaller profile keeps existing fixtures. In pgAdmin, use `demo.feature_keys`, `auth.scopes` and `gis.cp_parcel` to locate the synthetic data. Run `./scripts/Verify-Stage06.ps1` for isolated verification.
+The small bundle adds ten spatial features, including two parcels called MU 20 in separate scopes, reference PDFs and a JPEG, a sheet, review requests and a conversation. CSV, XLSX, polygon and point Shapefile ZIPs and DXF samples are in `src/ACUD.Seed/Samples`. The medium and stress profiles add 1,000 and 10,000 performance parcels respectively. Switching to a smaller profile keeps existing fixtures. In pgAdmin, use `demo.feature_keys`, `auth.scopes` and `gis.cp_parcel` to locate the synthetic data. Run `./scripts/Verify-Stage06.ps1` for isolated verification.
 
 ## Sessions and scoped API access
 
-The browser uses website-relative `/api/v1` requests. The Next.js server forwards them to the internal `HAYYIZ_API_ORIGIN`. For a browser or other HTTP client, get `/api/v1/auth/csrf` first. Retain the CSRF cookie and send its returned token in `X-CSRF-Token` on each unsafe request. Fetch a fresh token after signing in. `GET /api/v1/me` returns the account, roles and effective grants. Sign-out revokes the stored session. A password change requires a new sign-in.
+The browser uses website-relative `/api/v1` requests. The Next.js server forwards them to the internal `ACUD_API_ORIGIN`. For a browser or other HTTP client, get `/api/v1/auth/csrf` first. Retain the CSRF cookie and send its returned token in `X-CSRF-Token` on each unsafe request. Fetch a fresh token after signing in. `GET /api/v1/me` returns the account, roles and effective grants. Sign-out revokes the stored session. A password change requires a new sign-in.
 
 The authorized administration endpoints are under `/api/v1/admin/users` and `/api/v1/admin/grants`. A grant covers one layer, scope and action. An applicable role and a current grant are both required. Full-scope account administrators manage accounts, role membership and resets. Scoped grant administration is limited to managed layer/scope cells. The `/api/v1/access` routes test permissions before the feature operation endpoints are introduced. Hidden features return 404. Visible features return 403 when the requested action is unavailable.
 
-Local Compose uses development loopback HTTP. Outside Development, cookies require HTTPS. When TLS terminates in front of Next.js, configure the web host with `HAYYIZ_PUBLIC_HTTPS=1` and the API with the explicitly trusted reverse-proxy address via `Hayyiz__TrustedProxyAddress`, or use HTTPS on the API connection itself. Persist the API Data Protection key ring in a protected directory configured with `Hayyiz__KeyDirectory`. Run database migrations with the migration owner and use the restricted `hayyiz_api` database login for the API.
+Local Compose uses development loopback HTTP. Outside Development, cookies require HTTPS. When TLS terminates in front of Next.js, configure the web host with `ACUD_PUBLIC_HTTPS=1` and the API with the explicitly trusted reverse-proxy address via `ACUD__TrustedProxyAddress`, or use HTTPS on the API connection itself. Persist the API Data Protection key ring in a protected directory configured with `ACUD__KeyDirectory`. Run database migrations with the migration owner and use the restricted `hayyiz_api` database login for the API.
 
 `./scripts/Verify-Stage07.ps1 -InstallDevelopment` checks the API and browser with a disposable PostgreSQL database and applies verified changes to the development stack.
 
@@ -122,13 +122,13 @@ Sign in through the local website first. In the same browser, open `/api/v1/feat
 
 Use `GET /api/v1/exports?featureId={uuid}&format=pdf|csv|geojson` for downloads. PDF uses a private Chromium worker with a local Arabic font. CSV protects text that spreadsheet software might interpret as a formula. The linked sheet rows endpoint is `/api/v1/features/{uuid}/sheets`.
 
-Stage a UTF-8 CSV or XLSX via multipart `POST /api/v1/sheets/staging` with a CSRF header and the fields `File`, `LayerId`, `ScopeId`, `SourceKey`, `CandidateField` and optional `Worksheet`. The response identifies a paginated review under `/api/v1/sheets/staging/{id}`. The API keeps original row values and shows candidates visible in the chosen scope. These staged matches await review. Development fixtures are in src/Hayyiz.Seed/Samples. Run `./scripts/Verify-Stage08.ps1 -InstallDevelopment` for the acceptance suite.
+Stage a UTF-8 CSV or XLSX via multipart `POST /api/v1/sheets/staging` with a CSRF header and the fields `File`, `LayerId`, `ScopeId`, `SourceKey`, `CandidateField` and optional `Worksheet`. The response identifies a paginated review under `/api/v1/sheets/staging/{id}`. The API keeps original row values and shows candidates visible in the chosen scope. These staged matches await review. Development fixtures are in src/ACUD.Seed/Samples. Run `./scripts/Verify-Stage08.ps1 -InstallDevelopment` for the acceptance suite.
 
 ## Feature documents
 
 Use `/api/v1/features/{featureId}/documents` to list the latest metadata for each document. Under that base, `GET /{documentId}/versions` lists the version history newest first, and `GET /{documentId}/versions/{version}` returns one version's metadata. Both collections accept `page` and `pageSize`. Add `/preview` or `/download` to the version URL for inline viewing or saving the original bytes.
 
-Send a multipart `POST` to the documents collection with `file`, `title` and an optional `documentDate` (ISO date). Send `file` and optional `documentDate` to `/{documentId}/versions` to append. Send the session's `X-CSRF-Token` and a non-empty UUID in `Idempotency-Key`. Reuse that key for an identical retry to receive the same version and metadata. Reusing a key with different inputs returns 409. The API checks the extension against the file signature and supports PDF, JPEG and PNG. The file ceiling is 25 MiB by default. The API environment can set a lower limit in bytes using `Hayyiz__AttachmentMaxBytes`.
+Send a multipart `POST` to the documents collection with `file`, `title` and an optional `documentDate` (ISO date). Send `file` and optional `documentDate` to `/{documentId}/versions` to append. Send the session's `X-CSRF-Token` and a non-empty UUID in `Idempotency-Key`. Reuse that key for an identical retry to receive the same version and metadata. Reusing a key with different inputs returns 409. The API checks the extension against the file signature and supports PDF, JPEG and PNG. The file ceiling is 25 MiB by default. The API environment can set a lower limit in bytes using `ACUD__AttachmentMaxBytes`.
 
 Run `./scripts/Verify-Stage09.ps1 -InstallDevelopment` to check the document API with disposable data before updating the local stack.
 
@@ -154,7 +154,7 @@ Run `./scripts/Verify-Stage11.ps1 -InstallDevelopment` to exercise the spatial w
 
 ## Workspace interface
 
-Sign in at `/sign-in`. Hayyiz opens the workspace for the account's role. A user with multiple roles can switch between their authorized workspaces from navigation. The first visit uses English and the dark theme. The language and theme buttons save separate browser preferences.
+Sign in at `/sign-in`. ACUD opens the workspace for the account's role. A user with multiple roles can switch between their authorized workspaces from navigation. The first visit uses English and the dark theme. The language and theme buttons save separate browser preferences.
 
 The Editor starts with approximately 70% map width. Office, Review and Admin start with approximately 30%. Drag the vertical separator or focus it and use the arrow, Home and End keys. The browser remembers each workspace's map width. On a narrow screen, open the details or navigation drawer from its labelled button.
 
@@ -174,10 +174,10 @@ Run `./scripts/Verify-Stage13.ps1 -InstallDevelopment` for the same-origin Offic
 
 | Location | Responsibility |
 | --- | --- |
-| src/Hayyiz.Api | MVC controllers, OpenAPI and Swagger UI |
-| src/Hayyiz.Application | API contracts and application types |
-| src/Hayyiz.Data | EF Core, Npgsql and spatial SQL |
-| src/Hayyiz.Seed | Development-only account provisioning and synthetic fixtures |
-| tests/Hayyiz.IntegrationTests | Spatial persistence, SRID enforcement and service readiness |
+| src/ACUD.Api | MVC controllers, OpenAPI and Swagger UI |
+| src/ACUD.Application | API contracts and application types |
+| src/ACUD.Data | EF Core, Npgsql and spatial SQL |
+| src/ACUD.Seed | Development-only account provisioning and synthetic fixtures |
+| tests/ACUD.IntegrationTests | Spatial persistence, SRID enforcement and service readiness |
 | web | Next.js App Router, Tailwind, OpenLayers, browser and PDF checks |
 | docs/phase-01.md | Local execution record and owner decision |

@@ -12,8 +12,8 @@ from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_ope
 
 
 probe = "--probe" in sys.argv
-origin = "http://127.0.0.1:3000" if probe else os.environ["HAYYIZ_PLAYWRIGHT_ORIGIN"]
-folder = Path(".local/demo-credentials") if probe else Path(os.environ["HAYYIZ_DEMO_CREDENTIALS_DIR"])
+origin = "http://127.0.0.1:3000" if probe else os.environ["ACUD_PLAYWRIGHT_ORIGIN"]
+folder = Path(".local/demo-credentials") if probe else Path(os.environ["ACUD_DEMO_CREDENTIALS_DIR"])
 logins = dict(line.split("\t", 1) for line in (folder / "demo-logins.txt").read_text().splitlines())
 base = "/review/requests"
 
@@ -57,8 +57,8 @@ if probe:
     print("Local Compose returned the existing submitted comparison to the reviewer and hid it from the clerk.")
     sys.exit()
 
-database = os.environ["HAYYIZ_AUTH_TEST_DB"]
-assert re.fullmatch(r"hayyiz_auth_test_[0-9a-f]{32}", database)
+database = os.environ["ACUD_AUTH_TEST_DB"]
+assert re.fullmatch(r"acud_auth_test_[0-9a-f]{32}", database)
 
 
 def sql(statement):
@@ -195,6 +195,9 @@ hidden.call(f"/features/{created}", 404)
 archive = dict(item(created, ""), operation="archive", attributes={})
 archival = draft(archive)
 submit(archival)
+assert reviewer.change(archival["requestId"], "approve")["status"] == "submitted"
+Client("sysadmin01").call(f"/admin/removals/{archival['requestId']}/decision", 204, "POST",
+                         {"approve": True, "reason": "Approve the disposable archive fixture"})
 assert reviewer.change(archival["requestId"], "approve")["status"] == "approved"
 clerk.call(f"/features/{created}", 404)
 

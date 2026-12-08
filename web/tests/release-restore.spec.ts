@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
-const credentials = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
-test.skip(!credentials || process.env.HAYYIZ_STAGE20_RESTORE !== "1", "Run through Verify-Stage20.ps1.");
+const credentials = process.env.ACUD_AUTH_BROWSER_FIXTURES;
+test.skip(!credentials || process.env.ACUD_STAGE20_RESTORE !== "1", "Run through Verify-Stage20.ps1.");
 test.setTimeout(90000);
 
 test("opens restored parcel documents and the restored conversation in the browser", async ({ page }) => {
@@ -31,7 +31,7 @@ test("opens restored parcel documents and the restored conversation in the brows
   expect(earlier).toContain("/versions/1/download");
   const restored = await page.request.get(earlier!);
   expect(restored.status()).toBe(200);
-  const samples = join(__dirname, "..", "..", "src", "Hayyiz.Seed", "Samples");
+  const samples = join(__dirname, "..", "..", "src", "ACUD.Seed", "Samples");
   expect(await restored.body()).toEqual(readFileSync(join(samples, "handover.pdf")));
 
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Messages" }).click();

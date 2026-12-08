@@ -10,10 +10,9 @@ import { sessionPost } from "./lib/session-client";
 import { importCopy } from "./imports/copy";
 
 export function Brand({ href = "/" }: { href?: string }) {
-  const { locale } = usePreferences();
   return <Link href={href} className="ui-brand">
     <span className="ui-mark"><Icon name="logo" /></span>
-    <span>{locale === "ar" ? "حيّز" : "Hayyiz"}</span>
+    <span dir="ltr">ACUD</span>
   </Link>;
 }
 
@@ -30,11 +29,15 @@ export function WorkspaceShell({ profile, roles, children }: {
   const [failure, setFailure] = useState(false);
   const role = roles.find(item => pathname === rolePath(item));
   const imports = importCopy(locale).archiveScope;
+  const work = locale === "ar" ? "مهام العمل" : "Work tickets";
+  const layouts = locale === "ar" ? "اللوحات" : "Layouts";
+  const removals = locale === "ar" ? "الأرشيف والتخزين" : "Archive and storage";
   const title = role ? copy[role] : pathname === "/account" ? copy.account
-    : pathname === "/workspace/imports" ? imports : copy.messages;
+    : pathname === "/workspace/imports" ? imports : pathname === "/workspace/work" ? work
+      : pathname === "/workspace/tools" ? layouts : pathname === "/workspace/removals" ? removals : copy.messages;
 
   async function signOut() {
-    if (!window.dispatchEvent(new Event("hayyiz:leave-workspace", { cancelable: true }))) return;
+    if (!window.dispatchEvent(new Event("acud:leave-workspace", { cancelable: true }))) return;
     setPending(true);
     setFailure(false);
     try {
@@ -56,11 +59,26 @@ export function WorkspaceShell({ profile, roles, children }: {
   const navigation = (mobile: boolean) => <nav className="workspace-nav" aria-label={copy.workspace}>
     {roles.map(item => <Link key={item} href={rolePath(item)} aria-current={item === role ? "page" : undefined}
       aria-label={copy[item]} title={copy[item]} onClick={mobile ? () => drawer.current?.close() : undefined}>
-      <Icon name={item} /><span>{copy[item]}</span>
+      <Icon name={item === "planning" ? "upload" : item === "board" ? "office" : item} /><span>{copy[item]}</span>
     </Link>)}
     {(roles.includes("editor") || roles.includes("review")) && <Link href="/workspace/imports"
       aria-current={pathname === "/workspace/imports" ? "page" : undefined} aria-label={imports} title={imports}
       onClick={mobile ? () => drawer.current?.close() : undefined}><Icon name="upload" /><span>{imports}</span></Link>}
+    {roles.some(item => item === "office" || item === "planning" || item === "editor" || item === "review")
+      && <Link href="/workspace/work" aria-current={pathname === "/workspace/work" ? "page" : undefined}
+        aria-label={work} title={work} onClick={mobile ? () => drawer.current?.close() : undefined}>
+        <Icon name="file" /><span>{work}</span>
+      </Link>}
+    {profile.grants.some(grant => grant.action === "View") && <Link href="/workspace/tools"
+      aria-current={pathname === "/workspace/tools" ? "page" : undefined} aria-label={layouts} title={layouts}
+      onClick={mobile ? () => drawer.current?.close() : undefined}>
+      <Icon name="office" /><span>{layouts}</span>
+    </Link>}
+    {profile.grants.some(grant => grant.action === "DecideRemoval" || grant.action === "ManageUsers") && <Link href="/workspace/removals"
+      aria-current={pathname === "/workspace/removals" ? "page" : undefined} aria-label={removals} title={removals}
+      onClick={mobile ? () => drawer.current?.close() : undefined}>
+      <Icon name="review" /><span>{removals}</span>
+    </Link>}
     <Link href="/workspace/messages" aria-current={pathname === "/workspace/messages" ? "page" : undefined}
       aria-label={copy.messages} title={copy.messages} onClick={mobile ? () => drawer.current?.close() : undefined}>
       <Icon name="messages" /><span>{copy.messages}</span>
@@ -121,6 +139,8 @@ export function RoleName({ name }: { name: string }) {
   const label = name === workspaceRoles.editor ? copy.editorRole
     : name === workspaceRoles.office ? copy.officeRole
       : name === workspaceRoles.review ? copy.reviewRole
-        : name === workspaceRoles.admin ? copy.adminRole : name;
+        : name === workspaceRoles.admin ? copy.adminRole
+          : name === workspaceRoles.planning ? copy.planningRole
+            : name === workspaceRoles.board ? copy.boardRole : name;
   return <bdi dir={textDirection(label)}>{label}</bdi>;
 }

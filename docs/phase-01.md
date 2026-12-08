@@ -1,7 +1,7 @@
 # Stage 01 · Local foundation
 
 Status: approved by Mustafa. He approved the Chromium PDF approach and authorized stage 02.
-Specification: Hayyiz_Execution_Playbook.md in the parent workspace. Inputs remain in that folder.
+Specification: ACUD_Execution_Playbook.md in the parent workspace. Inputs remain in that folder.
 
 - [x] Pin the SDK, Node, PostGIS and package graphs. Verify tool and archive checksums.
 - [x] Start the development database and the controller API. Exercise readiness, dependency failure, OpenAPI, Swagger UI and PDF compatibility.
@@ -11,7 +11,7 @@ Specification: Hayyiz_Execution_Playbook.md in the parent workspace. Inputs rema
 
 ## Evidence from the local workstation
 
-The GDB archive's SHA-256 matches the embedded reference snapshot. The workspace began with the playbook and its two source archives. The new Git repository is local to Hayyiz.
+The GDB archive's SHA-256 matches the embedded reference snapshot. The workspace began with the playbook and its two source archives. The new Git repository is local to ACUD.
 
 | Component | Observed |
 | --- | --- |

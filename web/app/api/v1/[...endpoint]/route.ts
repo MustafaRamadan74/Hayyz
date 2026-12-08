@@ -7,7 +7,7 @@ async function proxy(request: NextRequest, { params }: ProxyContext) {
   if (endpoint.some(part => part === "." || part === ".." || !/^[a-zA-Z0-9_.-]+$/.test(part))) {
     return new Response(null, { status: 404 });
   }
-  const origin = process.env.HAYYIZ_API_ORIGIN ?? "http://127.0.0.1:5080";
+  const origin = process.env.ACUD_API_ORIGIN ?? "http://127.0.0.1:5080";
   const target = new URL("/api/v1/" + endpoint.map(encodeURIComponent).join("/"), origin);
   target.search = request.nextUrl.search;
   const headers = new Headers();
@@ -15,7 +15,7 @@ async function proxy(request: NextRequest, { params }: ProxyContext) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  if (process.env.HAYYIZ_PUBLIC_HTTPS === "1") headers.set("x-forwarded-proto", "https");
+  if (process.env.ACUD_PUBLIC_HTTPS === "1") headers.set("x-forwarded-proto", "https");
   const options: RequestInit & { duplex?: "half" } = {
     method: request.method, headers, cache: "no-store", redirect: "manual",
     signal: request.signal,
@@ -40,7 +40,7 @@ async function proxy(request: NextRequest, { params }: ProxyContext) {
     }
     return new Response(upstream.body, { status: upstream.status, headers: output });
   } catch {
-    return Response.json({ title: "The Hayyiz API is unavailable" }, { status: 502, headers: { "cache-control": "no-store" } });
+    return Response.json({ title: "The ACUD API is unavailable" }, { status: 502, headers: { "cache-control": "no-store" } });
   }
 }
 

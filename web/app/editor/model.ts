@@ -42,6 +42,8 @@ export type Preview = {
 
 export type DraftSummary = ReviewSummary;
 export type Draft = Omit<ReviewRecord, "spatialDecision"> & {
+  canUndo?: boolean;
+  canRedo?: boolean;
   spatialDecision: { details: Partial<Preview> & { command?: Command; boundary?: Boundary;
     results?: Pick<Shape, "featureId" | "areaSquareMetres" | "suggestedBusinessId">[] } } | null;
 };

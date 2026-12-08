@@ -1,0 +1,99 @@
+name: acud-hosted-demo
+services:
+  proxy:
+    image: caddy:2.10.2-alpine
+    environment:
+      ACUD_DEMO_DOMAIN: ${ACUD_DEMO_DOMAIN:?Set the public DNS name}
+    ports: ["80:80","443:443"]
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls-data:/data
+      - tls-config:/config
+    networks: [public]
+    depends_on: [web]
+    restart: unless-stopped
+  web:
+    build: ./web
+    environment:
+      ACUD_API_ORIGIN: http://api:8080
+      ACUD_PUBLIC_HTTPS: "1"
+    networks:
+      public: {}
+      application:
+        ipv4_address: 172.29.101.10
+    depends_on: [api]
+    restart: unless-stopped
+  api:
+    build:
+      context: .
+      dockerfile: infra/api.Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: HostedDemo
+      ConnectionStrings__ACUD: ${ACUD_DEMO_RUNTIME_CONNECTION:?Set a TLS runtime connection}
+      ACUD__TrustedProxyAddress: 172.29.101.10
+      ACUD__KeyDirectory: /app/keys
+      ACUD__PdfOrigin: http://pdf:8090
+      ACUD__ShapefileOrigin: http://shapefile:8091
+      ACUD__AttachmentMaxBytes: ${ACUD_DEMO_MAX_FILE_BYTES:-2097152}
+      ACUD__Storage__DefaultRootId: hosted-demo
+      ACUD__Storage__MaxStoredSourceBytes: ${ACUD_DEMO_MAX_SOURCE_BYTES:-134217728}
+      ACUD__Storage__ObjectRoots__hosted-demo__Endpoint: ${ACUD_DEMO_S3_ENDPOINT:?Set the private object-store endpoint}
+      ACUD__Storage__ObjectRoots__hosted-demo__Region: ${ACUD_DEMO_S3_REGION:?Set the storage signing region}
+      ACUD__Storage__ObjectRoots__hosted-demo__Bucket: ${ACUD_DEMO_S3_BUCKET:?Set the private bucket}
+      ACUD__Storage__ObjectRoots__hosted-demo__AccessKey: ${ACUD_DEMO_S3_ACCESS_KEY:?Set a storage access key}
+      ACUD__Storage__ObjectRoots__hosted-demo__SecretKey: ${ACUD_DEMO_S3_SECRET_KEY:?Set a storage secret key}
+    volumes:
+      - api-keys:/app/keys
+    networks: [application,render,shapes]
+    depends_on: [pdf,shapefile]
+    restart: unless-stopped
+  pdf:
+    build: ./infra/pdf
+    networks: [render]
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=134217728"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+  shapefile:
+    build: ./infra/shapefile
+    networks: [shapes]
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=134217728"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+  demo-tools:
+    profiles: ["setup"]
+    build:
+      context: .
+      dockerfile: infra/seed.Dockerfile
+    environment:
+      ACUD_ENVIRONMENT: HostedDemo
+      ACUD_DEMO_DATABASE: ${ACUD_DEMO_DATABASE:-acud_demo}
+      ACUD_ALLOW_HOSTED_PROVISION: ${ACUD_ALLOW_HOSTED_PROVISION:-}
+      ACUD_MIGRATION_CONNECTION: ${ACUD_DEMO_MIGRATION_CONNECTION:-}
+      ACUD_SEED_CONNECTION: ${ACUD_DEMO_SEED_CONNECTION:-}
+      DB_SEED_PASSWORD: ${ACUD_DEMO_SEED_PASSWORD:-}
+      ACUD_DEMO_CREDENTIALS_DIR: /credentials
+    volumes:
+      - type: bind
+        source: .local/hosted-demo-credentials
+        target: /credentials
+        bind:
+          create_host_path: false
+    networks: [application]
+volumes:
+  tls-data:
+  tls-config:
+  api-keys:
+networks:
+  public:
+  application:
+    ipam:
+      config:
+        - subnet: 172.29.101.0/24
+  render:
+    internal: true
+  shapes:
+    internal: true

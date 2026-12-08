@@ -40,9 +40,9 @@ function setRequestUrl(id?: string) {
   history.replaceState(null, "", url);
 }
 
-export default function EditorWorkbench({ catalog, sampleFeatures, profile, initialShare, initialRequest }: {
+export default function EditorWorkbench({ catalog, sampleFeatures, profile, initialShare, initialRequest, ticketId }: {
   catalog: WorkspaceMapCatalog; sampleFeatures: ParcelMapFeature[]; profile: Profile; initialShare: number;
-  initialRequest: string | undefined;
+  initialRequest: string | undefined; ticketId?: string;
 }) {
   const { locale, copy } = usePreferences();
   const labels = editorCopy(locale);
@@ -109,11 +109,11 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       }
     }
     window.addEventListener("beforeunload", guard);
-    window.addEventListener("hayyiz:leave-workspace", leave);
+    window.addEventListener("acud:leave-workspace", leave);
     document.addEventListener("click", onLink, true);
     return () => {
       window.removeEventListener("beforeunload", guard);
-      window.removeEventListener("hayyiz:leave-workspace", leave);
+      window.removeEventListener("acud:leave-workspace", leave);
       document.removeEventListener("click", onLink, true);
     };
   }, [dirty, labels.discard]);
@@ -309,10 +309,15 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     void run(async () => {
       const isBoundary = "boundary" in edit;
       const path = isBoundary ? "spatial/shared-drafts" : "spatial/drafts";
+      const ticketQuery = ticketId ? new URLSearchParams({ ticketId }) : null;
+      if (ticketQuery && cad?.source) {
+        ticketQuery.set("sourceDocument",cad.source.documentId);
+        ticketQuery.set("sourceVersion",String(cad.source.versionNo));
+      }
       const payload = { ...(isBoundary ? edit.boundary : edit.command), supersedesRequestId: correction?.requestId };
       const request = saved
         ? await write<Draft>(path + "/" + saved.request.requestId, { ...edit, revision: saved.request.revision }, "PUT")
-        : await write<Draft>(path, payload);
+        : await write<Draft>(ticketQuery ? path + "?" + ticketQuery : path, payload);
       setSaved({ request, snapshot: current });
       setCorrection(undefined);
       setRequestUrl(request.requestId);
@@ -452,7 +457,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
               onChange={event => { setTolerance(event.target.value); setSnap(null); }} /></label>
           </div>
         </details>
-        <CadReference key={cadOwner} owner={cadOwner} layer={layerId} scope={scope} onOverlay={setCadOverlay}
+        <CadReference key={cadOwner + (ticketId ?? "")} owner={cadOwner} layer={layerId} scope={scope} onOverlay={setCadOverlay}
+          ticketId={ticketId}
           editing={Boolean(drawing || trace || stylePreview)} />
         <section className="editor-tool" aria-label={labels.editTools}>
           <h3>{labels[operation]}</h3>
@@ -478,6 +484,16 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
             onClick={() => navigateHistory(-1)}>{labels.undo}</button>
           <button type="button" className="ui-button secondary" disabled={journal.at >= journal.entries.length - 1 || !isDraft}
             onClick={() => navigateHistory(1)}>{labels.redo}</button>
+          {saved && isDraft && <>
+            <button type="button" className="ui-button secondary" disabled={dirty || busy || !saved.request.canUndo}
+              onClick={() => void run(async () => {
+                await applyRequest(await write<Draft>(requestPath(saved.request.requestId) + "/undo", { revision: saved.request.revision }));
+              })}>{locale === "ar" ? "التراجع عن حفظ" : "Undo saved edit"}</button>
+            <button type="button" className="ui-button secondary" disabled={dirty || busy || !saved.request.canRedo}
+              onClick={() => void run(async () => {
+                await applyRequest(await write<Draft>(requestPath(saved.request.requestId) + "/redo", { revision: saved.request.revision }));
+              })}>{locale === "ar" ? "إعادة تعديل محفوظ" : "Redo saved edit"}</button>
+          </>}
           <button type="button" className="ui-button secondary" disabled={!canSave || !dirty}
             onClick={save}>{copy.saveDraft}</button>
           <button type="button" className="ui-button primary" disabled={!canSubmit} onClick={submit}>{labels.submit}</button>

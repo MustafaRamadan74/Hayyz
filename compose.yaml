@@ -1,4 +1,4 @@
-name: hayyiz
+name: acud
 x-postgis: &postgis
   image: postgis/postgis:17-3.7@sha256:29619efaa36ece13e4e5abf69fe03f49b4f27f64ef01fc4c3f20b4f2228f7418
   healthcheck:
@@ -9,15 +9,15 @@ x-postgis: &postgis
 services:
   filegdb:
     profiles: ["import"]
-    image: hayyiz-filegdb:stage02
+    image: acud-filegdb:stage02
     build:
       context: .
       dockerfile: infra/import.Dockerfile
     read_only: true
     tmpfs: [/tmp]
     volumes:
-      - ./src/Hayyiz.Data/FileGdb:/tools:ro
-      - ./src/Hayyiz.Data/Schema:/schema:ro
+      - ./src/ACUD.Data/FileGdb:/tools:ro
+      - ./src/ACUD.Data/Schema:/schema:ro
     environment:
       PGHOST: db
       PGDATABASE: hayyiz
@@ -29,32 +29,32 @@ services:
       POSTGRES_DB: hayyiz
       POSTGRES_USER: hayyiz_owner
       POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?Run Initialize-Local.ps1}
-      HAYYIZ_API_PASSWORD: ${DB_API_PASSWORD:?Run Initialize-Local.ps1}
+      ACUD_API_PASSWORD: ${DB_API_PASSWORD:?Run Initialize-Local.ps1}
     ports: ["127.0.0.1:5439:5432"]
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./infra/db/20-api-role.sh:/docker-entrypoint-initdb.d/20-api-role.sh:ro
   prepare-dev:
-    image: hayyiz-seed:development
+    image: acud-seed:development
     build:
       context: .
       dockerfile: infra/seed.Dockerfile
     environment:
-      HAYYIZ_ENVIRONMENT: Development
-      HAYYIZ_MIGRATION_CONNECTION: "Host=db;Database=hayyiz;Username=hayyiz_owner;Password=${DB_OWNER_PASSWORD:?Run Initialize-Local.ps1}"
+      ACUD_ENVIRONMENT: Development
+      ACUD_MIGRATION_CONNECTION: "Host=db;Database=hayyiz;Username=hayyiz_owner;Password=${DB_OWNER_PASSWORD:?Run Initialize-Local.ps1}"
       DB_SEED_PASSWORD: ${DB_SEED_PASSWORD:-}
     command: ["prepare"]
     depends_on:
       db:
         condition: service_healthy
   provision-dev:
-    image: hayyiz-seed:development
+    image: acud-seed:development
     pull_policy: never
-    user: ${HAYYIZ_SEED_USER:-0:0}
+    user: ${ACUD_SEED_USER:-0:0}
     environment:
-      HAYYIZ_ENVIRONMENT: Development
-      HAYYIZ_SEED_CONNECTION: "Host=db;Database=hayyiz;Username=hayyiz_seed;Password=${DB_SEED_PASSWORD:-}"
-      HAYYIZ_DEMO_CREDENTIALS_DIR: /credentials
+      ACUD_ENVIRONMENT: Development
+      ACUD_SEED_CONNECTION: "Host=db;Database=hayyiz;Username=hayyiz_seed;Password=${DB_SEED_PASSWORD:-}"
+      ACUD_DEMO_CREDENTIALS_DIR: /credentials
     volumes:
       - type: bind
         source: ./.local/demo-credentials
@@ -84,14 +84,22 @@ services:
       context: .
       dockerfile: infra/api.Dockerfile
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      Hayyiz__KeyDirectory: /app/keys
-      Hayyiz__PdfOrigin: http://pdf:8090
-      Hayyiz__ShapefileOrigin: http://shapefile:8091
-      ConnectionStrings__Hayyiz: "Host=db;Database=hayyiz;Username=hayyiz_api;Password=${DB_API_PASSWORD:?Run Initialize-Local.ps1};Timeout=3;Command Timeout=5"
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ACUD__KeyDirectory=/app/keys
+      - ACUD__PdfOrigin=http://pdf:8090
+      - ACUD__ShapefileOrigin=http://shapefile:8091
+      - ACUD__Storage__DefaultRootId=${ACUD_SHARE_ROOT_ID:-local-development}
+      - ACUD__Storage__FileRoots__${ACUD_SHARE_ROOT_ID:-local-development}__Path=/app/official-share
+      - ACUD__Storage__FileRoots__${ACUD_SHARE_ROOT_ID:-local-development}__Identity=${ACUD_SHARE_IDENTITY:-acud-local-development-v1}
+      - "ConnectionStrings__ACUD=Host=db;Database=hayyiz;Username=hayyiz_api;Password=${DB_API_PASSWORD:?Run Initialize-Local.ps1};Timeout=3;Command Timeout=5"
     ports: ["127.0.0.1:5080:8080"]
     volumes:
       - api-keys:/app/keys
+      - type: bind
+        source: ${ACUD_SHARE_ROOT:-../ACUD-Share}
+        target: /app/official-share
+        bind:
+          create_host_path: false
     networks: [default, render, shapes]
     depends_on:
       provision-dev:
@@ -103,7 +111,7 @@ services:
   web:
     build: ./web
     environment:
-      HAYYIZ_API_ORIGIN: http://api:8080
+      ACUD_API_ORIGIN: http://api:8080
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [api]
   test-db:

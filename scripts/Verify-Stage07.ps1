@@ -30,19 +30,19 @@ try {
     . ./scripts/Use-LocalTools.ps1
     ./scripts/Initialize-Local.ps1
     docker compose --profile verify up -d --wait db test-db
-    dotnet restore Hayyiz.sln --locked-mode
-    dotnet build Hayyiz.sln --no-restore
+    dotnet restore ACUD.sln --locked-mode
+    dotnet build ACUD.sln --no-restore
     $settings = Get-Content .env -Raw | ConvertFrom-StringData
     $run = [Guid]::NewGuid().ToString('N')
-    $testDb = "hayyiz_auth_test_$run"
+    $testDb = "acud_auth_test_$run"
     $scratch = New-Item -ItemType Directory ".local/demo-credentials/auth-$run"
-    $env:HAYYIZ_DEMO_CREDENTIALS_DIR = $scratch.FullName
-    $env:HAYYIZ_AUTH_TEST_DB = $testDb
-    $env:HAYYIZ_ENVIRONMENT = 'Development'
+    $env:ACUD_DEMO_CREDENTIALS_DIR = $scratch.FullName
+    $env:ACUD_AUTH_TEST_DB = $testDb
+    $env:ACUD_ENVIRONMENT = 'Development'
     $env:DB_SEED_PASSWORD = $settings.DB_SEED_PASSWORD
-    $env:HAYYIZ_MIGRATION_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
-    $env:HAYYIZ_SEED_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=hayyiz_seed;Password=$($settings.DB_SEED_PASSWORD)"
-    $seed = 'src/Hayyiz.Seed/bin/Debug/net11.0/Hayyiz.Seed.dll'
+    $env:ACUD_MIGRATION_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
+    $env:ACUD_SEED_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=hayyiz_seed;Password=$($settings.DB_SEED_PASSWORD)"
+    $seed = 'src/ACUD.Seed/bin/Debug/net11.0/ACUD.Seed.dll'
     $apiProcess = $null
     $webProcess = $null
     $nextTypes = Join-Path $root 'web/next-env.d.ts'
@@ -68,11 +68,11 @@ CREATE EXTENSION postgis;
         dotnet $seed seed --profile small
 
         $apiPort = Get-LoopbackPort
-        $env:HAYYIZ_AUTH_TEST_ORIGIN = "http://127.0.0.1:$apiPort"
-        $env:ASPNETCORE_URLS = $env:HAYYIZ_AUTH_TEST_ORIGIN
+        $env:ACUD_AUTH_TEST_ORIGIN = "http://127.0.0.1:$apiPort"
+        $env:ASPNETCORE_URLS = $env:ACUD_AUTH_TEST_ORIGIN
         $env:ASPNETCORE_ENVIRONMENT = 'Development'
-        $env:Hayyiz__KeyDirectory = Join-Path $scratch.FullName 'keys'
-        $env:ConnectionStrings__Hayyiz = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=hayyiz_api;Password=$apiPassword"
+        $env:ACUD__KeyDirectory = Join-Path $scratch.FullName 'keys'
+        $env:ConnectionStrings__ACUD = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=hayyiz_api;Password=$apiPassword"
         $env:Logging__LogLevel__Default = 'Information'
         $env:Logging__LogLevel__Microsoft__EntityFrameworkCore = 'Warning'
         $apiLaunch = @{
@@ -80,21 +80,21 @@ CREATE EXTENSION postgis;
             RedirectStandardOutput=(Join-Path $scratch.FullName 'api.log')
             RedirectStandardError=(Join-Path $scratch.FullName 'api-error.log')
         }
-        $apiProcess = Start-Process dotnet -ArgumentList "src/Hayyiz.Api/bin/Debug/net11.0/Hayyiz.Api.dll --urls $env:HAYYIZ_AUTH_TEST_ORIGIN" @apiLaunch
-        Wait-Http "$env:HAYYIZ_AUTH_TEST_ORIGIN/api/v1/health" $apiProcess
+        $apiProcess = Start-Process dotnet -ArgumentList "src/ACUD.Api/bin/Debug/net11.0/ACUD.Api.dll --urls $env:ACUD_AUTH_TEST_ORIGIN" @apiLaunch
+        Wait-Http "$env:ACUD_AUTH_TEST_ORIGIN/api/v1/health" $apiProcess
         python tests/stage07/api_auth.py
 
         $webPort = Get-LoopbackPort
-        $env:HAYYIZ_PLAYWRIGHT_ORIGIN = "http://127.0.0.1:$webPort"
-        $env:HAYYIZ_API_ORIGIN = if ($BrowserOrigin) { & $BrowserOrigin } else { $env:HAYYIZ_AUTH_TEST_ORIGIN }
-        $env:HAYYIZ_AUTH_BROWSER_FIXTURES = $scratch.FullName
+        $env:ACUD_PLAYWRIGHT_ORIGIN = "http://127.0.0.1:$webPort"
+        $env:ACUD_API_ORIGIN = if ($BrowserOrigin) { & $BrowserOrigin } else { $env:ACUD_AUTH_TEST_ORIGIN }
+        $env:ACUD_AUTH_BROWSER_FIXTURES = $scratch.FullName
         $webLaunch = @{
             WorkingDirectory=(Join-Path $root 'web'); WindowStyle='Hidden'; PassThru=$true
             RedirectStandardOutput=(Join-Path $scratch.FullName 'web.log')
             RedirectStandardError=(Join-Path $scratch.FullName 'web-error.log')
         }
         $webProcess = Start-Process node -ArgumentList "node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port $webPort" @webLaunch
-        Wait-Http "$env:HAYYIZ_PLAYWRIGHT_ORIGIN/sign-in" $webProcess
+        Wait-Http "$env:ACUD_PLAYWRIGHT_ORIGIN/sign-in" $webProcess
         npm.cmd --prefix web run test:e2e -- tests/auth.spec.ts
         if ($AdditionalChecks) { & $AdditionalChecks }
     } catch {
@@ -120,7 +120,7 @@ CREATE EXTENSION postgis;
             $path = Join-Path $scratch.FullName $name
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
         }
-        Remove-Item Env:HAYYIZ_PLAYWRIGHT_ORIGIN,Env:HAYYIZ_API_ORIGIN,Env:HAYYIZ_AUTH_BROWSER_FIXTURES -ErrorAction SilentlyContinue
+        Remove-Item Env:ACUD_PLAYWRIGHT_ORIGIN,Env:ACUD_API_ORIGIN,Env:ACUD_AUTH_BROWSER_FIXTURES -ErrorAction SilentlyContinue
     }
     if ($InstallDevelopment) {
         docker compose up --build -d --wait
@@ -129,6 +129,6 @@ CREATE EXTENSION postgis;
         npm.cmd --prefix web run test:e2e -- tests/workspace.spec.ts
     }
 } finally {
-    Remove-Item Env:HAYYIZ_DEMO_CREDENTIALS_DIR,Env:HAYYIZ_AUTH_TEST_DB,Env:HAYYIZ_ENVIRONMENT,Env:DB_SEED_PASSWORD,Env:HAYYIZ_MIGRATION_CONNECTION,Env:HAYYIZ_SEED_CONNECTION,Env:HAYYIZ_AUTH_TEST_ORIGIN,Env:ASPNETCORE_URLS,Env:ASPNETCORE_ENVIRONMENT,Env:Hayyiz__KeyDirectory,Env:ConnectionStrings__Hayyiz,Env:Logging__LogLevel__Default,Env:Logging__LogLevel__Microsoft__EntityFrameworkCore -ErrorAction SilentlyContinue
+    Remove-Item Env:ACUD_DEMO_CREDENTIALS_DIR,Env:ACUD_AUTH_TEST_DB,Env:ACUD_ENVIRONMENT,Env:DB_SEED_PASSWORD,Env:ACUD_MIGRATION_CONNECTION,Env:ACUD_SEED_CONNECTION,Env:ACUD_AUTH_TEST_ORIGIN,Env:ASPNETCORE_URLS,Env:ASPNETCORE_ENVIRONMENT,Env:ACUD__KeyDirectory,Env:ConnectionStrings__ACUD,Env:Logging__LogLevel__Default,Env:Logging__LogLevel__Microsoft__EntityFrameworkCore -ErrorAction SilentlyContinue
     Pop-Location
 }

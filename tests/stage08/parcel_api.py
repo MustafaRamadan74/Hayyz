@@ -12,10 +12,10 @@ import urllib.request
 from uuid import uuid4
 
 
-ORIGIN = os.environ["HAYYIZ_EXPORT_TEST_ORIGIN"]
-DB = os.environ["HAYYIZ_AUTH_TEST_DB"]
-assert re.fullmatch(r"hayyiz_auth_test_[0-9a-f]{32}", DB)
-credentials = Path(os.environ["HAYYIZ_DEMO_CREDENTIALS_DIR"]) / "demo-logins.txt"
+ORIGIN = os.environ["ACUD_EXPORT_TEST_ORIGIN"]
+DB = os.environ["ACUD_AUTH_TEST_DB"]
+assert re.fullmatch(r"acud_auth_test_[0-9a-f]{32}", DB)
+credentials = Path(os.environ["ACUD_DEMO_CREDENTIALS_DIR"]) / "demo-logins.txt"
 logins = dict(line.split("\t", 1) for line in credentials.read_text().splitlines())
 
 
@@ -27,7 +27,7 @@ def as_database_owner(statement):
 
 
 # The disposable demo database is seeded independently of the Stage 02 reference loader.
-baseline = json.loads(Path("src/Hayyiz.Data/Schema/baseline-v1.json").read_text(encoding="utf-8-sig"))
+baseline = json.loads(Path("src/ACUD.Data/Schema/baseline-v1.json").read_text(encoding="utf-8-sig"))
 for domain in ("primary_use", "secondary_use"):
     records = io.StringIO(newline="")
     csv.writer(records, lineterminator="\n").writerows(baseline["coded_domains"][domain]["values"])
@@ -58,7 +58,7 @@ class Client:
         return json.loads(self.call(path)[0])
 
     def stage(self, filename, scope, expected=201):
-        file = Path("src/Hayyiz.Seed/Samples") / filename
+        file = Path("src/ACUD.Seed/Samples") / filename
         key = str(uuid4())
         fields = {"LayerId": "cp_parcel", "ScopeId": scope, "SourceKey": "legacy_sheet_id", "CandidateField": "ID_sheets"}
         parts = []

@@ -5,14 +5,14 @@ import { redirect } from "next/navigation";
 import { permittedRoles, rolePath, type Profile, type WorkspaceRole } from "./workspace";
 
 const path = (route: string) => new URL("/api/v1/" + route,
-  process.env.HAYYIZ_API_ORIGIN ?? "http://127.0.0.1:5080");
+  process.env.ACUD_API_ORIGIN ?? "http://127.0.0.1:5080");
 
 export async function sessionRead<T>(route: string): Promise<T | null> {
-  const value = (await cookies()).get("hayyiz_session")?.value;
+  const value = (await cookies()).get("acud_session")?.value;
   if (!value || !/^[a-zA-Z0-9_-]+$/.test(value)) return null;
   try {
     const response = await fetch(path(route), {
-      headers: { Cookie: "hayyiz_session=" + value },
+      headers: { Cookie: "acud_session=" + value },
       cache: "no-store", signal: AbortSignal.timeout(5000),
     });
     return response.ok ? await response.json() as T : null;

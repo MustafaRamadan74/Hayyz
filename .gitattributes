@@ -2,10 +2,11 @@
 *.sh text eol=lf
 *.ps1 text eol=lf
 *.sln text eol=crlf
-tests/Hayyiz.IntegrationTests/Fixtures/*.pdf binary
-tests/Hayyiz.IntegrationTests/Fixtures/*.jpg binary
-src/Hayyiz.Seed/Samples/* -text whitespace=cr-at-eol
-src/Hayyiz.Seed/Samples/*.pdf binary
-src/Hayyiz.Seed/Samples/*.jpg binary
-src/Hayyiz.Seed/Samples/*.xlsx binary
-src/Hayyiz.Seed/Samples/*.zip binary
+tests/ACUD.IntegrationTests/Fixtures/*.pdf binary
+tests/ACUD.IntegrationTests/Fixtures/*.jpg binary
+src/ACUD.Seed/Samples/* -text whitespace=cr-at-eol
+src/ACUD.Seed/Samples/*.pdf binary
+src/ACUD.Seed/Samples/*.jpg binary
+src/ACUD.Seed/Samples/*.png binary
+src/ACUD.Seed/Samples/*.xlsx binary
+src/ACUD.Seed/Samples/*.zip binary

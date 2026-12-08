@@ -10,8 +10,8 @@ import Documents from "./documents";
 import { dateLabel, OfficePager, OfficeValue, ReadNotice } from "./presentation";
 import type { ApprovedVersion, Dictionary, FeatureDetails, SheetRow } from "./types";
 
-const tabs = ["attributes", "documents", "sheets", "history"] as const;
-export type FileTab = typeof tabs[number];
+const allTabs = ["attributes", "documents", "sheets", "history"] as const;
+export type FileTab = typeof allTabs[number];
 
 function Exports({ featureId }: { featureId: string }) {
   const { locale } = usePreferences();
@@ -117,13 +117,15 @@ function History({ featureId }: { featureId: string }) {
   </>;
 }
 
-export default function ParcelFile({ parcel, canExport, canUpload, tab, onTab }: {
-  parcel: FeatureDetails; canExport: boolean; canUpload: boolean; tab: FileTab; onTab: (next: FileTab) => void;
+export default function ParcelFile({ parcel, canExport, canUpload, canOpenDocuments, tab, onTab }: {
+  parcel: FeatureDetails; canExport: boolean; canUpload: boolean; canOpenDocuments: boolean;
+  tab: FileTab; onTab: (next: FileTab) => void;
 }) {
   const { locale } = usePreferences();
   const labels = officeCopy(locale);
   const id = useId();
   const tabList = useRef<HTMLDivElement>(null);
+  const tabs: readonly FileTab[] = canOpenDocuments ? allTabs : allTabs.filter(key => key !== "documents");
 
   function handleKey(event: KeyboardEvent<HTMLButtonElement>, active: FileTab) {
     const step = locale === "ar" ? -1 : 1;

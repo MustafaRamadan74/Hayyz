@@ -1,5 +1,6 @@
 .local/
 .env
+.env.hosted-demo
 **/bin/
 **/obj/
 **/node_modules/

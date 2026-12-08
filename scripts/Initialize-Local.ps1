@@ -1,6 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $localEnv = Join-Path $root '.env'
+$localShare = Join-Path (Split-Path $root) 'ACUD-Share'
+if (-not (Test-Path -LiteralPath $localShare)) {
+    New-Item -ItemType Directory -Path $localShare | Out-Null
+    [IO.File]::WriteAllText((Join-Path $localShare '.acud-root'), 'acud-local-development-v1')
+}
 function New-Password {
     $bytes = [byte[]]::new(32)
     [Security.Cryptography.RandomNumberGenerator]::Fill($bytes)

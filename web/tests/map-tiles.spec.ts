@@ -3,8 +3,8 @@ import { join } from "node:path";
 import MVT from "ol/format/MVT.js";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-const folder = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
-const disposable = process.env.HAYYIZ_STAGE19_DISPOSABLE === "1";
+const folder = process.env.ACUD_AUTH_BROWSER_FIXTURES;
+const disposable = process.env.ACUD_STAGE19_DISPOSABLE === "1";
 test.skip(!folder, "Supply local browser fixture credentials.");
 test.setTimeout(160_000);
 const z = 10, width = 4194304 / 2 ** z, x = Math.floor((650030 + 2097152) / width), y = Math.floor((2097152 - 750020) / width);
@@ -132,7 +132,7 @@ test("requests MVT from Office and keeps editor requests on detailed BBOX", asyn
 });
 
 test("measures deferred map bundles on the built site", async ({ browser }) => {
-  const output = process.env.HAYYIZ_STAGE19_BUNDLE_REPORT;
+  const output = process.env.ACUD_STAGE19_BUNDLE_REPORT;
   test.skip(!output, "Run with an output path against the built local site.");
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
   const password = readFileSync(join(folder!, "demo-logins.txt"), "utf8").split(/\r?\n/)

@@ -11,8 +11,8 @@ from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Requ
 
 
 profile = sys.argv[1]
-origin = os.environ["HAYYIZ_AUTH_TEST_ORIGIN"]
-credentials = Path(os.environ["HAYYIZ_AUTH_BROWSER_FIXTURES"]) / "demo-logins.txt"
+origin = os.environ["ACUD_AUTH_TEST_ORIGIN"]
+credentials = Path(os.environ["ACUD_AUTH_BROWSER_FIXTURES"]) / "demo-logins.txt"
 passwords = dict(line.split("\t", 1) for line in credentials.read_text().splitlines() if "\t" in line)
 http = build_opener(ProxyHandler({}), HTTPCookieProcessor(http.cookiejar.CookieJar()))
 

@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 
-const folder = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
+const folder = process.env.ACUD_AUTH_BROWSER_FIXTURES;
 test.skip(!folder, "Use the Stage 13 verifier and a disposable database.");
-const sample = (...path: string[]) => join(__dirname, "..", "..", "src", "Hayyiz.Seed", "Samples", ...path);
+const sample = (...path: string[]) => join(__dirname, "..", "..", "src", "ACUD.Seed", "Samples", ...path);
 const allocation = readFileSync(sample("allocation.pdf"));
 const revision = readFileSync(sample("revision.pdf"));
 
@@ -96,6 +96,7 @@ test("Office finds MU-20 beyond the map extent and handles the parcel file in bo
   let form = page.getByRole("dialog", { name: "Add version" });
   await form.getByLabel("File").setInputFiles(sample("revision.pdf"));
   await form.getByLabel("Document date (optional)").fill("2026-01-15");
+  await form.getByLabel("Reason for update").fill("Test the revised PDF");
   await form.getByRole("button", { name: "Upload", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Document saved." })).toContainText("Version 2");
   const versions = item.getByRole("list", { name: "Version history" });
@@ -116,6 +117,7 @@ test("Office finds MU-20 beyond the map extent and handles the parcel file in bo
   await page.getByRole("button", { name: "رفع مستند" }).click();
   form = page.getByRole("dialog", { name: "رفع مستند" });
   await form.getByLabel("عنوان المستند").fill("Survey ملف");
+  await form.getByLabel("سبب التحديث").fill("اختبار مستند القطعة");
   await expect(form.getByLabel("عنوان المستند")).toHaveAttribute("dir", "rtl");
   await form.getByLabel("الملف", { exact: true }).setInputFiles(sample("survey.jpg"));
   await form.getByRole("button", { name: "رفع", exact: true }).click();
@@ -126,6 +128,7 @@ test("Office finds MU-20 beyond the map extent and handles the parcel file in bo
   await page.getByRole("tab", { name: "المستندات" }).click();
   await item.getByRole("button", { name: "إضافة إصدار" }).click();
   form = page.getByRole("dialog", { name: "إضافة إصدار" });
+  await form.getByLabel("سبب التحديث").fill("نسخة اختبار محدثة");
   await form.getByLabel("الملف", { exact: true }).setInputFiles({ name: "Survey محضر.pdf", mimeType: "application/pdf", buffer: revision });
   await form.getByRole("button", { name: "رفع", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "تم حفظ المستند." })).toContainText("الإصدار 3");

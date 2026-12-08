@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
-const fixtures = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
+const fixtures = process.env.ACUD_AUTH_BROWSER_FIXTURES;
 test.skip(!fixtures, "Run the Stage 14 verifier with disposable data.");
 test.setTimeout(100_000);
 test.use({ viewport: { width: 1440, height: 900 } });

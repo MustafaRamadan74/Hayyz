@@ -140,7 +140,7 @@ def epsg_of(layer):
 
 
 def decode(payload, override_srid, override_encoding):
-    with TemporaryDirectory(prefix="hayyiz-shape-") as scratch:
+    with TemporaryDirectory(prefix="acud-shape-") as scratch:
         folder = Path(scratch)
         unpack(payload, folder)
         count, shape_type = headers(folder)

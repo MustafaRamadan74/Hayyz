@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-const credentials = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
+const credentials = process.env.ACUD_AUTH_BROWSER_FIXTURES;
 test.skip(!credentials, "Use the Stage 15 verifier and its disposable fixtures.");
 test.setTimeout(180_000);
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -50,7 +50,8 @@ async function attach(page: Page, label: string, title: string) {
   await page.getByRole("button", { name: "Upload document", exact: true }).click();
   const upload = page.getByRole("dialog", { name: "Upload document" });
   await upload.getByLabel("Document title").fill(title);
-  await upload.getByLabel("File", { exact: true }).setInputFiles(join(__dirname, "..", "..", "src", "Hayyiz.Seed", "Samples", "revision.pdf"));
+  await upload.getByLabel("Reason for update").fill("Add evidence for the review");
+  await upload.getByLabel("File", { exact: true }).setInputFiles(join(__dirname, "..", "..", "src", "ACUD.Seed", "Samples", "revision.pdf"));
   await upload.getByRole("button", { name: "Upload", exact: true }).click();
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
 }
@@ -230,14 +231,31 @@ test("admin creates an account, changes its scope and revokes its active session
   const admin = await actor(browser, "sysadmin01", "admin");
   const clerkA = await actor(browser, "clerk01", "office");
   const clerkB = await actor(browser, "clerk02", "office");
+  const editorB = await actor(browser, "editor02", "editor");
+  const reviewerB = await actor(browser, "reviewer02", "review");
   const idA = await parcel(clerkA.page, "MU 20"), idB = await parcel(clerkB.page, "MU 20");
   await attach(clerkB.page, "MU 20", "Scope B field note");
-  async function docPath(page: Page, featureId: string) {
-    const doc = (await (await page.request.get("/api/v1/features/" + featureId + "/documents")).json())[0];
+  async function document(page: Page, featureId: string, legacy: boolean) {
+    const docs = await (await page.request.get("/api/v1/features/" + featureId + "/documents")).json();
+    const doc = docs.find((item: { ticketId: string | null }) => legacy === !item.ticketId);
     expect(doc).toBeTruthy();
-    return "/api/v1/features/" + featureId + "/documents/" + doc.documentId + "/versions/" + doc.versionNo + "/download";
+    return { ...doc, path: "/api/v1/features/" + featureId + "/documents/" + doc.documentId + "/versions/" + doc.versionNo + "/download" };
   }
-  const docA = await docPath(clerkA.page, idA), docB = await docPath(clerkB.page, idB);
+  const originalA = await document(clerkA.page, idA, true);
+  const originalB = await document(clerkB.page, idB, false);
+  const ticket = "/api/v1/tickets/" + originalB.ticketId;
+  async function ticketPost(page: Page, suffix: string, data: object) {
+    const csrf = await (await page.request.get("/api/v1/auth/csrf")).json();
+    const response = await page.request.post(ticket + suffix, { data, headers: { "X-CSRF-Token": csrf.token } });
+    expect(response.status(), await response.text()).toBe(204);
+  }
+  await ticketPost(editorB.page, "/claim", {});
+  const assigned = (await (await editorB.page.request.get(ticket)).json()).ticket;
+  await ticketPost(editorB.page, "/submit-document", { revision: assigned.revision, documentId: originalB.documentId,
+    versionNo: originalB.versionNo, reason: "Verify a scoped approved document" });
+  const submitted = (await (await reviewerB.page.request.get(ticket)).json()).ticket;
+  await ticketPost(reviewerB.page, "/decide-document", { revision: submitted.revision, approve: true });
+  const docA = originalA.path, docB = originalB.path;
   const name = "stage15scope";
   const password = "Disposable-Stage15!";
   await admin.page.locator("summary").getByText("Create account", { exact: true }).click();
@@ -273,7 +291,8 @@ test("admin creates an account, changes its scope and revokes its active session
   await admin.page.getByRole("button", { name: "Disable account" }).click();
   await expect(admin.page.getByRole("button", { name: "Enable account" })).toBeVisible();
   expect((await member.page.request.get("/api/v1/me")).status()).toBe(401);
-  await Promise.all([admin.context.close(), clerkA.context.close(), clerkB.context.close(), member.context.close()]);
+  await Promise.all([admin.context.close(), clerkA.context.close(), clerkB.context.close(), member.context.close(),
+    editorB.context.close(), reviewerB.context.close()]);
 });
 
 test("split compares two new shapes and retains download access and published lineage", async ({ browser }, testInfo) => {
@@ -305,14 +324,22 @@ test("split compares two new shapes and retains download access and published li
   await expect(reviewer.page.getByRole("region", { name: "Proposal map comparison" }).locator("canvas").first()).toBeVisible();
   await reviewer.page.screenshot({ path: testInfo.outputPath("review-split.png") });
 
-  const approved = await decision(reviewer.page, "approve", "Confirm both new parcels and original documents.");
+  const pending = await decision(reviewer.page, "approve", "Confirm both new parcels and original documents.");
+  expect(pending.status).toBe("submitted");
+  const administrator = await actor(browser, "sysadmin01", "admin");
+  const csrf = await (await administrator.page.request.get("/api/v1/auth/csrf")).json();
+  const governance = await administrator.page.request.post("/api/v1/admin/removals/" + pending.requestId + "/decision", {
+    headers: { "X-CSRF-Token": csrf.token }, data: { approve: true, reason: "Approve the test split archive" },
+  });
+  expect(governance.status()).toBe(204);
+  const approved = await decision(reviewer.page, "approve", "Publish the approved removal plan.");
   expect(approved.spatialDecision.lineage.map((link: { parentFeatureId: string }) => link.parentFeatureId)).toEqual([original, original]);
   expect(new Set(approved.spatialDecision.lineage.map((link: { childFeatureId: string }) => link.childFeatureId)).size).toBe(2);
   const archived = await clerk.page.request.get("/api/v1/features/" + original);
   expect(archived.status()).toBe(404);
   expect(await (await reviewer.page.request.get(href)).body()).toEqual(bytes);
   expect((await clerk.page.request.get(href)).status()).toBe(404);
-  await Promise.all([clerk.context.close(), editor.context.close(), reviewer.context.close()]);
+  await Promise.all([clerk.context.close(), editor.context.close(), reviewer.context.close(), administrator.context.close()]);
 });
 
 test("opens reviewer and account workspaces for read-only inspection", async ({ browser }) => {

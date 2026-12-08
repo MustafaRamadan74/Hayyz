@@ -14,7 +14,7 @@ from filegdb import TABLES, fingerprint, gdal, ogr, psycopg, run, target, sql
 
 
 with tempfile.TemporaryDirectory() as temp, psycopg.connect() as db:
-    if not db.info.dbname.startswith("hayyiz_schema_"):
+    if not db.info.dbname.startswith("acud_schema_"):
         raise RuntimeError("This test requires a disposable stage 02 database")
     path = Path(temp) / "filled.gdb"
     shutil.copytree("/source/data.gdb", path)

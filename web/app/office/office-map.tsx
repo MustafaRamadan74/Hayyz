@@ -48,9 +48,10 @@ function parcelStyle(dark: boolean, color: string) {
   });
 }
 
-export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRevision }: {
+export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRevision, onArea }: {
   catalog: WorkspaceMapCatalog; selected: FeatureDetails | undefined; onSelect: (id: string) => void; scope?: string;
   onMapRevision?: (revision: string) => void;
+  onArea?: (shape: string) => void;
 }) {
   const { copy, locale, theme } = usePreferences();
   const labels = officeCopy(locale);
@@ -253,12 +254,15 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
     interaction.on("drawend", ({ feature }) => {
       const shape = feature.getGeometry();
       if (shape instanceof LineString) setMeasured({ mode, value: shape.getLength() });
-      else if (shape instanceof Polygon) setMeasured({ mode, value: shape.getArea() });
+      else if (shape instanceof Polygon) {
+        setMeasured({ mode, value: shape.getArea() });
+        onArea?.(new GeoJSON().writeGeometry(shape));
+      }
       setMode(null);
     });
     current.map.addInteraction(interaction);
     return () => { current.map.removeInteraction(interaction); };
-  }, [catalog, mode]);
+  }, [catalog, mode, onArea]);
 
   function zoom(delta: number) {
     const view = state.current?.map.getView();
@@ -291,6 +295,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
     state.current?.measurements.getSource()?.clear();
     setMode(null);
     setMeasured(null);
+    onArea?.("");
   }
 
   return <section className="workspace-map office-map" aria-label={copy.mapRegion}>
@@ -316,7 +321,9 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
       <div className="office-tool-row">
         <button type="button" className="icon-button" aria-label={labels.distance} title={labels.distance}
           aria-pressed={mode === "LineString"} onClick={() => setMode(mode === "LineString" ? null : "LineString")}><Icon name="ruler" /></button>
-        <button type="button" className="icon-button" aria-label={labels.area} title={labels.area}
+        <button type="button" className="icon-button"
+          aria-label={onArea ? (locale === "ar" ? "رسم منطقة العمل" : "Draw work area") : labels.area}
+          title={onArea ? (locale === "ar" ? "رسم منطقة العمل" : "Draw work area") : labels.area}
           aria-pressed={mode === "Polygon"} onClick={() => setMode(mode === "Polygon" ? null : "Polygon")}><Icon name="area" /></button>
         {(measured || mode) && <button type="button" className="icon-button" aria-label={labels.clearMeasure}
           title={labels.clearMeasure} onClick={clearMeasurement}><Icon name="close" /></button>}

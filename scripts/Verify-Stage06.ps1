@@ -9,27 +9,27 @@ try {
     . ./scripts/Use-LocalTools.ps1
     ./scripts/Initialize-Local.ps1
     docker compose --profile verify up -d --wait db test-db
-    dotnet restore Hayyiz.sln --locked-mode
-    dotnet build Hayyiz.sln --no-restore
+    dotnet restore ACUD.sln --locked-mode
+    dotnet build ACUD.sln --no-restore
     $settings = Get-Content .env -Raw | ConvertFrom-StringData
     $run = [Guid]::NewGuid().ToString('N')
-    $testDb = "hayyiz_seed_test_$run"
+    $testDb = "acud_seed_test_$run"
     $credentials = New-Item -ItemType Directory ".local/demo-credentials/verify-$run"
-    $env:HAYYIZ_ENVIRONMENT = 'Development'
+    $env:ACUD_ENVIRONMENT = 'Development'
     $env:DB_SEED_PASSWORD = $settings.DB_SEED_PASSWORD
-    $env:HAYYIZ_DEMO_CREDENTIALS_DIR = $credentials.FullName
-    $env:HAYYIZ_MIGRATION_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
-    $env:HAYYIZ_SEED_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=hayyiz_seed;Password=$($settings.DB_SEED_PASSWORD)"
-    $env:HAYYIZ_DEMO_TEST_CONNECTION = $env:HAYYIZ_SEED_CONNECTION
-    $seed = 'src/Hayyiz.Seed/bin/Debug/net11.0/Hayyiz.Seed.dll'
+    $env:ACUD_DEMO_CREDENTIALS_DIR = $credentials.FullName
+    $env:ACUD_MIGRATION_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
+    $env:ACUD_SEED_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=hayyiz_seed;Password=$($settings.DB_SEED_PASSWORD)"
+    $env:ACUD_DEMO_TEST_CONNECTION = $env:ACUD_SEED_CONNECTION
+    $seed = 'src/ACUD.Seed/bin/Debug/net11.0/ACUD.Seed.dll'
     docker compose exec -T test-db createdb -U probe_owner $testDb
     try {
         docker compose exec -T test-db psql -U probe_owner -d $testDb -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis'
         dotnet $seed prepare
         dotnet $seed accounts provision --if-missing
         dotnet $seed seed --profile small
-        $env:HAYYIZ_DEMO_TEST_PHASE = 'initial'
-        dotnet test Hayyiz.sln --no-build --filter FullyQualifiedName~DemoSeedTests
+        $env:ACUD_DEMO_TEST_PHASE = 'initial'
+        dotnet test ACUD.sln --no-build --filter FullyQualifiedName~DemoSeedTests
         $initialHash = (Get-FileHash (Join-Path $credentials.FullName 'demo-logins.txt')).Hash
 
         docker compose restart test-db
@@ -45,20 +45,20 @@ try {
         dotnet $seed seed --profile stress
         dotnet $seed seed --profile medium
         dotnet $seed seed --profile stress
-        $env:HAYYIZ_DEMO_TEST_PHASE = 'repeat'
-        dotnet test Hayyiz.sln --no-build --filter FullyQualifiedName~DemoSeedTests
+        $env:ACUD_DEMO_TEST_PHASE = 'repeat'
+        dotnet test ACUD.sln --no-build --filter FullyQualifiedName~DemoSeedTests
 
         dotnet $seed accounts reset clerk02
-        $env:HAYYIZ_DEMO_TEST_PHASE = 'reset'
-        dotnet test Hayyiz.sln --no-build --filter FullyQualifiedName~DemoSeedTests
-        $env:HAYYIZ_ENVIRONMENT = 'Production'
+        $env:ACUD_DEMO_TEST_PHASE = 'reset'
+        dotnet test ACUD.sln --no-build --filter FullyQualifiedName~DemoSeedTests
+        $env:ACUD_ENVIRONMENT = 'Production'
         $PSNativeCommandUseErrorActionPreference = $false
         try {
             dotnet $seed accounts provision --if-missing 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 2) { throw 'Production mode did not reject provisioning.' }
         } finally {
             $PSNativeCommandUseErrorActionPreference = $true
-            $env:HAYYIZ_ENVIRONMENT = 'Development'
+            $env:ACUD_ENVIRONMENT = 'Development'
         }
     } finally {
         docker compose exec -T test-db dropdb -U probe_owner --force $testDb
@@ -72,15 +72,15 @@ try {
     if ($InstallDevelopment) {
         docker compose up --build -d --wait
         if ($CheckInitialDevelopmentCredentials) {
-            $env:HAYYIZ_DEMO_TEST_PHASE = 'live'
-            $env:HAYYIZ_DEMO_TEST_CONNECTION = "Host=127.0.0.1;Port=5439;Database=hayyiz;Username=hayyiz_seed;Password=$($settings.DB_SEED_PASSWORD)"
-            $env:HAYYIZ_DEMO_CREDENTIALS_DIR = Join-Path $root '.local/demo-credentials'
-            dotnet test Hayyiz.sln --no-build --filter FullyQualifiedName~DemoSeedTests
+            $env:ACUD_DEMO_TEST_PHASE = 'live'
+            $env:ACUD_DEMO_TEST_CONNECTION = "Host=127.0.0.1;Port=5439;Database=hayyiz;Username=hayyiz_seed;Password=$($settings.DB_SEED_PASSWORD)"
+            $env:ACUD_DEMO_CREDENTIALS_DIR = Join-Path $root '.local/demo-credentials'
+            dotnet test ACUD.sln --no-build --filter FullyQualifiedName~DemoSeedTests
         }
         docker compose run --rm --no-deps provision-dev seed --profile small
         npm.cmd --prefix web run test:e2e
     }
 } finally {
-    Remove-Item Env:HAYYIZ_ENVIRONMENT,Env:DB_SEED_PASSWORD,Env:HAYYIZ_DEMO_CREDENTIALS_DIR,Env:HAYYIZ_MIGRATION_CONNECTION,Env:HAYYIZ_SEED_CONNECTION,Env:HAYYIZ_DEMO_TEST_CONNECTION,Env:HAYYIZ_DEMO_TEST_PHASE -ErrorAction SilentlyContinue
+    Remove-Item Env:ACUD_ENVIRONMENT,Env:DB_SEED_PASSWORD,Env:ACUD_DEMO_CREDENTIALS_DIR,Env:ACUD_MIGRATION_CONNECTION,Env:ACUD_SEED_CONNECTION,Env:ACUD_DEMO_TEST_CONNECTION,Env:ACUD_DEMO_TEST_PHASE -ErrorAction SilentlyContinue
     Pop-Location
 }

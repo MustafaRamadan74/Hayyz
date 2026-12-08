@@ -106,7 +106,9 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
       const actual = await sessionWrite<ReviewRecord>(requestPath(request.requestId) + "/" + decision, { reason: reason.trim() });
       setUpdated(actual);
       setCurrent(false);
-      setNotice(labels.saved);
+      setNotice(decision === "approve" && actual.status === "submitted"
+        ? (locale === "ar" ? "تم تسجيل الموافقة الفنية. الإزالة في انتظار قرار الإدارة." : "Technical approval recorded. Removal awaits the administrator's decision.")
+        : labels.saved);
       queue.retry();
       evidence.retry();
       dialog.current?.close();
@@ -185,6 +187,14 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
             onClick={() => current ? setCurrent(false) : void refreshComparison()}>{current ? labels.showBefore : labels.showCurrent}</button>}
           {focused && <button type="button" className="ui-button secondary" onClick={() => setFocused(null)}>{labels.viewAll}</button>}
         </div>
+        {request.ticketId && <a className="ui-button secondary" href={"/workspace/work?ticket=" + request.ticketId}>
+          {locale === "ar" ? "تذكرة العمل" : "Work ticket"}</a>}
+        {evidence.data?.officialSources?.map(source => <p key={source.documentId + source.versionNo}>
+          <a href={`/api/v1/tickets/${source.ticketId}/sources/${source.documentId}/versions/${source.versionNo}/download`} download>
+            <bdi>{source.filename} · v{source.versionNo}</bdi>
+          </a>
+          {!source.sourceIsCurrent && <span role="status">{locale === "ar" ? " · يوجد إصدار أحدث" : " · Newer source available"}</span>}
+        </p>)}
         <ReviewComparison request={request} evidence={batch ? undefined : evidence.data} current={current} selected={focused}
           focus={id => setFocused(previous => previous === id ? null : id)} />
         {evidence.error && <p role="alert">{copy.unavailable} <button type="button" className="ui-button secondary"

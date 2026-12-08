@@ -18,12 +18,15 @@ import "./admin.css";
 const OfficeMap = dynamic(() => import("../office/office-map"), { ssr: false });
 const roleOptions = Object.values(workspaceRoles);
 const roleActions: Record<string, readonly string[]> = {
-  [workspaceRoles.office]: ["View", "Export", "UploadDocument"],
-  [workspaceRoles.editor]: ["View", "Export", "ProposeEdit"],
-  [workspaceRoles.review]: ["View", "Review", "PublishLayer"],
-  [workspaceRoles.admin]: ["View", "ManageUsers"],
+  [workspaceRoles.office]: ["View", "Export", "UploadDocument", "ReadSource", "UseAssistant"],
+  [workspaceRoles.editor]: ["View", "Export", "ProposeEdit", "ReadSource", "ClaimTask", "UseAssistant", "ManageLayout"],
+  [workspaceRoles.review]: ["View", "Review", "PublishLayer", "ReadSource", "UseAssistant", "ManageLayout", "PublishLayout"],
+  [workspaceRoles.admin]: ["View", "ManageUsers", "DecideRemoval"],
+  [workspaceRoles.planning]: ["View", "UploadPlanningSource", "ReadSource", "UseAssistant", "ManageLayout"],
+  [workspaceRoles.board]: ["View", "Export", "UseAssistant"],
 };
-const actions = ["View", "Export", "UploadDocument", "ProposeEdit", "Review", "PublishLayer", "ManageUsers"] as const;
+const actions = ["View", "Export", "UploadDocument", "ProposeEdit", "Review", "PublishLayer", "ManageUsers",
+  "UploadPlanningSource", "ReadSource", "ClaimTask", "DecideRemoval", "UseAssistant", "ManageLayout", "PublishLayout"] as const;
 type Grant = Profile["grants"][number];
 
 const en = {
@@ -33,6 +36,8 @@ const en = {
   scopes: "Scope grants", layer: "Layer", scope: "Scope", apply: "Save scope grants", access: "Access actions",
   view: "View", export: "Export", upload: "Upload documents", propose: "Propose edits", review: "Review",
   publish: "Publish layers", manage: "Manage users", choose: "Choose an account to manage its roles and scope grants.",
+  planningUpload: "Upload planning source", readSource: "Read work source", claimTask: "Claim work task",
+  remove: "Decide removal", assistant: "Use assistant", editLayout: "Edit layouts", publishLayout: "Publish layouts",
   stored: "Stored action outside the current roles", self: "An administrator can manage other accounts here.",
   saved: "Changes saved.", created: "Account created. Add its scope grants.", previous: "Previous page", next: "Next page",
   accessHint: "View is required to open features and their files in this scope.", unavailable: "The operation could not be completed.",
@@ -45,12 +50,15 @@ const ar: typeof en = {
   scopes: "صلاحيات النطاق", layer: "الطبقة", scope: "النطاق", apply: "حفظ صلاحيات النطاق", access: "الإجراءات المسموحة",
   view: "عرض", export: "تصدير", upload: "رفع مستندات", propose: "اقتراح تعديلات", review: "مراجعة",
   publish: "نشر الطبقات", manage: "إدارة المستخدمين", choose: "اختر حسابًا لإدارة أدواره وصلاحيات نطاقه.",
+  planningUpload: "رفع مصدر التخطيط", readSource: "قراءة مصدر العمل", claimTask: "استلام مهمة",
+  remove: "البت في الإزالة", assistant: "استخدام المساعد", editLayout: "تعديل اللوحات", publishLayout: "نشر اللوحات",
   stored: "صلاحية محفوظة خارج الأدوار الحالية", self: "تُدار حسابات المستخدمين الآخرين من هنا.",
   saved: "تم حفظ التغييرات.", created: "تم إنشاء الحساب. أضف صلاحيات نطاقه.", previous: "الصفحة السابقة", next: "الصفحة التالية",
   accessHint: "صلاحية العرض مطلوبة لفتح العناصر ومستنداتها داخل النطاق.", unavailable: "تعذّر إتمام العملية.",
   duplicate: "اسم المستخدم مستخدم بالفعل.", reset: "إعادة تعيين كلمة المرور", savePassword: "حفظ كلمة المرور الجديدة", peek: "عرض على الخريطة",
 };
-const actionLabels = ["view", "export", "upload", "propose", "review", "publish", "manage"] as const;
+const actionLabels = ["view", "export", "upload", "propose", "review", "publish", "manage",
+  "planningUpload", "readSource", "claimTask", "remove", "assistant", "editLayout", "publishLayout"] as const;
 const noGrants: Grant[] = [];
 const ignoredClick = () => {};
 type Labels = typeof en;

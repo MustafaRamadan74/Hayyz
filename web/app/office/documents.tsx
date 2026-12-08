@@ -6,6 +6,7 @@ import { usePreferences } from "../preferences";
 import { Icon } from "../icons";
 import { textDirection } from "../lib/workspace";
 import { sessionUpload } from "../lib/session-client";
+import { chooseDirectory, saveTicketVersion, useDirectoryPickerSupport } from "../lib/local-copy";
 import { officeCopy, type OfficeCopy } from "./copy";
 import { useOfficeRead } from "./data";
 import { FilePreview, OfficeDialog } from "./dialog";
@@ -20,7 +21,8 @@ function filesPath(featureId: string, document?: DocumentVersion) {
 type UploadError = "uploadDenied" | "uploadSize" | "uploadType" | "uploadError";
 
 function UploadDialog({ path, previous, close, saved }: {
-  path: string; previous: DocumentVersion | null; close: () => void; saved: (value: DocumentVersion) => void;
+  path: string; previous: DocumentVersion | null; close: () => void;
+  saved: (value: DocumentVersion, device: "verified" | "unavailable" | "conflict" | null) => void;
 }) {
   const { locale } = usePreferences();
   const labels = officeCopy(locale);
@@ -28,6 +30,8 @@ function UploadDialog({ path, previous, close, saved }: {
   const uploadKey = useRef<string | null>(null);
   const [pending, setPending] = useState(false);
   const [title, setTitle] = useState("");
+  const [folder, setFolder] = useState<FileSystemDirectoryHandle>();
+  const pickerAvailable = useDirectoryPickerSupport();
   const [error, setError] = useState<UploadError | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -35,13 +39,24 @@ function UploadDialog({ path, previous, close, saved }: {
     if (pending) return;
     const payload = new FormData(event.currentTarget);
     if (!payload.get("documentDate")) payload.delete("documentDate");
+    if (previous) payload.append("expectedVersion", String(previous.versionNo));
     uploadKey.current ??= crypto.randomUUID();
     setPending(true);
     setError(null);
     try {
       const response = await sessionUpload(path, payload, uploadKey.current);
       if (response.ok) {
-        saved(await response.json() as DocumentVersion);
+        const version = await response.json() as DocumentVersion;
+        let device: "verified" | "unavailable" | "conflict" | null = null;
+        if (folder && version.ticketId) {
+          try {
+            await saveTicketVersion(folder,version.ticketId,version.documentId,version.versionNo);
+            device = "verified";
+          } catch (error) {
+            device = error instanceof Error && error.message === "conflict" ? "conflict" : "unavailable";
+          }
+        }
+        saved(version,device);
         return;
       }
       setError(response.status === 403 ? "uploadDenied" : response.status === 413 ? "uploadSize"
@@ -63,10 +78,16 @@ function UploadDialog({ path, previous, close, saved }: {
         </>}
         <label htmlFor={id + "-date"}>{labels.date}</label>
         <input id={id + "-date"} name="documentDate" type="date" />
+        <label htmlFor={id + "-reason"}>{locale === "ar" ? "سبب التحديث" : "Reason for update"}</label>
+        <textarea id={id + "-reason"} name="reason" required maxLength={4000} />
         <label htmlFor={id + "-file"}>{labels.file}</label>
-        <input id={id + "-file"} type="file" name="file" accept=".pdf,.jpeg,.jpg,.png"
+        <input id={id + "-file"} type="file" name="file" accept=".pdf,.jpeg,.jpg,.png,.xlsx"
           aria-describedby={id + "-hint"} required />
         <p id={id + "-hint"} className="office-note">{labels.fileHint}</p>
+        {pickerAvailable && <button className="ui-button secondary" type="button" onClick={async () => {
+          try { setFolder(await chooseDirectory()); } catch { setFolder(undefined); }
+        }}>{folder ? (locale === "ar" ? "تم اختيار مجلد الجهاز" : "Device folder selected")
+          : (locale === "ar" ? "اختيار مجلد نسخة الجهاز" : "Choose device copy folder")}</button>}
       </fieldset>
       {error && <p role="alert" className="inline-status">{labels[error]}</p>}
       <div className="office-dialog-actions">
@@ -97,7 +118,10 @@ function VersionList({ featureId, document, open, labels }: {
             <bdi dir="ltr" className="technical">{(version.sizeBytes / 1024).toFixed(1)} KiB</bdi>
           </div>
           <div className="office-inline-actions">
-            <button className="ui-button secondary" type="button" onClick={() => open(version)}>{labels.preview}</button>
+            {!version.originalFilename.toLowerCase().endsWith(".xlsx")
+              && <button className="ui-button secondary" type="button" onClick={() => open(version)}>{labels.preview}</button>}
+            {version.ticketId && <Link className="ui-button secondary" href={"/workspace/work?ticket=" + version.ticketId}>
+              {locale === "ar" ? "تذكرة العمل" : "Work ticket"}</Link>}
             <a href={path + "/download"} className="ui-button secondary" download><Icon name="download" />{labels.download}</a>
           </div>
         </li>;
@@ -115,15 +139,17 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
   const [preview, setPreview] = useState<DocumentVersion | null>(null);
   const [upload, setUpload] = useState<{ previous: DocumentVersion | null } | null>(null);
   const [receipt, setReceipt] = useState<DocumentVersion | null>(null);
+  const [device, setDevice] = useState<"verified" | "unavailable" | "conflict" | null>(null);
   const docs = useOfficeRead<DocumentVersion[]>(filesPath(featureId) + "?page=" + page);
   const id = useId();
   const items = docs.data;
   const previewPath = preview && "/api/v1/" + filesPath(featureId, preview) + "/" + preview.versionNo;
 
-  function saved(document: DocumentVersion) {
+  function saved(document: DocumentVersion, deviceStatus: typeof device) {
     if (!upload?.previous) setPage(1);
     setUpload(null);
     setReceipt(document);
+    setDevice(deviceStatus);
     setExpanded(document.documentId);
     docs.retry();
   }
@@ -134,6 +160,11 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
         <Icon name="upload" />{labels.uploadDocument}</button>
     </div>}
     {receipt && <p className="office-confirm" role="status">{labels.uploadDone} {labels.version} <bdi dir="ltr">{receipt.versionNo}</bdi></p>}
+    {device && <p role="status">{device === "verified"
+      ? (locale === "ar" ? "اتحفظت نسخة الجهاز وتم التحقق منها." : "Device copy saved and verified.")
+      : device === "conflict"
+        ? (locale === "ar" ? "فيه ملف مختلف في المجلد. استخدم تنزيل ZIP." : "A different file exists at that path. Use ZIP.")
+        : (locale === "ar" ? "تعذّر حفظ نسخة الجهاز. استخدم تنزيل ZIP." : "Could not save the device copy. Use ZIP.")}</p>}
     {!items ? <ReadNotice {...docs} labels={labels} /> : <>
       {!items.length && <p className="office-note" role="status">{labels.noDocuments}</p>}
       <ul className="office-doc-list">
@@ -144,7 +175,13 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
               <span>{labels.version} <bdi dir="ltr">{doc.versionNo}</bdi> · {dateLabel(doc.uploadedAt, locale)}</span>
             </div></div>
             <div className="office-inline-actions">
-              <button className="ui-button secondary" type="button" onClick={() => setPreview(doc)}>{labels.preview}</button>
+              {!doc.originalFilename.toLowerCase().endsWith(".xlsx")
+                && <button className="ui-button secondary" type="button" onClick={() => setPreview(doc)}>{labels.preview}</button>}
+              {doc.ticketId && <Link className="ui-button secondary" href={"/workspace/work?ticket=" + doc.ticketId}>
+                {locale === "ar" ? "تذكرة العمل" : "Work ticket"}</Link>}
+              {doc.ticketId && <a className="ui-button secondary" download
+                href={`/api/v1/tickets/${doc.ticketId}/sources/${doc.documentId}/versions/${doc.versionNo}/zip`}>
+                {locale === "ar" ? "تنزيل ZIP مرتّب" : "Download structured ZIP"}</a>}
               <Link className="ui-button secondary" href={{ pathname: "/workspace/messages",
                 query: { featureId, documentId: doc.documentId, versionNo: doc.versionNo } }}>
                 {locale === "ar" ? "مشاركة في الرسائل" : "Share in messages"}</Link>

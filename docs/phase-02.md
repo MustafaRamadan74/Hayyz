@@ -18,7 +18,7 @@ The command `./scripts/Verify-Stage02.ps1 -InstallDevelopment` verified the arch
 
 The first retry check exposed two representations of the same empty MultiPolygon. Comparison now recognizes the equivalent empty shape while retaining original WKB in discrepancy payloads. The verified repeat explicitly asserts all 96 unchanged records.
 
-The archive fingerprint is recorded in src/Hayyiz.Data/Schema/baseline-v1.json. The extracted directory read by the verifier had SHA-256 51442d518fbe3d0bad118ec60fa62b411a39b765aaa84d44a46a349844ad145b. The disposable verification database was removed after its checks.
+The archive fingerprint is recorded in src/ACUD.Data/Schema/baseline-v1.json. The extracted directory read by the verifier had SHA-256 51442d518fbe3d0bad118ec60fa62b411a39b765aaa84d44a46a349844ad145b. The disposable verification database was removed after its checks.
 
 In pgAdmin open hayyiz → Schemas → gis → Tables → cp_parcel → Columns. To inspect populated reference data, view ref.au_lut_district_zone (51 rows). See docs/data/schema-map.md for the two coded dictionaries, the discrepancy table and the scope of source foreign keys. README.md includes the read-only preview command for another local FileGDB.
 

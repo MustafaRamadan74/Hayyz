@@ -12,21 +12,21 @@ try {
     docker compose --profile verify up -d --wait db test-db
 
     dotnet tool restore
-    dotnet clean Hayyiz.sln --verbosity quiet
-    dotnet restore Hayyiz.sln --locked-mode
-    dotnet build Hayyiz.sln --no-restore
+    dotnet clean ACUD.sln --verbosity quiet
+    dotnet restore ACUD.sln --locked-mode
+    dotnet build ACUD.sln --no-restore
 
     $settings = Get-Content .env -Raw | ConvertFrom-StringData
-    $env:HAYYIZ_TEST_CONNECTION = "Host=127.0.0.1;Port=55439;Database=hayyiz_spatial_test;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
-    $env:HAYYIZ_PROBE_PHASE = 'both'
-    dotnet test Hayyiz.sln --no-build
-    $env:HAYYIZ_PROBE_ID = [guid]::NewGuid().ToString()
-    $env:HAYYIZ_PROBE_PHASE = 'write'
-    dotnet test Hayyiz.sln --no-build --filter 'FullyQualifiedName~MetricRectangleSurvivesRoundTrip'
+    $env:ACUD_TEST_CONNECTION = "Host=127.0.0.1;Port=55439;Database=hayyiz_spatial_test;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
+    $env:ACUD_PROBE_PHASE = 'both'
+    dotnet test ACUD.sln --no-build
+    $env:ACUD_PROBE_ID = [guid]::NewGuid().ToString()
+    $env:ACUD_PROBE_PHASE = 'write'
+    dotnet test ACUD.sln --no-build --filter 'FullyQualifiedName~MetricRectangleSurvivesRoundTrip'
     docker compose restart test-db
     docker compose --profile verify up -d --wait test-db
-    $env:HAYYIZ_PROBE_PHASE = 'read'
-    dotnet test Hayyiz.sln --no-build --filter 'FullyQualifiedName~MetricRectangleSurvivesRoundTrip'
+    $env:ACUD_PROBE_PHASE = 'read'
+    dotnet test ACUD.sln --no-build --filter 'FullyQualifiedName~MetricRectangleSurvivesRoundTrip'
 
     npm.cmd --prefix web ci --no-audit --no-fund
     npm.cmd --prefix web run build
@@ -49,6 +49,6 @@ try {
     if ($canCreate.Trim() -ne 'f') { throw 'The runtime login can create tables.' }
     npm.cmd --prefix web run test:e2e
 } finally {
-    Remove-Item Env:HAYYIZ_TEST_CONNECTION,Env:HAYYIZ_PROBE_ID,Env:HAYYIZ_PROBE_PHASE -ErrorAction SilentlyContinue
+    Remove-Item Env:ACUD_TEST_CONNECTION,Env:ACUD_PROBE_ID,Env:ACUD_PROBE_PHASE -ErrorAction SilentlyContinue
     Pop-Location
 }

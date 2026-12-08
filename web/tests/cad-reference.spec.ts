@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-const fixtureDirectory = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
-const dwgDirectory = process.env.HAYYIZ_STAGE17_DWG_FIXTURES;
-const disposable = process.env.HAYYIZ_STAGE17_DISPOSABLE === "1";
+const fixtureDirectory = process.env.ACUD_AUTH_BROWSER_FIXTURES;
+const dwgDirectory = process.env.ACUD_STAGE17_DWG_FIXTURES;
+const disposable = process.env.ACUD_STAGE17_DISPOSABLE === "1";
 test.skip(!fixtureDirectory, "Supply local browser fixture credentials.");
 test.setTimeout(200_000);
 test.use({ viewport: { width: 1500, height: 1000 } });

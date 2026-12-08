@@ -10,6 +10,7 @@ export type CadDrawing = {
 export type CadOverlay = {
   owner: string; layers: CadLayer[]; raw: boolean; visible: boolean; opacity: number;
   snap: SnapRules[string]; fit: number; pick: { point: (point: Point) => void } | null;
+  source?: { documentId: string; versionNo: number };
 };
 export type TraceMode = "edge" | "long-edge" | "perimeter";
 export type Anchor = { segment: number; point: Point; distance: number };

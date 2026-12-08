@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { sessionUpload } from "../lib/session-client";
+import { sessionPost, sessionUpload } from "../lib/session-client";
+import { useOfficeRead } from "../office/data";
 import { usePreferences } from "../preferences";
 import { alignCad, drawingUnits, type CadDrawing, type CadLayer, type CadOverlay, type DrawingUnit } from "./cad";
 import { cadCopy } from "./cad-copy";
@@ -10,6 +11,7 @@ import type { Point, SnapRules } from "./model";
 
 type Controls = [string, string, string, string];
 type Pick = { side: "cad" | "grid"; index: 0 | 2 };
+type StoredSource = { documentId: string; versionNo: number; originalFilename: string };
 const blank: Controls = ["", "", "", ""];
 const noLayers: CadLayer[] = [];
 
@@ -18,8 +20,9 @@ function points(values: Controls): [Point, Point] | null {
   return [[Number(values[0]), Number(values[1])], [Number(values[2]), Number(values[3])]];
 }
 
-export default function CadReference({ owner, layer, scope, onOverlay, editing }: {
+export default function CadReference({ owner, layer, scope, onOverlay, editing, ticketId }: {
   owner: string; layer: string; scope: string; onOverlay: (overlay: CadOverlay | undefined) => void; editing: boolean;
+  ticketId?: string;
 }) {
   const { locale } = usePreferences();
   const labels = cadCopy(locale);
@@ -41,6 +44,10 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing }
   const [pick, setPick] = useState<Pick>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadedSource, setLoadedSource] = useState<StoredSource>();
+  const ticket = useOfficeRead<{ sources: StoredSource[] }>(
+    ticketId ? "tickets/" + ticketId : null);
+  const stored = ticket.data?.sources.find(source => /\.(dxf|dwg)$/i.test(source.originalFilename));
 
   const display = raw ? document?.layers ?? noLayers : aligned ?? noLayers;
   const layers = useMemo(() => display.filter(item => enabled.includes(item.name)), [display, enabled]);
@@ -59,10 +66,19 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing }
       setAligned(undefined);
     }
     onOverlay(document ? { owner, layers, raw, visible: raw || visible, opacity: raw ? 1 : opacity / 100,
-      snap: raw ? "off" : snap, fit, pick: pick ? { point } : null } : undefined);
-  }, [owner, document, layers, raw, visible, opacity, snap, fit, pick, onOverlay]);
+      snap: raw ? "off" : snap, fit, pick: pick ? { point } : null, source: loadedSource } : undefined);
+  }, [owner, document, layers, raw, visible, opacity, snap, fit, pick, loadedSource, onOverlay]);
 
-  async function read(source: File, projected: boolean) {
+  async function read(source: File | undefined, projected: boolean, version?: StoredSource) {
+    if (version && ticketId) {
+      const query = projected ? "?" + new URLSearchParams({ sourceSrid: epsg, units }) : "";
+      const response = await sessionPost("tickets/" + ticketId + "/sources/" + version.documentId
+        + "/versions/" + version.versionNo + "/cad-preview" + query);
+      if (response.ok) return response.json() as Promise<CadDrawing>;
+      const problem = await response.json().catch(() => null);
+      throw new Error(problem?.title ?? labels.uploadError);
+    }
+    if (!source) throw new Error(labels.uploadError);
     const form = new FormData();
     form.set("file", source);
     form.set("layerId", layer);
@@ -78,11 +94,12 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing }
   }
 
   async function upload() {
-    if (!file || busy) return;
+    if ((!file && !stored) || busy) return;
     setBusy(true);
     setError("");
     try {
-      const loaded = await read(file, false);
+      const loaded = await read(file, false, stored);
+      setLoadedSource(stored);
       setDocument(loaded);
       setEnabled(loaded.layers.map(item => item.name));
       setAligned(undefined);
@@ -98,7 +115,7 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing }
   }
 
   async function align() {
-    if (!document || !file || busy) return;
+    if (!document || (!file && !stored) || busy) return;
     setError("");
     if (!units) { setError(labels.sourceRequired); return; }
     if (method === "local") {
@@ -114,7 +131,7 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing }
       if (!/^[1-9][0-9]{0,5}$/.test(epsg)) { setError(labels.epsgRequired); return; }
       setBusy(true);
       try {
-        setAligned((await read(file, true)).layers);
+        setAligned((await read(file, true, loadedSource)).layers);
       } catch (error) {
         setError(error instanceof Error ? error.message : labels.uploadError);
         return;
@@ -148,10 +165,10 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing }
     <summary>{labels.cad}</summary>
     <fieldset disabled={!scope || busy || editing} className="editor-fieldset">
       <div className="cad-actions">
-        <label>{labels.file}<input type="file" accept=".dxf,.dwg" onChange={event => {
+        {stored ? <span><bdi>{stored.originalFilename} · v{stored.versionNo}</bdi></span> : <label>{labels.file}<input type="file" accept=".dxf,.dwg" onChange={event => {
           setFile(event.target.files?.[0]); setDocument(undefined); setAligned(undefined); setRaw(false); setPick(undefined); setError("");
-        }} /></label>
-        <button className="ui-button secondary" type="button" disabled={!file} onClick={() => void upload()}>{labels.read}</button>
+        }} /></label>}
+        <button className="ui-button secondary" type="button" disabled={!file && !stored} onClick={() => void upload()}>{labels.read}</button>
       </div>
       <p className="editor-note">{labels.formats}</p>
       {document && <>

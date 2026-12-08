@@ -1,4 +1,4 @@
-# Hayyiz local runbook
+# ACUD local runbook
 
 ## Install
 
@@ -10,7 +10,7 @@ docker compose up --build -d --wait
 docker compose run --rm --no-deps provision-dev seed --profile small
 ```
 
-Run the last command only for a development database where synthetic sample records are wanted. Open [Hayyiz](http://127.0.0.1:3000/sign-in) in an ordinary browser. The owner configures the server-side services. Staff use the browser and the local map assets. PDF rendering, Shapefile and CAD decoding, and PostgreSQL run inside the local stack.
+Run the last command only for a development database where synthetic sample records are wanted. Open [ACUD](http://127.0.0.1:3000/sign-in) in an ordinary browser. The owner configures the server-side services. Staff use the browser and the local map assets. PDF rendering, Shapefile and CAD decoding, and PostgreSQL run inside the local stack.
 
 `.env.example` lists names with blank values. The initializer creates local secrets in `.env` and provisions the protected credentials directory. Loopback ports are 3000 for the web UI, 5080 for the API, 5439 for local PostgreSQL and 55439 for disposable validation. The API uses the restricted `hayyiz_api` user. The migrator uses `hayyiz_owner`, and fixture tools use `hayyiz_seed`.
 
@@ -31,7 +31,7 @@ docker compose up --no-build -d --wait web
 Invoke-RestMethod http://127.0.0.1:5080/api/v1/health
 ```
 
-Use `docker compose stop` to stop Hayyiz while retaining the database volume.
+Use `docker compose stop` to stop ACUD while retaining the database volume.
 
 ## Back up and validate a restore
 
@@ -41,7 +41,7 @@ Run these PowerShell commands from the project directory. Keep the dump in prote
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $folder = New-Item -ItemType Directory -Force '.local/backups'
-$name = "hayyiz-$(Get-Date -Format 'yyyyMMdd-HHmmss').dump"
+$name = "acud-$(Get-Date -Format 'yyyyMMdd-HHmmss').dump"
 $containerPath = "/tmp/$name"
 $archive = Join-Path $folder.FullName $name
 try {
@@ -56,7 +56,7 @@ try {
 Restore into a new database for validation while the application remains attached to its original database. Use the same database server for this check so the role names referenced by the archive already exist.
 
 ```powershell
-$checkDb = 'hayyiz_restore_check_' + [Guid]::NewGuid().ToString('N')
+$checkDb = 'acud_restore_check_' + [Guid]::NewGuid().ToString('N')
 $staged = '/tmp/' + $checkDb + '.dump'
 try {
     docker compose cp $archive ("db:" + $staged)
@@ -84,3 +84,11 @@ docker compose run --rm -T -v "${gdb}:/source/data.gdb:ro" filegdb dry-run --bat
 Review the source fingerprint, schema mapping, rejected rows and conflicts before an initial load. The source archive is a separate input. The demo workspace and basic application operations run without it.
 
 See [release acceptance](phase-20.md) for the roles and test coverage. The production deployment and external hosting are separate from this local runbook.
+
+## Managed storage
+
+Local development initializes `../ACUD-Share` beside the checkout. The marker `.acud-root` identifies the approved root to the worker. Keep the original marker and mount available when verifying existing locations. An upgrade uses the existing local database and Compose volumes. Keep the previous `COMPOSE_PROJECT_NAME` value in the protected local `.env` where those volumes already exist.
+
+Each new share or partition has its own root ID. Register it in `docs.mirror_roots`, grant approved scopes or users through `docs.mirror_destinations`, then configure the worker with that root's path and marker. Use the same root ID in the worker and grant configuration. For a Windows UNC path, the Linux container binds the actual share through the Docker host. Map it for the server's service account and keep application users' direct access consistent with pending-document visibility.
+
+The `ACUD_SHARE_ROOT_ID`, `ACUD_SHARE_ROOT` and `ACUD_SHARE_IDENTITY` settings select the primary development mount. Use a Compose override with a second bind and matching `ACUD__Storage__FileRoots__<root-id>__Path` and `Identity` values when old and new roots must remain connected. Copy status is independent of workflow approval. The **Archive and storage** workspace exposes scoped copy issues, retries on the same path, and deliberate batches of up to 25 legacy versions after a count and size estimate.

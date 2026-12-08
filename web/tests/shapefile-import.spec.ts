@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-const directory = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
-const container = process.env.HAYYIZ_STAGE16_CONTAINER;
-const disposable = Boolean(container && /^hayyiz-stage16-[0-9]+$/.test(container));
+const directory = process.env.ACUD_AUTH_BROWSER_FIXTURES;
+const container = process.env.ACUD_STAGE16_CONTAINER;
+const disposable = Boolean(container && /^acud-stage16-[0-9]+$/.test(container));
 test.skip(!directory, "Supply local browser fixture credentials.");
 test.setTimeout(200_000);
 test.use({ viewport: { width: 1440, height: 920 } });

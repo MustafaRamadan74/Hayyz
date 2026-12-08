@@ -15,11 +15,13 @@ export type ReviewItem = {
 export type ReviewRecord = ReviewSummary & {
   reviewerId: string | null; decidedAt: string | null; decisionReason: string | null; items: ReviewItem[];
   importDecision?: ImportDecision | null;
+  ticketId?: string | null;
   spatialDecision: { operation: string; details: unknown; lineage: { parentFeatureId: string; childFeatureId: string }[] } | null;
 };
 export type ReviewEvidence = {
   documents: { featureId: string; documentId: string; title: string; versionNo: number; filename: string }[];
   sheetRows: { sheetRowId: string; sheetName: string; sourceRowKey: string; values: Values }[];
+  officialSources?: { ticketId: string; documentId: string; versionNo: number; filename: string; sourceIsCurrent: boolean }[];
 };
 export const requestPath = (id: string) => "review/requests/" + id;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

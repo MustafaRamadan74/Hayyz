@@ -11,9 +11,9 @@ import urllib.error
 import urllib.request
 
 
-BASE = os.environ["HAYYIZ_AUTH_TEST_ORIGIN"].rstrip("/") + "/api/v1"
-DATABASE = os.environ["HAYYIZ_AUTH_TEST_DB"]
-assert re.fullmatch(r"hayyiz_auth_test_[0-9a-f]{32}", DATABASE)
+BASE = os.environ["ACUD_AUTH_TEST_ORIGIN"].rstrip("/") + "/api/v1"
+DATABASE = os.environ["ACUD_AUTH_TEST_DB"]
+assert re.fullmatch(r"acud_auth_test_[0-9a-f]{32}", DATABASE)
 
 
 def sql(command):
@@ -37,7 +37,7 @@ class Client:
             _, form, _ = self.call("/auth/csrf", 200)
             headers["X-CSRF-Token"] = form["token"]
         if cookie is not None:
-            headers["Cookie"] = "hayyiz_session=" + cookie
+            headers["Cookie"] = "acud_session=" + cookie
         request = urllib.request.Request(BASE + path, data=None if body is None else json.dumps(body).encode(),
                                          method=method, headers=headers)
         try:
@@ -56,12 +56,12 @@ class Client:
         return self.call("/auth/login", code, "POST", {"userName": name, "password": password}, csrf=csrf)
 
     def session(self):
-        return next(cookie.value for cookie in self.cookies if cookie.name == "hayyiz_session")
+        return next(cookie.value for cookie in self.cookies if cookie.name == "acud_session")
 
 
-directory = Path(os.environ["HAYYIZ_DEMO_CREDENTIALS_DIR"])
+directory = Path(os.environ["ACUD_DEMO_CREDENTIALS_DIR"])
 logins = dict(line.split("\t", 1) for line in (directory / "demo-logins.txt").read_text().splitlines())
-assert len(logins) == 8
+assert len(logins) == 12
 anonymous = Client()
 anonymous.call("/me", 401)
 anonymous.login("clerk01", logins["clerk01"], 400, csrf=False)
@@ -75,24 +75,31 @@ roles = {
     "editor": "GIS Editor",
     "reviewer": "GIS Reviewer",
     "sysadmin": "System Administrator",
+    "planning": "Planning Sector Engineer",
+    "board": "Board Member",
 }
 allowed = {
     "clerk01": ({"A"}, {"View", "Export", "UploadDocument"}),
     "clerk02": ({"B"}, {"View", "Export", "UploadDocument"}),
-    "editor01": ({"A"}, {"View", "Export", "ProposeEdit"}),
-    "editor02": ({"A", "B"}, {"View", "Export", "ProposeEdit"}),
+    "editor01": ({"A"}, {"View", "Export", "ProposeEdit", "ReadSource", "ClaimTask"}),
+    "editor02": ({"A", "B"}, {"View", "Export", "ProposeEdit", "ReadSource", "ClaimTask"}),
     "reviewer01": ({"A"}, {"View", "Review"}),
     "reviewer02": ({"A", "B"}, {"View", "Review"}),
     "sysadmin01": ({"A", "B"}, {"View", "ManageUsers"}),
     "sysadmin02": ({"A", "B"}, {"View", "ManageUsers"}),
+    "planning01": ({"A"}, {"View", "UploadPlanningSource"}),
+    "planning02": ({"B"}, {"View", "UploadPlanningSource"}),
+    "board01": ({"A"}, {"View"}),
+    "board02": ({"B"}, {"View"}),
 }
-actions = ("View", "Export", "UploadDocument", "ProposeEdit", "Review", "ManageUsers")
+actions = ("View", "Export", "UploadDocument", "ProposeEdit", "Review", "ManageUsers",
+           "UploadPlanningSource", "ReadSource", "ClaimTask")
 clients = {}
 profiles = {}
 for name, (visible, permitted) in allowed.items():
     client = clients[name] = Client()
     _, _, headers = client.login(name, logins[name])
-    cookie_header = next(c for c in headers.get_all("Set-Cookie") if c.startswith("hayyiz_session=")).lower()
+    cookie_header = next(c for c in headers.get_all("Set-Cookie") if c.startswith("acud_session=")).lower()
     assert "httponly" in cookie_header and "samesite=strict" in cookie_header
     _, profile, headers = client.call("/me", 200)
     assert profile["userName"] == name and profile["roles"] == [roles[name[:-2]]]
@@ -168,4 +175,5 @@ admin.call(f"/admin/users/{created}/roles", 204, "PUT", {"roles": ["Administrati
 assert new_account.call("/me", 200)[1]["roles"] == ["Administrative Officer"]
 assert sql("SELECT NOT has_table_privilege('hayyiz_api','gis.cp_parcel','UPDATE');") == "t"
 assert int(sql("SELECT count(*) FROM audit.events WHERE entity='auth.users' AND action IN ('set_active','password_changed') AND actor_id IS NOT NULL;")) >= 4
-print("HTTP auth: 8 accounts, 96 scope/action checks, role ceiling, CSRF, lockout, session expiry, disable/re-enable, password changes and grant revocation verified.")
+print(f"HTTP auth: {len(allowed)} accounts, {len(allowed) * 2 * len(actions)} scope/action checks, "
+      "role ceiling, CSRF, lockout, session expiry, account administration and grant revocation verified.")

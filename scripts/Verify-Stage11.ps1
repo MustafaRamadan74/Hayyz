@@ -8,7 +8,7 @@ $PSNativeCommandUseErrorActionPreference = $true
     try {
         python tests/spatial_api.py
     } catch {
-        $apiLog = Join-Path $env:HAYYIZ_DEMO_CREDENTIALS_DIR 'api.log'
+        $apiLog = Join-Path $env:ACUD_DEMO_CREDENTIALS_DIR 'api.log'
         Select-String -LiteralPath $apiLog -Pattern 'Exception:|SqlState:' |
             Select-Object -Last 12 -ExpandProperty Line | Write-Host
         throw

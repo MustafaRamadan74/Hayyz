@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 
-const folder = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
+const folder = process.env.ACUD_AUTH_BROWSER_FIXTURES;
 test.skip(!folder, "Run the Stage 12 verifier with its disposable browser credentials.");
 
 async function login(page: Page, user: string, role: string) {
@@ -32,7 +32,7 @@ test("defaults to English and dark, and persists the two settings independently"
   await expect(html).toHaveAttribute("dir", "ltr");
   await expect(html).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: "Switch to Arabic" }).click();
-  await expect(page.getByRole("heading", { name: "سجّل الدخول إلى حيّز" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "سجّل الدخول إلى ACUD" })).toBeVisible();
   await expect(html).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: "التبديل إلى الوضع الفاتح" }).click();
   await page.reload();

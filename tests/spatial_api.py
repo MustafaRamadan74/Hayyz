@@ -12,8 +12,8 @@ from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_ope
 
 
 probe = "--probe" in sys.argv
-origin = "http://127.0.0.1:3000" if probe else os.environ["HAYYIZ_PLAYWRIGHT_ORIGIN"]
-folder = Path(".local/demo-credentials") if probe else Path(os.environ["HAYYIZ_DEMO_CREDENTIALS_DIR"])
+origin = "http://127.0.0.1:3000" if probe else os.environ["ACUD_PLAYWRIGHT_ORIGIN"]
+folder = Path(".local/demo-credentials") if probe else Path(os.environ["ACUD_DEMO_CREDENTIALS_DIR"])
 passwords = dict(line.split("\t", 1) for line in (folder / "demo-logins.txt").read_text().splitlines())
 
 
@@ -80,8 +80,8 @@ if probe:
     print("Local spatial preview translated the approved demonstration parcel by 5 m without changing its 2400 m² area.")
     sys.exit()
 
-db = os.environ["HAYYIZ_AUTH_TEST_DB"]
-assert re.fullmatch(r"hayyiz_auth_test_[0-9a-f]{32}", db)
+db = os.environ["ACUD_AUTH_TEST_DB"]
+assert re.fullmatch(r"acud_auth_test_[0-9a-f]{32}", db)
 
 
 def sql(statement):
@@ -92,6 +92,7 @@ def sql(statement):
 
 
 clerk, reviewer = Client("clerk01"), Client("reviewer01")
+administrator = Client("sysadmin01")
 review = "/review/requests"
 neighbor = find("MU21")
 courtyard = find("MU24")
@@ -104,6 +105,11 @@ def submit(request):
 
 
 def approve(request, status=200):
+    if status == 200 and any(item["operation"] == "archive" for item in request["items"]):
+        pending = reviewer.call(f"{review}/{request['requestId']}/approve", 200, method="POST")
+        assert pending["status"] == "submitted"
+        administrator.call(f"/admin/removals/{request['requestId']}/decision", 204,
+                           {"approve": True, "reason": "Approve removal for spatial fixtures"})
     return reviewer.call(f"{review}/{request['requestId']}/approve", status, method="POST")
 
 

@@ -13,12 +13,12 @@ from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_ope
 from uuid import UUID, uuid4
 
 
-ORIGIN = os.environ["HAYYIZ_PLAYWRIGHT_ORIGIN"]
-DB = os.environ["HAYYIZ_AUTH_TEST_DB"]
-assert re.fullmatch(r"hayyiz_auth_test_[0-9a-f]{32}", DB)
-scratch = Path(os.environ["HAYYIZ_DEMO_CREDENTIALS_DIR"])
+ORIGIN = os.environ["ACUD_PLAYWRIGHT_ORIGIN"]
+DB = os.environ["ACUD_AUTH_TEST_DB"]
+assert re.fullmatch(r"acud_auth_test_[0-9a-f]{32}", DB)
+scratch = Path(os.environ["ACUD_DEMO_CREDENTIALS_DIR"])
 logins = dict(line.split("\t", 1) for line in (scratch / "demo-logins.txt").read_text().splitlines())
-fixtures = Path("tests/Hayyiz.IntegrationTests/Fixtures")
+fixtures = Path("tests/ACUD.IntegrationTests/Fixtures")
 pdf1 = (fixtures / "attachment-v1.pdf").read_bytes()
 pdf2 = (fixtures / "attachment-v2.pdf").read_bytes()
 jpeg = (fixtures / "attachment.jpg").read_bytes()
@@ -101,7 +101,7 @@ clerk.upload(documents, "file.txt", pdf1, title="Unsupported extension", expecte
 clerk.upload(documents, "file.pdf", pdf1.ljust(25 * 1024 * 1024 + 1, b" "),
              title="Oversize file", expected=413)
 clerk.upload(documents, "file.pdf", pdf1.ljust(26 * 1024 * 1024, b" "),
-             title="Oversize request", expected=413, origin=os.environ["HAYYIZ_AUTH_TEST_ORIGIN"])
+             title="Oversize request", expected=413, origin=os.environ["ACUD_AUTH_TEST_ORIGIN"])
 
 
 def assert_file(client, version, original, content_type, filename):

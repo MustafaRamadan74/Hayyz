@@ -5,11 +5,11 @@ The parent workspace contains the original ACUD-skills.zip archive. Stage 01 ins
 | Folder | Use in this stage |
 | --- | --- |
 | writing-plans | Track the stage, dependencies and executable acceptance steps in docs/phase-01.md. |
-| acudgeomanager-conventions | Adapt the legacy project layout and storage rules to the Hayyiz playbook. |
+| acudgeomanager-conventions | Adapt the legacy project layout and storage rules to the ACUD playbook. |
 | csharp-expert | Select the controller, EF Core and xUnit implementation and verify on the pinned SDK. |
 | verification-before-completion | Use fresh build, database restart and browser results for the stage report. |
 
-The local project conventions were rewritten for Hayyiz. The supplied archive remains the source for subsequent stages. Upstream attribution and licensing notices are in THIRD_PARTY.md and licenses/.
+The local project conventions were rewritten for ACUD. The supplied archive remains the source for subsequent stages. Upstream attribution and licensing notices are in THIRD_PARTY.md and licenses/.
 
 Stage 02 also uses supabase-postgres-best-practices and test-driven-development from the archive's core folder and optimizing-ef-core-queries from optional-skills. Their local copies include their supplied references. The importer batches source reads and primary-key lookups, checks domain constraints and uses isolated regression fixtures for retry and conflict behavior.
 

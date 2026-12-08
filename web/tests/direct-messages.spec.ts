@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-const fixture = process.env.HAYYIZ_AUTH_BROWSER_FIXTURES;
-const disposable = process.env.HAYYIZ_STAGE18_DISPOSABLE === "1";
+const fixture = process.env.ACUD_AUTH_BROWSER_FIXTURES;
+const disposable = process.env.ACUD_STAGE18_DISPOSABLE === "1";
 test.skip(!fixture, "Supply local browser fixture credentials.");
 test.setTimeout(130_000);
 
@@ -50,7 +50,7 @@ test("syncs Arabic messages, files and replies, recovers from disconnect and iso
   const outsider = await signIn(browser, "clerk02");
   await select(sender, "editor01");
   const arabic = "مرحبًا، مرفق اختبار حدود القطعة";
-  const pdf = readFileSync(join(__dirname, "..", "..", "src", "Hayyiz.Seed", "Samples", "allocation.pdf"));
+  const pdf = readFileSync(join(__dirname, "..", "..", "src", "ACUD.Seed", "Samples", "allocation.pdf"));
   await sender.getByRole("textbox", { name: "Message", exact: true }).fill(arabic);
   await sender.getByLabel("Attachments", { exact: true }).setInputFiles({ name: "مستند الاختبار.pdf", mimeType: "application/pdf", buffer: pdf });
   const response = await send(sender);

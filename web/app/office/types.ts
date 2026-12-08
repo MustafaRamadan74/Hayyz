@@ -14,6 +14,7 @@ export type Dictionary = { fields: { name: string; label: string; domain: string
 export type DocumentVersion = {
   documentId: string; versionNo: number; title: string; sizeBytes: number; uploadedAt: string;
   originalFilename: string; contentType: string; documentDate: string | null;
+  ticketId: string | null; mirrorStatus: string | null;
 };
 
 export type WorkspaceMapCatalog = {

@@ -1,8 +1,8 @@
 {
   "Servers": {
     "1": {
-      "Name": "Hayyiz local development",
-      "Group": "Hayyiz",
+      "Name": "ACUD local development",
+      "Group": "ACUD",
       "Host": "127.0.0.1",
       "Port": 5439,
       "MaintenanceDB": "hayyiz",

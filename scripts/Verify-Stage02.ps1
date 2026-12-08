@@ -9,7 +9,7 @@ try {
     . ./scripts/Use-LocalTools.ps1
     ./scripts/Initialize-Local.ps1
     $settings = Get-Content .env -Raw | ConvertFrom-StringData
-    $spec = Get-Content src/Hayyiz.Data/Schema/baseline-v1.json -Raw | ConvertFrom-Json
+    $spec = Get-Content src/ACUD.Data/Schema/baseline-v1.json -Raw | ConvertFrom-Json
     $archive = Get-Item (Join-Path .. $spec.source_archive)
     if ((Get-FileHash $archive.FullName).Hash -ne $spec.archive_sha256) { throw 'Unexpected reference archive checksum.' }
     $run = [guid]::NewGuid().ToString('N')
@@ -19,9 +19,9 @@ try {
     docker compose --profile verify up -d --wait db test-db
     docker compose build filegdb
     dotnet tool restore
-    dotnet restore Hayyiz.sln --locked-mode
-    dotnet build Hayyiz.sln --no-restore
-    $testDb = "hayyiz_schema_$run"
+    dotnet restore ACUD.sln --locked-mode
+    dotnet build ACUD.sln --no-restore
+    $testDb = "acud_schema_$run"
     docker compose exec -T test-db createdb -U probe_owner $testDb
     docker compose exec -T test-db psql -U probe_owner -d $testDb -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis'
     $targets = @('test-db')
@@ -38,10 +38,10 @@ try {
             $port=5439
             $env:PGPASSWORD=$settings.DB_OWNER_PASSWORD
         }
-        $env:ConnectionStrings__Hayyiz="Host=127.0.0.1;Port=$port;Database=$database;Username=$role;Password=$env:PGPASSWORD"
+        $env:ConnectionStrings__ACUD="Host=127.0.0.1;Port=$port;Database=$database;Username=$role;Password=$env:PGPASSWORD"
         $migration = @()
         if ($service -eq 'test-db') { $migration = @('20261130063831_SourceBaseline') }
-        dotnet ef database update @migration --no-build --project src/Hayyiz.Data --startup-project src/Hayyiz.Api
+        dotnet ef database update @migration --no-build --project src/ACUD.Data --startup-project src/ACUD.Api
         $runner = @('compose','run','--rm','-T','--no-deps','-e',"PGHOST=$service",'-e',"PGUSER=$role",'-e',"PGDATABASE=$database",'-e','PGPASSWORD','-v',"${gdb}:/source/data.gdb:ro",'filegdb')
         $preview = docker @runner dry-run --batch-size 7
         $preview | Write-Output
@@ -54,7 +54,7 @@ try {
         docker @runner load --confirm $hash --batch-size 7
         docker @runner verify
         if ($service -eq 'test-db') {
-            dotnet ef database update --no-build --project src/Hayyiz.Data --startup-project src/Hayyiz.Api
+            dotnet ef database update --no-build --project src/ACUD.Data --startup-project src/ACUD.Api
         }
         $repeat = docker @runner load --confirm $hash --batch-size 3
         $repeat | Write-Output
@@ -78,6 +78,6 @@ try {
     }
     docker compose exec -T test-db dropdb -U probe_owner $testDb
 } finally {
-    Remove-Item Env:PGPASSWORD,Env:ConnectionStrings__Hayyiz -ErrorAction SilentlyContinue
+    Remove-Item Env:PGPASSWORD,Env:ConnectionStrings__ACUD -ErrorAction SilentlyContinue
     Pop-Location
 }

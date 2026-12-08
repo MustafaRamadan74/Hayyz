@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
-  <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../Hayyiz.Data/Hayyiz.Data.csproj" />
-    <EmbeddedResource Include="../Hayyiz.Data/Schema/demo-*.sql" Link="Sql/%(Filename)%(Extension)" LogicalName="%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Samples/*" LogicalName="sample.%(Filename)%(Extension)" />
-  </ItemGroup>
-</Project>

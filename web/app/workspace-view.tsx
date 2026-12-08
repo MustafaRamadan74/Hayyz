@@ -7,7 +7,10 @@ import {
   clampShare, shareCookie, type WorkspaceRole,
 } from "./lib/workspace";
 
-const titleKeys = { editor: "editorTitle", office: "officeTitle", review: "reviewTitle", admin: "adminTitle" } as const;
+const titleKeys = {
+  editor: "editorTitle", office: "officeTitle", review: "reviewTitle", admin: "adminTitle",
+  planning: "planning", board: "board",
+} as const;
 
 export function WorkspaceLayout({ role, initialShare, map, panel }: {
   role: WorkspaceRole; initialShare: number; map: ReactNode; panel: ReactNode;

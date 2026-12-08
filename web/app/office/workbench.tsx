@@ -14,8 +14,8 @@ import type { FeatureDetails, SearchPage, WorkspaceMapCatalog } from "./types";
 
 const OfficeMap = dynamic(() => import("./office-map"), { ssr: false });
 
-export default function OfficeWorkbench({ catalog, profile, initialShare }: {
-  catalog: WorkspaceMapCatalog; profile: Profile; initialShare: number;
+export default function OfficeWorkbench({ role, catalog, profile, initialShare }: {
+  role: "office" | "planning" | "board"; catalog: WorkspaceMapCatalog; profile: Profile; initialShare: number;
 }) {
   const { locale } = usePreferences();
   const labels = officeCopy(locale);
@@ -80,10 +80,11 @@ export default function OfficeWorkbench({ catalog, profile, initialShare }: {
       {!selected && <p className="office-note">{labels.selectParcel}</p>}
       <ReadNotice {...parcel} labels={labels} />
       {parcel.data && <ParcelFile key={parcel.data.featureId} parcel={parcel.data}
-        canExport={can("Export")} canUpload={can("UploadDocument")} tab={tab} onTab={setTab} />}
+        canExport={can("Export")} canUpload={role === "office" && can("UploadDocument")}
+        canOpenDocuments={role === "office" || can("ReadSource")} tab={tab} onTab={setTab} />}
     </section>
   </div>;
 
-  return <WorkspaceLayout role="office" initialShare={initialShare} panel={panel}
+  return <WorkspaceLayout role={role} initialShare={initialShare} panel={panel}
     map={<OfficeMap catalog={catalog} selected={parcel.data} onSelect={select} onMapRevision={setMapRevision} />} />;
 }

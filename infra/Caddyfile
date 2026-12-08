@@ -1,0 +1,7 @@
+{$ACUD_DEMO_DOMAIN} {
+    encode zstd gzip
+    request_body {
+        max_size 27MB
+    }
+    reverse_proxy web:3000
+}

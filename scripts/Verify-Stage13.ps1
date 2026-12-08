@@ -14,13 +14,13 @@ try {
     & "$PSScriptRoot/Verify-Stage07.ps1" -InstallDevelopment:$InstallDevelopment -BrowserOrigin {
         $settings = Get-Content .env -Raw | ConvertFrom-StringData
         $port = Get-LoopbackPort
-        $fixture.Container = "hayyiz-stage13-$port"
-        $original = $env:ConnectionStrings__Hayyiz
+        $fixture.Container = "acud-stage13-$port"
+        $original = $env:ConnectionStrings__ACUD
         try {
-            $env:ConnectionStrings__Hayyiz = "Host=test-db;Database=$env:HAYYIZ_AUTH_TEST_DB;Username=hayyiz_api;Password=$($settings.DB_API_PASSWORD)"
-            docker compose run --rm -d --no-deps --name $fixture.Container -p "127.0.0.1:${port}:8080" -e ConnectionStrings__Hayyiz api | Out-Null
+            $env:ConnectionStrings__ACUD = "Host=test-db;Database=$env:ACUD_AUTH_TEST_DB;Username=hayyiz_api;Password=$($settings.DB_API_PASSWORD)"
+            docker compose run --rm -d --no-deps --name $fixture.Container -p "127.0.0.1:${port}:8080" -e ConnectionStrings__ACUD api | Out-Null
         } finally {
-            $env:ConnectionStrings__Hayyiz = $original
+            $env:ConnectionStrings__ACUD = $original
         }
         $origin = "http://127.0.0.1:$port"
         Wait-Http "$origin/api/v1/health"
