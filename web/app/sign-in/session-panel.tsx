@@ -11,7 +11,6 @@ import { sessionPost } from "../lib/session-client";
 
 export default function SessionPanel({ notice }: { notice?: "noRole" | "passwordChanged" }) {
   const { copy } = usePreferences();
-  const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<keyof Copy | null>(null);
 
@@ -23,8 +22,7 @@ export default function SessionPanel({ notice }: { notice?: "noRole" | "password
     try {
       const result = await sessionPost("auth/login", { userName: form.get("username"), password: form.get("password") });
       if (result.ok) {
-        router.replace("/workspace");
-        router.refresh();
+        window.location.replace("/workspace");
         return;
       }
       setMessage(result.status === 429 ? "rateLimit" : result.status === 401 ? "authFailure" : "signInError");

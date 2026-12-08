@@ -20,6 +20,7 @@ async function signIn(browser: Browser, user: string) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\//);
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Messages" }).click();
+  await expect(page).toHaveURL("/workspace/messages");
   await expect(page.getByRole("status").filter({ hasText: /^Connected$/ })).toBeVisible({ timeout: 20000 });
   return page;
 }
