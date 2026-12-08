@@ -1,9 +1,11 @@
 """Read bounded CAD reference vectors in a short-lived GDAL process."""
 import json
 import math
+import os
 from pathlib import Path
 import re
 import resource
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -14,6 +16,14 @@ MAX_VECTORS = 4_000
 MAX_VERTICES = 100_000
 UNIT_METRES = {"m": 1, "mm": .001, "cm": .01, "ft": .3048, "in": .0254}
 DXF_UNITS = {1: "in", 2: "ft", 4: "mm", 5: "cm", 6: "m"}
+DWG_VERSIONS = {
+    b"AC1015": "DWG R2000",
+    b"AC1018": "DWG 2004 (AC1018)",
+    b"AC1021": "DWG 2007 (AC1021)",
+    b"AC1024": "DWG 2010 (AC1024)",
+    b"AC1027": "DWG 2013 (AC1027)",
+    b"AC1032": "DWG 2018-2024 (AC1032)",
+}
 
 
 def declared_units(payload):
@@ -63,20 +73,59 @@ def read_shapes(geometry):
             yield from read_shapes(geometry.GetGeometryRef(index))
 
 
+def convert_dwg_to_dxf(source_dwg: Path, target_dxf: Path, directory: str) -> None:
+    try:
+        completed = subprocess.run(
+            ["dwg2dxf", "-y", "-o", str(target_dxf), str(source_dwg)],
+            cwd=directory,
+            env={"PATH": os.defpath, "HOME": directory},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=20,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("DWG conversion timed out. Export a smaller drawing.") from error
+    except OSError as error:
+        raise ValueError("DWG converter is unavailable in this environment.") from error
+    if completed.returncode != 0 or not target_dxf.exists() or target_dxf.stat().st_size == 0:
+        raise ValueError("The DWG drawing could not be converted or opened.")
+
+
 def decode(payload, extension, srid, units, directory):
     driver = "DXF"
+    format_label = "ASCII DXF"
+    path = Path(directory) / ("reference." + extension)
+    dxf_payload = None
     if extension == "dwg":
         signature = payload[:6]
-        if signature != b"AC1015":
+        if signature not in DWG_VERSIONS:
             revision = signature.decode("ascii") if re.fullmatch(rb"AC[0-9]{4}", signature) else "unrecognized"
-            raise ValueError(f"DWG version {revision} is unsupported. Use DWG R2000 (AC1015) or ASCII DXF.")
-        driver = "CAD"
-    elif payload.startswith(b"AutoCAD Binary DXF"):
-        raise ValueError("Binary DXF is unsupported. Export ASCII DXF.")
-    path = Path(directory) / ("reference." + extension)
-    path.write_bytes(payload)
+            raise ValueError(f"DWG version {revision} is unsupported. Use AutoCAD DWG (AC1015–AC1032) or ASCII DXF.")
+        format_label = DWG_VERSIONS[signature]
+        path.write_bytes(payload)
+        if signature == b"AC1015":
+            driver = "CAD"
+        else:
+            converted = Path(directory) / "converted.dxf"
+            convert_dwg_to_dxf(path, converted, directory)
+            path = converted
+            dxf_payload = converted.read_bytes()[:262144]
+            driver = "DXF"
+    else:
+        if payload.startswith(b"AutoCAD Binary DXF"):
+            raise ValueError("Binary DXF is unsupported. Export ASCII DXF.")
+        path.write_bytes(payload)
+        dxf_payload = payload
     gdal.SetConfigOption("DXF_FEATURE_LIMIT_PER_BLOCK", "500")
     dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR, allowed_drivers=[driver])
+    if dataset is None and extension == "dwg" and driver == "CAD":
+        converted = Path(directory) / "converted.dxf"
+        convert_dwg_to_dxf(path, converted, directory)
+        path = converted
+        dxf_payload = converted.read_bytes()[:262144]
+        driver = "DXF"
+        dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR, allowed_drivers=["DXF"])
     if dataset is None:
         raise ValueError("The drawing could not be opened.")
     project = projector(srid, units)
@@ -118,8 +167,8 @@ def decode(payload, extension, srid, units, directory):
             ignored += int(count_before == vector_count)
     if not layers:
         raise ValueError("The drawing has no supported model-space points or lines.")
-    return {"format": "DWG R2000" if driver == "CAD" else "ASCII DXF",
-            "declaredUnits": declared_units(payload) if extension == "dxf" else None,
+    return {"format": format_label,
+            "declaredUnits": declared_units(dxf_payload) if dxf_payload is not None else None,
             "projected": bool(srid), "ignored": ignored,
             "layers": [{"name": name, "paths": paths} for name, paths in sorted(layers.items())]}
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { Toaster } from "sonner";
 import type { Locale, Theme } from "./lib/workspace";
 import { getCopy } from "./lib/copy";
 import { Icon } from "./icons";
@@ -34,7 +35,10 @@ export function PreferencesProvider({ initialLocale, initialTheme, children }: {
     setTheme(next);
   }
 
-  return <PreferencesContext.Provider value={{ locale, theme, toggleLocale, toggleTheme }}>{children}</PreferencesContext.Provider>;
+  return <PreferencesContext.Provider value={{ locale, theme, toggleLocale, toggleTheme }}>
+    {children}
+    <Toaster position="top-center" theme={theme} richColors closeButton />
+  </PreferencesContext.Provider>;
 }
 
 export function usePreferences() {

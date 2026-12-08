@@ -20,7 +20,7 @@ public sealed record SetScopeGrantsInput([Required, MaxLength(14)] string[] Expe
 [Route("api/v1/admin")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AdminController(UserManager<ACUDUser> users, RoleManager<IdentityRole<Guid>> roles,
-    IAuthorizationService authorization, AccountChanges changes, AccessCatalog access) : ControllerBase
+    IAuthorizationService authorization, AccountChanges changes, AccessCatalog access, WorkSignals signals) : ControllerBase
 {
     private const string Manage = nameof(AccessAction.ManageUsers);
     private Guid Actor => SessionAuthentication.UserId(User);
@@ -66,6 +66,10 @@ public sealed class AdminController(UserManager<ACUDUser> users, RoleManager<Ide
             if (!updated.Succeeded) return Invalid(updated);
         }
         await tx.CommitAsync(token);
+        await signals.NotifyActivityAsync(new(Actor, "account_status_changed",
+            active ? "Your account was activated by Administrator" : "Your account status was updated",
+            active ? "تم تفعيل حسابك بواسطة مسؤول النظام" : "تم تحديث حالة حسابك",
+            "/account", null, null, null, id));
         return NoContent();
     }
 
@@ -99,6 +103,10 @@ public sealed class AdminController(UserManager<ACUDUser> users, RoleManager<Ide
             if (!result.Succeeded) return Invalid(result);
         }
         await tx.CommitAsync(token);
+        await signals.NotifyActivityAsync(new(Actor, "roles_updated",
+            "Your platform roles were updated by Administrator",
+            "تم تحديث صلاحيات وأدوار حسابك بواسطة مسؤول النظام",
+            "/account", null, null, null, id));
         return NoContent();
     }
 
@@ -124,6 +132,10 @@ public sealed class AdminController(UserManager<ACUDUser> users, RoleManager<Ide
             if (!unlock.Succeeded) return Invalid(unlock);
         }
         await tx.CommitAsync(token);
+        await signals.NotifyActivityAsync(new(Actor, "password_reset",
+            "Your password was reset by Administrator",
+            "تم إعادة تعيين كلمة المرور الخاصة بك بواسطة مسؤول النظام",
+            "/account", null, null, null, id));
         return NoContent();
     }
 
@@ -150,6 +162,10 @@ public sealed class AdminController(UserManager<ACUDUser> users, RoleManager<Ide
         else
             await changes.RemoveGrantAsync(id, layerId, scopeId, permission, token);
         await tx.CommitAsync(token);
+        await signals.NotifyActivityAsync(new(Actor, "grants_updated",
+            "Your layer and scope permissions were updated",
+            "تم تعديل صلاحيات الطبقات والنطاقات الخاصة بك",
+            "/workspace", layerId, scopeId, null, id));
         return NoContent();
     }
 
@@ -174,6 +190,10 @@ public sealed class AdminController(UserManager<ACUDUser> users, RoleManager<Ide
         foreach (var action in current.Except(desired)) await changes.RemoveGrantAsync(id, layerId, scopeId, action, token);
         foreach (var action in desired.Except(current)) await changes.AddGrantAsync(Actor, id, layerId, scopeId, action, token);
         await tx.CommitAsync(token);
+        await signals.NotifyActivityAsync(new(Actor, "grants_updated",
+            "Your layer and scope permissions were updated",
+            "تم تعديل صلاحيات الطبقات والنطاقات الخاصة بك",
+            "/workspace", layerId, scopeId, null, id));
         return NoContent();
     }
 

@@ -91,12 +91,12 @@ public sealed class ExportsController(ParcelReads parcels, IAuthorizationService
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
             <style>
             @page { size: A4; margin: 20mm; }
-            body { margin:0; color:#142f25; font: 12pt 'Noto Sans','Noto Sans Arabic',sans-serif; }
-            header { border-bottom:2px solid #315a47; padding:0 0 16px; margin-bottom:26px; }
-            h1 { font-size:28pt; margin:6px 0 0; }
+            body { margin:0; color:#0f0f12; font: 12pt 'Noto Sans','Noto Sans Arabic',sans-serif; }
+            header { border-bottom:3px solid #dc2626; padding:0 0 16px; margin-bottom:26px; display:flex; align-items:baseline; justify-content:space-between; }
+            h1 { font-size:26pt; margin:6px 0 0; color:#111114; }
             table { border-collapse:collapse; width:100%; }
-            th, td { padding:12px 10px; border-bottom:1px solid #cad6d0; vertical-align:top; overflow-wrap:anywhere; }
-            th { width:29%; text-align:start; color:#315a47; font-size:10pt; }
+            th, td { padding:12px 10px; border-bottom:1px solid #e2e5e9; vertical-align:top; overflow-wrap:anywhere; }
+            th { width:29%; text-align:start; color:#dc2626; font-size:10pt; font-weight:700; }
             td { text-align:start; white-space:pre-wrap; unicode-bidi:isolate; }
             tr { break-inside:avoid; }
             </style></head><body><header>{{(arabic ? "ACUD" : "ACUD")}}<h1>{{(arabic ? "بطاقة القطعة" : "Parcel card")}}</h1></header><table>

@@ -145,6 +145,7 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
         if (!abort.signal.aborted) {
           marked.current = after;
           setRefresh(value => value + 1);
+          window.dispatchEvent(new Event("acud:chat-updated"));
         }
       }
     }

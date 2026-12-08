@@ -6,13 +6,15 @@ namespace ACUD.Data;
 public sealed record LayerSummary(string LayerId, string Label, string GeometryType, int Srid, JsonElement Style);
 public sealed record LayerField(string Name, string Label, string Type, bool Nullable, string? Domain);
 public sealed record DomainValue(string Domain, int Code, string Label);
-public sealed record FeatureSummary(Guid FeatureId, string LayerId, string Label, string? District, string? Project);
+public sealed record FeatureSummary(Guid FeatureId, string LayerId, string Label, string? District, string? Project,
+    string? ScopeCode = null, string? BusinessId = null);
 public sealed record FeaturePage(long Total, FeatureSummary[] Items);
 public sealed record FeatureCard(Guid FeatureId, string LayerId, string Label, string? District, string? Project,
     int Srid, JsonElement Attributes, JsonElement? Geometry, string? EwkbHex, long Version);
 public sealed record MapFeature(Guid FeatureId, JsonElement Geometry);
 public sealed record LinkedSheetRow(Guid SheetId, string SheetName, string SourceRowKey, JsonElement Values);
-public sealed record ApprovedFeatureVersion(long Version, string Operation, DateTimeOffset ApprovedAt);
+public sealed record ApprovedFeatureVersion(long Version, string Operation, DateTimeOffset ApprovedAt,
+    string? Details = null, string? ActorName = null);
 public readonly record struct MapBounds(double MinX, double MinY, double MaxX, double MaxY);
 
 public sealed class ParcelReads(ACUDDbContext db)
@@ -54,26 +56,50 @@ public sealed class ParcelReads(ACUDDbContext db)
 
     public async Task<FeaturePage> SearchAsync(Guid actor, string query, int page, int size, CancellationToken token)
     {
+        var trimmed = query.Trim();
+        var hasGuid = Guid.TryParse(trimmed, out var parsedUuid);
         var json = await db.Database.SqlQuery<string>($"""
             WITH allowed AS MATERIALIZED (
-                SELECT layer_id,scope_id FROM auth.effective_grants WHERE user_id={actor} AND action='View'
+                SELECT g.layer_id, g.scope_id, s.code AS scope_code
+                FROM auth.effective_grants g JOIN auth.scopes s USING (scope_id)
+                WHERE g.user_id={actor} AND g.action='View'
             ), visible AS MATERIALIZED (
-                SELECT f.feature_id,f.layer_id,coalesce(nullif(f.label,''), f."OBJECTID"::text) AS label,f.district,f.project
+                SELECT f.feature_id, f.layer_id,
+                    coalesce(nullif(f.label,''), f."OBJECTID"::text) AS label,
+                    f.district, f.project,
+                    (SELECT string_agg(DISTINCT a.scope_code, ',' ORDER BY a.scope_code)
+                     FROM auth.feature_scopes s JOIN allowed a USING (scope_id)
+                     WHERE s.feature_id=f.feature_id AND a.layer_id=f.layer_id) AS scope_code,
+                    coalesce(nullif(f.attributes->>'id',''), f."OBJECTID"::text) AS business_id
                 FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id)
-                CROSS JOIN (SELECT catalog.search_key({query}) AS key) q
-                WHERE NOT r.archived AND q.key <> ''
+                CROSS JOIN (SELECT catalog.search_key({trimmed}) AS key) q
+                WHERE NOT r.archived AND ({hasGuid} OR q.key <> '' OR {trimmed} <> '')
                   AND EXISTS (SELECT FROM auth.feature_scopes s JOIN allowed a USING (scope_id)
                     WHERE s.feature_id=f.feature_id AND a.layer_id=f.layer_id)
-                  AND (catalog.search_key(f.label) || '|' || catalog.search_key(f.district) || '|' ||
-                        catalog.search_key(f.project)) LIKE ('%' || q.key || '%')
+                  AND (
+                    ({hasGuid} AND f.feature_id = {parsedUuid})
+                    OR f."OBJECTID"::text = {trimmed}
+                    OR coalesce(f.attributes->>'id','') = {trimmed}
+                    OR (q.key <> '' AND (
+                        catalog.search_key(f.label) || '|' ||
+                        catalog.search_key(f.district) || '|' ||
+                        catalog.search_key(f.project) || '|' ||
+                        catalog.search_key(f."OBJECTID"::text) || '|' ||
+                        catalog.search_key(coalesce(f.attributes->>'id','')) || '|' ||
+                        catalog.search_key(f.feature_id::text)
+                    ) LIKE ('%' || q.key || '%'))
+                  )
             ), result_page AS (
-                SELECT * FROM visible ORDER BY label,district NULLS LAST,feature_id
+                SELECT * FROM visible ORDER BY label ASC, feature_id ASC
                 LIMIT {size} OFFSET {(page-1)*size}
             )
             SELECT jsonb_build_object(
                 'Total',(SELECT count(*) FROM visible),
-                'Items',coalesce((SELECT jsonb_agg(jsonb_build_object('FeatureId',feature_id,'LayerId',layer_id,
-                    'Label',label,'District',district,'Project',project) ORDER BY label,district NULLS LAST,feature_id)
+                'Items',coalesce((SELECT jsonb_agg(jsonb_build_object(
+                    'FeatureId',feature_id,'LayerId',layer_id,
+                    'Label',label,'District',district,'Project',project,
+                    'ScopeCode',scope_code,'BusinessId',business_id)
+                    ORDER BY label ASC, feature_id ASC)
                     FROM result_page),'[]'::jsonb)
             )::text AS "Value"
             """).SingleAsync(token);
@@ -94,7 +120,7 @@ public sealed class ParcelReads(ACUDDbContext db)
             WHERE f.layer_id={layer} AND NOT r.archived AND f.shape && b.shape AND ST_Intersects(f.shape,b.shape)
               AND EXISTS (SELECT FROM auth.feature_scopes s JOIN allowed a USING (scope_id)
                   WHERE s.feature_id=f.feature_id)
-            ORDER BY f.feature_id LIMIT {limit}
+            ORDER BY f.label ASC, f.feature_id ASC LIMIT {limit}
             """).ToListAsync(token);
 
     public Task<double[]?> ExtentAsync(Guid actor, string layer, CancellationToken token, Guid? scope = null) =>
@@ -141,21 +167,38 @@ public sealed class ParcelReads(ACUDDbContext db)
     public Task<List<ApprovedFeatureVersion>> HistoryAsync(Guid actor, Guid feature, int page, int size, CancellationToken token) =>
         db.Database.SqlQuery<ApprovedFeatureVersion>($"""
             WITH published AS (
-                SELECT item_id,request_id,base_version+1 AS version,operation
+                SELECT item_id::text AS entry_id,request_id,base_version+1 AS version,operation
                 FROM review.change_items WHERE feature_id={feature}
                 UNION ALL
-                SELECT i.item_id,i.request_id,1::bigint,i.operation
+                SELECT i.item_id::text,i.request_id,1::bigint,i.operation
                 FROM review.published_creations c JOIN review.change_items i USING (item_id)
                 WHERE c.feature_id={feature}
                 UNION ALL
-                SELECT p.feature_id,j.publish_request_id,1::bigint,'create'::text
+                SELECT p.feature_id::text,j.publish_request_id,1::bigint,'create'::text
                 FROM imports.published_features p JOIN imports.jobs j USING (job_id) WHERE p.feature_id={feature}
+            ), combined AS (
+                SELECT p.entry_id,p.version,p.operation,r.decided_at AS approved_at,
+                    r.decision_reason AS details,rev."UserName" AS actor_name
+                FROM published p JOIN review.change_requests r USING (request_id)
+                LEFT JOIN auth.users rev ON rev."Id"=r.reviewer_id
+                JOIN gis.feature_registry f ON f.feature_id={feature}
+                WHERE r.status='approved' AND NOT f.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
+                UNION ALL
+                SELECT (v.document_id::text || ':' || v.version_no), v.version_no::bigint, 'document_uploaded'::text,
+                    v.uploaded_at, (d.title || ' · ' || v.original_filename), u."UserName"
+                FROM docs.feature_documents fd
+                JOIN docs.documents d USING (document_id)
+                JOIN docs.document_versions v USING (document_id)
+                LEFT JOIN auth.users u ON u."Id"=v.uploaded_by
+                JOIN gis.feature_registry f ON f.feature_id=fd.feature_id
+                WHERE fd.feature_id={feature} AND NOT f.archived
+                  AND docs.feature_has_grant(f.feature_id,{actor},'View')
+                  AND operations.version_available(v.document_id,v.version_no)
             )
-            SELECT p.version AS "Version",p.operation AS "Operation",r.decided_at AS "ApprovedAt"
-            FROM published p JOIN review.change_requests r USING (request_id)
-            JOIN gis.feature_registry f ON f.feature_id={feature}
-            WHERE r.status='approved' AND NOT f.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
-            ORDER BY p.version DESC,r.decided_at DESC,p.item_id
+            SELECT version AS "Version", operation AS "Operation", approved_at AS "ApprovedAt",
+                details AS "Details", actor_name AS "ActorName"
+            FROM combined
+            ORDER BY approved_at DESC, version DESC, entry_id DESC
             LIMIT {size} OFFSET {(page-1)*size}
             """).ToListAsync(token);
 }

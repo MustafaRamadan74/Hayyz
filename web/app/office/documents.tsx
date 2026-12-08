@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { toast } from "sonner";
 import { usePreferences } from "../preferences";
 import { Icon } from "../icons";
 import { textDirection } from "../lib/workspace";
@@ -156,6 +157,8 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
     setDevice(deviceStatus);
     setExpanded(document.documentId);
     docs.retry();
+    toast.success(labels.uploadDone);
+    window.dispatchEvent(new Event("acud:work-updated"));
   }
 
   async function requestRemoval(document: DocumentVersion, versionNo?: number) {
@@ -195,8 +198,6 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
             <div className="office-inline-actions">
               {!doc.originalFilename.toLowerCase().endsWith(".xlsx")
                 && <button className="ui-button secondary" type="button" onClick={() => setPreview(doc)}>{labels.preview}</button>}
-              {doc.ticketId && <Link className="ui-button secondary" href={"/workspace/work?ticket=" + doc.ticketId}>
-                {locale === "ar" ? "تذكرة العمل" : "Work ticket"}</Link>}
               {doc.ticketId && <a className="ui-button secondary" download
                 href={`/api/v1/tickets/${doc.ticketId}/sources/${doc.documentId}/versions/${doc.versionNo}/zip`}>
                 {locale === "ar" ? "تنزيل ZIP مرتّب" : "Download structured ZIP"}</a>}

@@ -4,6 +4,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { WorkspaceLayout } from "../workspace-view";
 import { ApiProblem, sessionWrite } from "../lib/session-client";
 import { textDirection, type Profile } from "../lib/workspace";
@@ -106,9 +107,12 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
       const actual = await sessionWrite<ReviewRecord>(requestPath(request.requestId) + "/" + decision, { reason: reason.trim() });
       setUpdated(actual);
       setCurrent(false);
-      setNotice(decision === "approve" && actual.status === "submitted"
+      const message = decision === "approve" && actual.status === "submitted"
         ? (locale === "ar" ? "تم تسجيل الموافقة الفنية. الإزالة في انتظار قرار الإدارة." : "Technical approval recorded. Removal awaits the administrator's decision.")
-        : labels.saved);
+        : labels.saved;
+      setNotice(message);
+      toast.success(message);
+      window.dispatchEvent(new Event("acud:work-updated"));
       queue.retry();
       evidence.retry();
       dialog.current?.close();
@@ -187,8 +191,6 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
             onClick={() => current ? setCurrent(false) : void refreshComparison()}>{current ? labels.showBefore : labels.showCurrent}</button>}
           {focused && <button type="button" className="ui-button secondary" onClick={() => setFocused(null)}>{labels.viewAll}</button>}
         </div>
-        {request.ticketId && <a className="ui-button secondary" href={"/workspace/work?ticket=" + request.ticketId}>
-          {locale === "ar" ? "تذكرة العمل" : "Work ticket"}</a>}
         {evidence.data?.officialSources?.map(source => <p key={source.documentId + source.versionNo}>
           <a href={`/api/v1/tickets/${source.ticketId}/sources/${source.documentId}/versions/${source.versionNo}/download`} download>
             <bdi>{source.filename} · v{source.versionNo}</bdi>

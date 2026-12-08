@@ -32,7 +32,7 @@ public sealed class CadReferencesController(AccessCatalog access, IHttpClientFac
             return Problem(statusCode: 413, title: "Upload one drawing of at most 8 MiB.");
         var extension = Path.GetExtension(input.File.FileName).ToLowerInvariant();
         if (extension is not (".dxf" or ".dwg"))
-            return Problem(statusCode: 400, title: "Choose an ASCII DXF or DWG R2000 drawing.");
+            return Problem(statusCode: 400, title: "Choose an ASCII DXF or AutoCAD DWG (AC1015–AC1032) drawing.");
         return await DecodeAsync(input.File.OpenReadStream(), input.File.Length, extension, input.SourceSrid, input.Units, token);
     }
 

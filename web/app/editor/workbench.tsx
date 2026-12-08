@@ -2,6 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import ParcelFile, { type FileTab } from "../office/parcel-file";
 import type { FeatureDetails, SearchPage, WorkspaceMapCatalog } from "../office/types";
 import { readOffice, useOfficeRead } from "../office/data";
 import { usePreferences } from "../preferences";
@@ -40,9 +42,9 @@ function setRequestUrl(id?: string) {
   history.replaceState(null, "", url);
 }
 
-export default function EditorWorkbench({ catalog, sampleFeatures, profile, initialShare, initialRequest, ticketId }: {
+export default function EditorWorkbench({ catalog, sampleFeatures, profile, initialShare, initialRequest, ticketId, initialFeature }: {
   catalog: WorkspaceMapCatalog; sampleFeatures: ParcelMapFeature[]; profile: Profile; initialShare: number;
-  initialRequest: string | undefined; ticketId?: string;
+  initialRequest: string | undefined; ticketId?: string; initialFeature?: string;
 }) {
   const { locale, copy } = usePreferences();
   const labels = editorCopy(locale);
@@ -50,6 +52,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const workflow = reviewCopy(locale);
   const [stylePreview, setStylePreview] = useState(false);
   const [selected, setSelected] = useState<FeatureDetails[]>(noSelection);
+  const [parcelFileTab, setParcelFileTab] = useState<FileTab>("attributes");
   const [layerId, setLayerId] = useState(catalog.primaryLayer ?? "");
   const [scopeId, setScopeId] = useState("");
   const [operation, setOperation] = useState<Operation>("attributes");
@@ -194,6 +197,28 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const mountedRequest = useRef(initialRequest);
   useEffect(() => { if (mountedRequest.current) void loadRequest(mountedRequest.current); }, [loadRequest]);
 
+  const mountedFeature = useRef(initialFeature);
+  useEffect(() => {
+    if (mountedFeature.current && !mountedRequest.current) {
+      choose([mountedFeature.current], false);
+    }
+  }, [choose]);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ featureId?: string }>).detail;
+      if (detail?.featureId) {
+        void run(async () => {
+          const item = await readOffice<FeatureDetails>("features/" + detail.featureId);
+          setLayerId(item.layerId);
+          setSelected([item]);
+        });
+      }
+    };
+    window.addEventListener("acud:select-parcel", handler);
+    return () => window.removeEventListener("acud:select-parcel", handler);
+  }, [run]);
+
   function reset() {
     if (dirty && !window.confirm(labels.discard)) return;
     setSaved(undefined);
@@ -328,6 +353,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       setRequestUrl(request.requestId);
       requests.retry();
       setStatus(copy.saved);
+      toast.success(copy.saved);
     });
   }
 
@@ -345,6 +371,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       setSaved({ ...saved, request });
       requests.retry();
       setStatus(labels.sent);
+      toast.success(labels.sent);
+      window.dispatchEvent(new Event("acud:work-updated"));
     });
   }
 
@@ -418,8 +446,21 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       <StyleMap features={sampleFeatures} selected={sampleFeatures[0]?.featureId} sample />
     </div> : <EditMap catalog={catalog} selected={selected} layerId={layerId} scope={scope} preview={current?.preview}
       rules={rules} tolerance={activeSnap ? Number(tolerance) : 0} drawing={drawing}
-      box={box} marker={marker} sketchWkt={formDirty ? liveSketch ?? "" : ""} onSelect={choose} onSketch={onSketch}
-      onCancel={cancelMapEdit} controls={mapControls} cad={cad} trace={trace} onTrace={onTrace} />}
+      box={box} operation={operation} canEdit={Boolean(canEdit && !busy)} lockedSelection={lockedSelection || formDirty}
+      marker={marker} sketchWkt={formDirty ? liveSketch ?? "" : ""} onSelect={choose} onSketch={onSketch}
+      onCancel={cancelMapEdit}
+      onBoxToggle={() => { setBox(v => !v); cancelMapEdit(); }}
+      onToolSelect={op => {
+        if (op !== operation) changeTool(op);
+        if (op === "draw" || op === "replace" || op === "multipart" || op === "holes") {
+          setBox(false); setTrace(null); setDrawing(layer?.geometryType.includes("Polygon") ? "Polygon" : "LineString");
+        } else if (op === "split" || op === "reshape" || op === "shared") {
+          setBox(false); setTrace(null); setDrawing("LineString");
+        } else {
+          cancelMapEdit();
+        }
+      }}
+      controls={mapControls} cad={cad} trace={trace} onTrace={onTrace} />}
     panel={<div className="pane-inner editor-panel">
       <header className="editor-panel-header">
         <h2>{copy.parcels}</h2>
@@ -529,6 +570,20 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
           requests.retry();
           if (!dirty || window.confirm(labels.discard)) void loadRequest(id);
         }} />
+        {selected.length === 1 && (
+          <details className="editor-details">
+            <summary>{locale === "ar" ? "ملف القطعة الكامل" : "Parcel File"} — <bdi dir="ltr">{selected[0].label}</bdi></summary>
+            <ParcelFile
+              key={selected[0].featureId}
+              parcel={selected[0]}
+              canExport={profile.grants.some(g => g.layerId === selected[0].layerId && g.action === "Export")}
+              canUpload={false}
+              canOpenDocuments={true}
+              tab={parcelFileTab}
+              onTab={setParcelFileTab}
+            />
+          </details>
+        )}
         <details className="editor-details">
           <summary>{labels.drafts}</summary>
           {requests.error && <p role="alert">{copy.unavailable}</p>}

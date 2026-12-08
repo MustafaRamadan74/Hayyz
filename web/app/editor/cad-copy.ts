@@ -1,5 +1,5 @@
 const en = {
-  cad: "CAD reference", file: "CAD file", formats: "ASCII DXF or DWG R2000 (AC1015), up to 8 MiB.",
+  cad: "CAD reference", file: "CAD file", formats: "ASCII DXF or AutoCAD DWG (2000–2024 / AC1015–AC1032), up to 8 MiB.",
   read: "Read drawing", reading: "Reading drawing…", alignment: "Drawing alignment", local: "Two control points",
   epsg: "Known EPSG code", sourceEpsg: "Source EPSG code", units: "Drawing units", chooseUnits: "Choose units",
   m: "Metres", mm: "Millimetres", cm: "Centimetres", ft: "International feet", in: "Inches", deg: "Degrees",
@@ -21,7 +21,7 @@ const en = {
   uploadError: "The CAD drawing could not be read.",
 };
 const ar: typeof en = {
-  cad: "مرجع CAD", file: "ملف CAD", formats: "ASCII DXF أو DWG R2000 (AC1015)، حتى ٨ MiB.",
+  cad: "مرجع CAD", file: "ملف CAD", formats: "ASCII DXF أو AutoCAD DWG (2000–2024 / AC1015–AC1032)، حتى ٨ MiB.",
   read: "قراءة الرسم", reading: "جارٍ قراءة الرسم…", alignment: "محاذاة الرسم", local: "نقطتا ضبط",
   epsg: "رمز EPSG معروف", sourceEpsg: "رمز EPSG للمصدر", units: "وحدات الرسم", chooseUnits: "اختر الوحدات",
   m: "متر", mm: "ملليمتر", cm: "سنتيمتر", ft: "قدم دولية", in: "بوصة", deg: "درجة",

@@ -21,6 +21,8 @@ const en = {
   clearMeasure: "Clear measurement", measurementHint: "Click points and double-click to finish.", measurements: "Measurement",
   row: "Row", source: "Source sheet", approvedAt: "Approved", changes: "Changes",
   created: "Created", updated: "Updated", split: "Split", merge: "Merged", archived: "Archived",
+  documentUploaded: "Document uploaded", hideEmptyFields: "Hide empty fields",
+  linkedSheetsSummary: "Linked Sheets", openSheetsTab: "Open sheets",
   cp_parcel: "Parcels", au_cluster: "Clusters", au_setback_area: "Setback areas",
   au_gross_land_area: "Gross land areas", au_district_project: "District projects",
 } as const;
@@ -46,6 +48,8 @@ const ar: Record<keyof typeof en, string> = {
   clearMeasure: "مسح القياس", measurementHint: "اختر النقاط وانقر نقرتين للإنهاء.", measurements: "القياس",
   row: "الصف", source: "الشيت المصدر", approvedAt: "تاريخ الاعتماد", changes: "التغييرات",
   created: "إنشاء", updated: "تحديث", split: "تقسيم", merge: "دمج", archived: "أرشفة",
+  documentUploaded: "رفع مستند", hideEmptyFields: "إخفاء الحقول الفارغة",
+  linkedSheetsSummary: "الشيتات المرتبطة", openSheetsTab: "عرض الشيتات",
   cp_parcel: "قطع الأراضي", au_cluster: "التجمعات", au_setback_area: "مناطق الارتداد",
   au_gross_land_area: "مساحات الأراضي الإجمالية", au_district_project: "مشروعات الأحياء",
 };

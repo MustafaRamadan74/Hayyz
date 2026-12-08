@@ -1,16 +1,16 @@
 WITH assignment(user_id, scope_code, actions) AS (VALUES
-    ('a6000000-0000-4000-8000-000000000003'::uuid,'A',ARRAY['ClaimTask','ReadSource','UseAssistant','ManageLayout']),
-    ('a6000000-0000-4000-8000-000000000004','A',ARRAY['ClaimTask','ReadSource','UseAssistant','ManageLayout']),
-    ('a6000000-0000-4000-8000-000000000004','B',ARRAY['ClaimTask','ReadSource','UseAssistant','ManageLayout']),
-    ('a6000000-0000-4000-8000-000000000005','A',ARRAY['PublishLayout']),
+    ('a6000000-0000-4000-8000-000000000001'::uuid,'A',ARRAY['ReadSource','UseAssistant']),
+    ('a6000000-0000-4000-8000-000000000001','B',ARRAY['ReadSource','UseAssistant']),
+    ('a6000000-0000-4000-8000-000000000003','A',ARRAY['ClaimTask','ReadSource','UseAssistant','ManageLayout']),
+    ('a6000000-0000-4000-8000-000000000003','B',ARRAY['ClaimTask','ReadSource','UseAssistant','ManageLayout']),
+    ('a6000000-0000-4000-8000-000000000005','A',ARRAY['ReadSource','UseAssistant','ManageLayout','PublishLayout']),
+    ('a6000000-0000-4000-8000-000000000005','B',ARRAY['ReadSource','UseAssistant','ManageLayout','PublishLayout']),
     ('a6000000-0000-4000-8000-000000000007','A',ARRAY['DecideRemoval']),
     ('a6000000-0000-4000-8000-000000000007','B',ARRAY['DecideRemoval']),
-    ('a6000000-0000-4000-8000-000000000008','A',ARRAY['DecideRemoval']),
-    ('a6000000-0000-4000-8000-000000000008','B',ARRAY['DecideRemoval']),
-    ('a6000000-0000-4000-8000-000000000009','A',ARRAY['View','UploadPlanningSource']),
-    ('a6000000-0000-4000-8000-00000000000a','B',ARRAY['View','UploadPlanningSource']),
-    ('a6000000-0000-4000-8000-00000000000b','A',ARRAY['View']),
-    ('a6000000-0000-4000-8000-00000000000c','B',ARRAY['View'])
+    ('a6000000-0000-4000-8000-000000000009','A',ARRAY['View','UploadPlanningSource','ReadSource','UseAssistant','ManageLayout']),
+    ('a6000000-0000-4000-8000-000000000009','B',ARRAY['View','UploadPlanningSource','ReadSource','UseAssistant','ManageLayout']),
+    ('a6000000-0000-4000-8000-00000000000b','A',ARRAY['View','Export','UseAssistant']),
+    ('a6000000-0000-4000-8000-00000000000b','B',ARRAY['View','Export','UseAssistant'])
 )
 INSERT INTO auth.access_grants (user_id,layer_id,scope_id,action,granted_by)
 SELECT user_id, l.layer_id, s.scope_id, a.action, 'a6000000-0000-4000-8000-000000000007'

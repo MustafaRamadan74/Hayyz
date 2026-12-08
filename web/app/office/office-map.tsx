@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import OlMap from "ol/Map";
 import View from "ol/View";
-import Projection from "ol/proj/Projection";
 import GeoJSON from "ol/format/GeoJSON";
 import VectorLayer from "ol/layer/Vector";
 import VectorSource from "ol/source/Vector";
@@ -17,21 +16,33 @@ import { buffer } from "ol/extent";
 import { unByKey } from "ol/Observable";
 import { Circle, Fill, Stroke, Style } from "ol/style";
 import { Icon } from "../icons";
+import {
+  applyBasemapLayer,
+  BasemapSwitcher,
+  createBasemapLayer,
+  ensureRedBeltProjection,
+  useBasemapPreference,
+} from "../lib/basemaps";
 import { usePreferences } from "../preferences";
 import { officeCopy } from "./copy";
 import { readOffice } from "./data";
 import type { Bounds, FeatureDetails, LayerExtent, MapResponse, WorkspaceMapCatalog } from "./types";
 import type { overviewLayer } from "./overview-tiles";
 
-const projection = new Projection({ code: "EPSG:22992", units: "m" });
 const home: Bounds = [649945, 749945, 650165, 750095];
-const palette = ["#70c0a5", "#95a8ed", "#e5bb7a", "#c2a0d9", "#b4ce83"];
-const lightPalette = ["#216b54", "#445f9e", "#8e570d", "#784d8e", "#496c22"];
+const palette = ["#ef4444", "#94a3b8", "#f59e0b", "#cbd5e1", "#f97316"];
+const lightPalette = ["#dc2626", "#334155", "#d97706", "#475569", "#b91c1c"];
 const overviewResolution = 2;
 type Mode = "LineString" | "Polygon";
 type LayerSetting = { visible: boolean; opacity: number };
 type ParcelLayer = VectorLayer<VectorSource<Feature<Geometry>>>;
-type MapState = { map: OlMap; layers: Map<string, ParcelLayer>; focus: ParcelLayer; measurements: ParcelLayer };
+type MapState = {
+  map: OlMap;
+  tileLayer: ReturnType<typeof createBasemapLayer>;
+  layers: Map<string, ParcelLayer>;
+  focus: ParcelLayer;
+  measurements: ParcelLayer;
+};
 
 function mapFeature(geometry: FeatureDetails["geometry"], id?: string) {
   const shape = geometry && new GeoJSON().readGeometry(geometry);
@@ -43,8 +54,9 @@ function mapFeature(geometry: FeatureDetails["geometry"], id?: string) {
 
 function parcelStyle(dark: boolean, color: string) {
   return new Style({
-    fill: new Fill({ color: dark ? "rgba(66,115,103,.35)" : "rgba(73,122,100,.15)" }),
-    stroke: new Stroke({ color, width: 2 }), image: new Circle({ radius: 5, fill: new Fill({ color }) }),
+    fill: new Fill({ color: dark ? "rgba(239, 68, 68, 0.14)" : "rgba(220, 38, 38, 0.10)" }),
+    stroke: new Stroke({ color, width: 2 }),
+    image: new Circle({ radius: 5, fill: new Fill({ color }) }),
   });
 }
 
@@ -54,6 +66,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
   onArea?: (shape: string) => void;
 }) {
   const { copy, locale, theme } = usePreferences();
+  const [basemap, setBasemap] = useBasemapPreference(theme);
   const labels = officeCopy(locale);
   const scopeQuery = scope ? "&scope=" + encodeURIComponent(scope) : "";
   const [settings, setSettings] = useState<Record<string, LayerSetting>>(() =>
@@ -75,13 +88,15 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
   useEffect(() => {
     const target = mapTarget.current;
     if (!target) return;
+    const projection = ensureRedBeltProjection();
+    const tileLayer = createBasemapLayer(basemap);
     const layers = new Map(catalog.layers.map(item =>
       [item.layerId, new VectorLayer({ source: new VectorSource<Feature<Geometry>>() })]));
     const focus = new VectorLayer({ source: new VectorSource<Feature<Geometry>>() });
     const measurements = new VectorLayer({ source: new VectorSource<Feature<Geometry>>() });
     const view = new View({ projection, center: [650030, 750020], resolution: 2,
       minResolution: .025, maxResolution: 100000, enableRotation: false });
-    const map = new OlMap({ target, view, layers: [...layers.values(), focus, measurements],
+    const map = new OlMap({ target, view, layers: [tileLayer, ...layers.values(), focus, measurements],
       controls: [new ScaleLine({ units: "metric" })] });
     const updateBounds = () => {
       const size = map.getSize();
@@ -100,7 +115,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
     map.on("pointermove", event => {
       if (!event.dragging) setCoordinates(event.coordinate.map(value => value.toFixed(2)).join(" / "));
     });
-    state.current = { map, layers, focus, measurements };
+    state.current = { map, tileLayer, layers, focus, measurements };
     fittedFeature.current = undefined;
     let initialized = false;
     const observer = new ResizeObserver(() => {
@@ -145,14 +160,18 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
       layer?.setOpacity(setting.opacity / 100);
     });
     current.focus.setStyle(new Style({
-      fill: new Fill({ color: dark ? "rgba(232,182,96,.24)" : "rgba(220,151,48,.20)" }),
-      stroke: new Stroke({ color: dark ? "#ffe2a2" : "#783d0c", width: 3 }),
+      fill: new Fill({ color: dark ? "rgba(239, 68, 68, 0.30)" : "rgba(220, 38, 38, 0.22)" }),
+      stroke: new Stroke({ color: dark ? "#ef4444" : "#dc2626", width: 3 }),
     }));
     current.measurements.setStyle(new Style({
-      fill: new Fill({ color: "rgba(120,158,232,.18)" }),
-      stroke: new Stroke({ color: dark ? "#a8c7ff" : "#254bb1", width: 2.5, lineDash: [6, 3] }),
+      fill: new Fill({ color: "rgba(239, 68, 68, 0.14)" }),
+      stroke: new Stroke({ color: dark ? "#f87171" : "#b91c1c", width: 2.5, lineDash: [6, 3] }),
     }));
   }, [catalog, settings, theme, overview, denseLayers]);
+
+  useEffect(() => {
+    if (state.current?.tileLayer) applyBasemapLayer(state.current.tileLayer, basemap);
+  }, [basemap]);
 
   const viewLayers = catalog.layers.filter(layer => settings[layer.layerId]?.visible).map(layer => layer.layerId).join(",");
 
@@ -187,6 +206,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
     setLoadError(false);
     void import("./overview-tiles").then(({ overviewLayer }) => {
       if (!active) return;
+      const projection = ensureRedBeltProjection();
       const dark = theme === "dark";
       catalog.layers.forEach(({ layerId, style }, index) => {
         const setting = settings[layerId];
@@ -194,7 +214,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
         const color = (style?.imported ? style.stroke : undefined) ?? (dark ? palette : lightPalette)[index % palette.length];
         const layer = overviewLayer(projection, layerId, scope, revision, parcelStyle(dark, color), setting.opacity / 100);
         layer.getSource()?.on("tileloaderror", () => { if (active) setLoadError(true); });
-        current.map.getLayers().insertAt(layers.length, layer);
+        current.map.getLayers().insertAt(layers.length + 1, layer);
         layers.push(layer);
       });
     }).catch(() => { if (active) setLoadError(true); });
@@ -313,6 +333,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
         {selected?.geometry && <button type="button" className="icon-button"
           aria-label={labels.focusParcel} title={labels.focusParcel} onClick={focusParcel}><Icon name="target" /></button>}
       </div>
+      <BasemapSwitcher value={basemap} onChange={setBasemap} locale={locale} />
       {(loadError || extentError || catalog.unavailable) && <p className="map-empty" role="status" dir={locale === "ar" ? "rtl" : "ltr"}>
         {extentError ? labels.extentError : labels.layerLoadError}
       </p>}

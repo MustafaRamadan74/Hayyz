@@ -63,29 +63,29 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
     [HttpPut("{id:guid}")]
     [RequestSizeLimit(DraftRequestLimit)]
     public Task<IActionResult> Save(Guid id, SaveReviewDraft input, CancellationToken token) =>
-        ChangeAsync(id, () => workflow.SaveAsync(id, Actor, input.Revision, input.Items, token), token);
+        ChangeAsync(id, () => workflow.SaveAsync(id, Actor, input.Revision, input.Items, token), null, token);
 
     [HttpPost("{id:guid}/submit")]
     public Task<IActionResult> Submit(Guid id, SubmitReviewDraft input, CancellationToken token) =>
-        ChangeAsync(id, () => workflow.SubmitAsync(id, Actor, input.Revision, token), token);
+        ChangeAsync(id, () => workflow.SubmitAsync(id, Actor, input.Revision, token), "submit", token);
 
     [HttpPost("{id:guid}/undo")]
     public Task<IActionResult> Undo(Guid id, SubmitReviewDraft input, CancellationToken token) =>
-        ChangeAsync(id, () => workflow.NavigateDraftAsync(id, Actor, input.Revision, false, token), token);
+        ChangeAsync(id, () => workflow.NavigateDraftAsync(id, Actor, input.Revision, false, token), null, token);
 
     [HttpPost("{id:guid}/redo")]
     public Task<IActionResult> Redo(Guid id, SubmitReviewDraft input, CancellationToken token) =>
-        ChangeAsync(id, () => workflow.NavigateDraftAsync(id, Actor, input.Revision, true, token), token);
+        ChangeAsync(id, () => workflow.NavigateDraftAsync(id, Actor, input.Revision, true, token), null, token);
 
     [HttpPost("{id:guid}/approve")]
     public Task<IActionResult> Approve(Guid id,
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ApproveReviewRequest? input, CancellationToken token) =>
         ChangeAsync(id, () => workflow.ApproveAsync(id, Actor, token,
-            string.IsNullOrWhiteSpace(input?.Reason) ? null : input.Reason.Trim()), token);
+            string.IsNullOrWhiteSpace(input?.Reason) ? null : input.Reason.Trim()), "approve", token);
 
     [HttpPost("{id:guid}/reject")]
     public Task<IActionResult> Reject(Guid id, RejectReviewRequest input, CancellationToken token) =>
-        ChangeAsync(id, () => workflow.RejectAsync(id, Actor, input.Reason.Trim(), token), token);
+        ChangeAsync(id, () => workflow.RejectAsync(id, Actor, input.Reason.Trim(), token), "reject", token);
 
     [HttpPost("{id:guid}/revise")]
     [ProducesResponseType<ReviewRequestDetail>(StatusCodes.Status201Created)]
@@ -97,15 +97,54 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
             ? CreatedAtAction(nameof(Read), new { id }, request)
             : NotFound();
 
-    private Task<IActionResult> ChangeAsync(Guid id, Func<Task> action, CancellationToken token) =>
+    private Task<IActionResult> ChangeAsync(Guid id, Func<Task> action, string? notifyKind, CancellationToken token) =>
         ExecuteAsync(async () =>
         {
             await action();
             var request = await workflow.ReadAsync(id, Actor, token);
             if (request is null) return NotFound();
             if (request.TicketId is Guid ticket) await signals.ChangedAsync(ticket);
+            if (notifyKind is not null)
+            {
+                var (layerId, featureId) = ExtractTarget(request.Items);
+                if (notifyKind == "submit")
+                {
+                    await signals.NotifyActivityAsync(new(Actor, "review_submitted",
+                        "Review request submitted for review",
+                        "تم إرسال طلب مراجعة جديد",
+                        "/workspace/review", layerId, request.ScopeId, featureId, null, nameof(AccessAction.Review)));
+                }
+                else if (notifyKind == "approve")
+                {
+                    await signals.NotifyActivityAsync(new(Actor, "review_approved",
+                        "Review request approved",
+                        "تم اعتماد طلب المراجعة",
+                        "/workspace/editor", layerId, request.ScopeId, featureId, request.ProposerId));
+                }
+                else if (notifyKind == "reject")
+                {
+                    await signals.NotifyActivityAsync(new(Actor, "review_rejected",
+                        "Review request returned with comments",
+                        "تم رفض أو إرجاع طلب المراجعة",
+                        "/workspace/editor", layerId, request.ScopeId, featureId, request.ProposerId));
+                }
+            }
             return Ok(request);
         }, id, token);
+
+    private static (string? LayerId, Guid? FeatureId) ExtractTarget(System.Text.Json.JsonElement items)
+    {
+        if (items.ValueKind != System.Text.Json.JsonValueKind.Array) return (null, null);
+        foreach (var item in items.EnumerateArray())
+        {
+            string? layerId = item.TryGetProperty("layerId", out var l) && l.ValueKind == System.Text.Json.JsonValueKind.String
+                ? l.GetString() : null;
+            Guid? featureId = item.TryGetProperty("featureId", out var f) && f.ValueKind == System.Text.Json.JsonValueKind.String
+                && Guid.TryParse(f.GetString(), out var parsed) ? parsed : null;
+            if (layerId is not null || featureId is not null) return (layerId, featureId);
+        }
+        return (null, null);
+    }
 
     private async Task<IActionResult> ExecuteAsync(Func<Task<IActionResult>> action, Guid? id, CancellationToken token)
     {

@@ -69,6 +69,11 @@ public sealed partial class PlanningSourcesController(AccessCatalog access, Offi
                 input.Reason.Trim(),input.ExpectedVersion,input.RootId), documentId, actor, title,
                 new(key.Value,filename,type,bytes), token);
             if (receipt.TicketId is Guid ticket) await signals.ChangedAsync(ticket);
+            await signals.NotifyActivityAsync(new(actor, "planning_source_uploaded",
+                $"Planning CAD source uploaded: {title}",
+                $"تم رفع مصدر تخطيط (CAD) جديد: {title}",
+                "/workspace/editor", input.LayerId, input.ScopeId,
+                features.Length > 0 ? features[0] : null, null, nameof(AccessAction.ProposeEdit)));
             return CreatedAtRoute(nameof(TicketsController.Ticket), new { ticketId = receipt.TicketId }, receipt);
         }
         catch (UnauthorizedAccessException) { return Forbid(); }

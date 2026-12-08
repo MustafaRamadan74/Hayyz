@@ -38,9 +38,43 @@
 .office-tabs { display:flex; flex-wrap:wrap; gap:3px; border-block-end:1px solid var(--line); margin-block:14px 10px; }
 .office-tabs button { padding:7px 11px; min-block-size:44px; border-block-end:2px solid transparent; color:var(--muted); }
 .office-tabs button:hover { background:var(--surface-hover); }
-.office-tabs button[aria-selected="true"] { color:var(--ink); border-block-end-color:var(--accent); }
+.office-tabs button[aria-selected="true"] { color:var(--ink); border-block-end-color:var(--accent); font-weight:660; }
+.office-tab-count { margin-inline-start:5px; font-size:.76rem; color:var(--muted); }
 .office-tab-panel { min-inline-size:0; padding-block-start:3px; }
 .office-tab-panel[hidden],.office-doc-list [hidden] { display:none; }
+.office-attributes-wrap { display:grid; gap:14px; }
+.office-attr-toolbar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.office-attr-count { font-size:.78rem; color:var(--muted); font-weight:600; }
+.office-hide-empty { display:inline-flex; align-items:center; gap:6px; font-size:.8rem; color:var(--muted); cursor:pointer; }
+.office-attributes-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(210px,1fr));
+  gap:8px;
+}
+.office-attr-card {
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:8px 11px;
+  background:var(--field);
+}
+.office-attr-card dt { color:var(--muted); font-size:.74rem; }
+.office-attr-card dd { margin-block-start:2px; font-size:.88rem; font-weight:580; overflow-wrap:anywhere; }
+.office-attr-card dd.is-empty { color:var(--muted); font-weight:400; }
+.office-linked-summary {
+  border:1px solid var(--line);
+  border-radius:10px;
+  padding:12px 14px;
+  background:color-mix(in srgb,var(--field) 72%,var(--surface));
+  display:grid;
+  gap:8px;
+}
+.office-linked-summary-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.office-linked-summary-head h4 { font-size:.9rem; }
+.office-linked-chips { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:7px; }
+.office-linked-chip {
+  border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:var(--surface);
+  display:grid; gap:2px; font-size:.79rem;
+}
 .office-attributes > div:first-child { border-block-start:0; }
 .office-note { color:var(--muted); font-size:.85rem; padding-block:10px; overflow-wrap:anywhere; }
 .office-note > button { margin-inline-start:8px; }

@@ -2,7 +2,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { Icon } from "../icons";
 import { usePreferences } from "../preferences";
 import { WorkspaceLayout } from "../workspace-view";
@@ -103,9 +105,12 @@ export default function AdminWorkbench({ initialShare, profile, catalog }: {
     try {
       await action();
       setNotice(message);
+      toast.success(message);
     } catch (problem) {
       const text = problem instanceof Error ? problem.message : labels.unavailable;
-      setError(text === "HTTP 409" ? labels.duplicate : text);
+      const errText = text === "HTTP 409" ? labels.duplicate : text;
+      setError(errText);
+      toast.error(errText);
     } finally { setPending(false); }
   }
 
@@ -115,7 +120,13 @@ export default function AdminWorkbench({ initialShare, profile, catalog }: {
   }
 
   const panel = <div className="pane-inner admin-panel">
-    <h2>{copy.registeredAccounts}</h2>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+      <h2>{copy.registeredAccounts}</h2>
+      <Link href="/workspace/removals" className="ui-button secondary" style={{ minBlockSize: "34px", fontSize: "0.8rem" }}>
+        <Icon name="archive" size={15} />
+        {locale === "ar" ? "الأرشيف والتخزين والإزالات" : "Archive, Removals & Storage"}
+      </Link>
+    </div>
     {accounts.pending && <p role="status">{copy.loading}</p>}
     {accounts.error && <p role="alert">{copy.unavailable} <button className="ui-button secondary" onClick={accounts.retry}>{copy.refresh}</button></p>}
     {accounts.data && <>
@@ -205,8 +216,15 @@ function AccountCreate({ labels, pending, create }: { labels: Labels; pending: b
       autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
     <p className="review-subtle">{labels.passwordHint}</p>
     <label>{labels.role}<select value={role} onChange={event => setRole(event.target.value)}>
-      {roleOptions.map((value, index) => <option value={value} key={value}>
-        {[copy.editorRole, copy.officeRole, copy.reviewRole, copy.adminRole][index]}</option>)}
+      {roleOptions.map(value => {
+        const label = value === workspaceRoles.editor ? copy.editorRole
+          : value === workspaceRoles.office ? copy.officeRole
+            : value === workspaceRoles.review ? copy.reviewRole
+              : value === workspaceRoles.admin ? copy.adminRole
+                : value === workspaceRoles.planning ? copy.planningRole
+                  : copy.boardRole;
+        return <option value={value} key={value}>{label}</option>;
+      })}
     </select></label>
     <button className="ui-button primary" disabled={pending || !name.trim()}>{labels.add}</button>
   </form>;

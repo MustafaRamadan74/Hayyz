@@ -11,16 +11,13 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace ACUD.Api.Controllers;
 
 public sealed record LoginInput([Required, StringLength(256)] string UserName, [Required, StringLength(128)] string Password);
-public sealed record PasswordInput(
-    [Required, StringLength(128)] string CurrentPassword,
-    [Required, StringLength(128, MinimumLength = 12)] string NewPassword);
 public sealed record SessionProfile(Guid Id, string UserName, IReadOnlyList<string> Roles, IReadOnlyList<AccessGrant> Grants);
 
 [ApiController]
 [Route("api/v1")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AuthController(UserManager<ACUDUser> users, SignInManager<ACUDUser> signIn,
-    LocalSessions sessions, AccessCatalog grants, IAntiforgery antiforgery, AccountChanges changes,
+    LocalSessions sessions, AccessCatalog grants, IAntiforgery antiforgery,
     IWebHostEnvironment environment) : ControllerBase
 {
     private static readonly ACUDUser DummyUser = new();
@@ -78,18 +75,9 @@ public sealed class AuthController(UserManager<ACUDUser> users, SignInManager<AC
     }
 
     [HttpPost("auth/password")]
-    [EnableRateLimiting("login")]
-    public async Task<IActionResult> ChangePassword(PasswordInput input, CancellationToken token)
-    {
-        var account = await users.GetUserAsync(User);
-        if (account is not { IsActive: true }) return Unauthorized();
-        await using var tx = await changes.BeginAsync(account.Id, token);
-        var result = await users.ChangePasswordAsync(account, input.CurrentPassword, input.NewPassword);
-        if (!result.Succeeded) return BadRequest(new { errors = result.Errors.Select(error => error.Code) });
-        await tx.CommitAsync(token);
-        Response.Cookies.Delete(SessionAuthentication.Cookie, CookieSettings());
-        return NoContent();
-    }
+    public IActionResult ChangePassword() =>
+        Problem(statusCode: StatusCodes.Status403Forbidden,
+            title: "Password changes are managed exclusively by the System Administrator.");
 
     private CookieOptions CookieSettings() => new()
     {

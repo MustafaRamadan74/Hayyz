@@ -17,7 +17,8 @@ public sealed record RetryShapefile(Guid ClientJobId);
 [ApiController]
 [Route("api/v1/imports")]
 [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
-public sealed class ShapefileImportsController(ShapefileImports staging,AccessCatalog access,IHttpClientFactory clients) : ControllerBase
+public sealed class ShapefileImportsController(ShapefileImports staging,AccessCatalog access,IHttpClientFactory clients,
+    WorkSignals signals) : ControllerBase
 {
     private const int FileLimit = 16 * 1024 * 1024;
     private const int RequestLimit = FileLimit + 64 * 1024;
@@ -107,7 +108,15 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
     public Task<IActionResult> Submit(Guid id,SubmitShapefile input,CancellationToken token) => ExecuteAsync(async () =>
     {
         await staging.SubmitAsync(Actor,id,input.Revision,token);
-        return Ok(await staging.FindAsync(Actor,id,token));
+        var summary = await staging.FindAsync(Actor,id,token);
+        if (summary is not null)
+        {
+            await signals.NotifyActivityAsync(new(Actor, "import_submitted",
+                $"Shapefile import ready for review: {summary.Filename}",
+                $"ملف استيراد Shapefile جاهز للمراجعة: {summary.Filename}",
+                "/workspace/imports", summary.AuthorityLayerId, summary.ScopeId, null, null, nameof(AccessAction.Review)));
+        }
+        return Ok(summary);
     });
 
     [HttpPost("{id:guid}/retry")]

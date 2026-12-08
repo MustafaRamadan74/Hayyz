@@ -145,6 +145,10 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
         }
 
         if (receipt.TicketId is Guid ticket) await signals.ChangedAsync(ticket);
+        await signals.NotifyActivityAsync(new(actor, "document_uploaded",
+            $"New document uploaded: {title}",
+            $"تم رفع مستند جديد على القطعة: {title}",
+            $"/workspace?feature={featureId}", null, null, featureId));
         var metadata = await documents.ReadMetadataAsync(featureId, receipt.DocumentId, receipt.VersionNo, actor, token);
         return metadata is null ? NotFound() : CreatedAtRoute(nameof(Version),
             new { featureId, documentId = receipt.DocumentId, version = receipt.VersionNo },

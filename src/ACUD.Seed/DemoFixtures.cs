@@ -6,8 +6,8 @@ namespace ACUD.Seed;
 
 internal static class DemoFixtures
 {
-    private static readonly Guid Clerk = DemoAccount.All[0].Id;
-    private static readonly Guid Editor = DemoAccount.All[2].Id;
+    private static readonly Guid Clerk = DemoAccount.Active[0].Id;
+    private static readonly Guid Editor = DemoAccount.Active[1].Id;
     private const string Bundle = "small-v1";
 
     public static async Task ApplyAsync(ACUDDbContext db, string profile, bool legacyFixtures = false)
@@ -26,11 +26,11 @@ internal static class DemoFixtures
         };
         await using var transaction = await db.Database.BeginTransactionAsync();
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(22992, 601)");
-        var accountIds = (legacyFixtures ? DemoAccount.All[..8] : DemoAccount.All).Select(account => account.Id).ToArray();
+        var accountIds = (legacyFixtures ? DemoAccount.Legacy : DemoAccount.Active).Select(account => account.Id).ToArray();
         if (await db.Users.CountAsync(user => accountIds.Contains(user.Id)) != accountIds.Length)
             throw new InvalidOperationException("Run accounts provision --if-missing before adding demo fixtures.");
         await db.Database.ExecuteSqlAsync($"""
-            SELECT set_config('hayyiz.actor_id', {DemoAccount.All[6].Id.ToString()}, true)
+            SELECT set_config('hayyiz.actor_id', {DemoAccount.Active[3].Id.ToString()}, true)
             """);
         if (!await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS (SELECT FROM demo.completed_bundles WHERE bundle_key={Bundle}) AS "Value"
@@ -72,11 +72,11 @@ internal static class DemoFixtures
             Console.WriteLine("The city50 fixtures already exist.");
             return;
         }
-        var accountIds = DemoAccount.All.Select(account => account.Id).ToArray();
+        var accountIds = DemoAccount.Active.Select(account => account.Id).ToArray();
         if (await db.Users.CountAsync(user => accountIds.Contains(user.Id)) != accountIds.Length)
             throw new InvalidOperationException("Provision the demo accounts before adding city50 fixtures.");
         await db.Database.ExecuteSqlAsync($"""
-            SELECT set_config('hayyiz.actor_id', {DemoAccount.All[6].Id.ToString()}, true)
+            SELECT set_config('hayyiz.actor_id', {DemoAccount.Active[3].Id.ToString()}, true)
             """);
         await ExecuteResourceAsync(db, "demo-city50.sql");
         if (Environment.GetEnvironmentVariable("ACUD_ENVIRONMENT") == "HostedDemo")

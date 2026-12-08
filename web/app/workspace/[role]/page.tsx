@@ -8,8 +8,6 @@ import EditorWorkbench from "../../editor/workbench";
 import ReviewWorkbench from "../../review/workbench";
 import AdminWorkbench from "../../admin/workbench";
 import ImportWorkbench from "../../imports/workbench";
-import WorkTickets from "../../work-tickets";
-import ParcelTools from "../../parcel-tools";
 import RemovalQueue from "../../removal-queue";
 import StorageWorkbench from "../../storage-workbench";
 import TaskAssignment from "../../task-assignment";
@@ -31,27 +29,23 @@ function readId(value: string | string[] | undefined) {
 
 export default async function RoleWorkspace({ params, searchParams }: {
   params: Promise<{ role: string }>;
-  searchParams: Promise<{ draft?: string | string[]; request?: string | string[]; job?: string | string[]; ticket?: string | string[] }>;
+  searchParams: Promise<{ draft?: string | string[]; request?: string | string[]; job?: string | string[]; ticket?: string | string[]; feature?: string | string[] }>;
 }) {
   const { role: requested } = await params;
-  if (requested === "tools" || requested === "removals") {
+  if (requested === "tools" || requested === "work") {
+    redirect("/workspace");
+  }
+  if (requested === "removals") {
     const { roles, profile } = await requireWorkspace();
     const canRemove = profile.grants.some(grant => grant.action === "DecideRemoval");
     const canManageStorage = profile.grants.some(grant => grant.action === "ManageUsers");
-    if (requested === "removals" && !canRemove && !canManageStorage)
+    if (!canRemove && !canManageStorage)
       redirect("/workspace");
     return <WorkspaceShell roles={roles} profile={profile}>
-      {requested === "tools" ? <ParcelTools profile={profile} /> : <>
+      <>
         {canRemove && <><RemovalQueue /><DocumentRemovals /></>}
         {canManageStorage && <><TaskAssignment /><StorageWorkbench /></>}
-      </>}
-    </WorkspaceShell>;
-  }
-  if (requested === "work") {
-    const { roles, profile } = await requireWorkspace();
-    const query = await searchParams;
-    return <WorkspaceShell roles={roles} profile={profile}>
-      <WorkTickets key={profile.id} profile={profile} selected={readId(query.ticket)} catalog={await readCatalog()} />
+      </>
     </WorkspaceShell>;
   }
   if (requested === "imports") {
@@ -74,9 +68,9 @@ export default async function RoleWorkspace({ params, searchParams }: {
     const [catalog, samples] = await Promise.all([readCatalog(), sessionRead<{ items: ParcelMapFeature[] }>(
       "layers/cp_parcel/features?bbox=649850,749850,651200,751200&limit=150")]);
     return shell(<EditorWorkbench catalog={catalog} profile={profile} initialRequest={readId(query.draft)}
-      ticketId={readId(query.ticket)} sampleFeatures={samples?.items ?? []} initialShare={initialShare} />);
+      ticketId={readId(query.ticket)} initialFeature={readId(query.feature)} sampleFeatures={samples?.items ?? []} initialShare={initialShare} />);
   }
   const catalog = await readCatalog();
   if (role === "admin") return shell(<AdminWorkbench catalog={catalog} profile={profile} initialShare={initialShare} />);
-  return shell(<OfficeWorkbench role={role} catalog={catalog} profile={profile} initialShare={initialShare} />);
+  return shell(<OfficeWorkbench role={role} catalog={catalog} profile={profile} initialShare={initialShare} initialFeature={readId(query.feature)} />);
 }

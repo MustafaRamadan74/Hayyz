@@ -8,21 +8,32 @@ namespace ACUD.Seed;
 
 internal sealed record DemoAccount(string Name, string Role, Guid Id)
 {
-    public static readonly DemoAccount[] All =
+    public static readonly DemoAccount[] Active =
     [
         new("clerk01", "Administrative Officer", Guid.Parse("a6000000-0000-4000-8000-000000000001")),
-        new("clerk02", "Administrative Officer", Guid.Parse("a6000000-0000-4000-8000-000000000002")),
         new("editor01", "GIS Editor", Guid.Parse("a6000000-0000-4000-8000-000000000003")),
-        new("editor02", "GIS Editor", Guid.Parse("a6000000-0000-4000-8000-000000000004")),
         new("reviewer01", "GIS Reviewer", Guid.Parse("a6000000-0000-4000-8000-000000000005")),
-        new("reviewer02", "GIS Reviewer", Guid.Parse("a6000000-0000-4000-8000-000000000006")),
         new("sysadmin01", "System Administrator", Guid.Parse("a6000000-0000-4000-8000-000000000007")),
-        new("sysadmin02", "System Administrator", Guid.Parse("a6000000-0000-4000-8000-000000000008")),
         new("planning01", "Planning Sector Engineer", Guid.Parse("a6000000-0000-4000-8000-000000000009")),
-        new("planning02", "Planning Sector Engineer", Guid.Parse("a6000000-0000-4000-8000-00000000000a")),
-        new("board01", "Board Member", Guid.Parse("a6000000-0000-4000-8000-00000000000b")),
-        new("board02", "Board Member", Guid.Parse("a6000000-0000-4000-8000-00000000000c"))
+        new("board01", "Board Member", Guid.Parse("a6000000-0000-4000-8000-00000000000b"))
     ];
+
+    public static readonly DemoAccount[] Legacy =
+    [
+        Active[0],
+        new("clerk02", "Administrative Officer", Guid.Parse("a6000000-0000-4000-8000-000000000002")),
+        Active[1],
+        new("editor02", "GIS Editor", Guid.Parse("a6000000-0000-4000-8000-000000000004")),
+        Active[2],
+        new("reviewer02", "GIS Reviewer", Guid.Parse("a6000000-0000-4000-8000-000000000006")),
+        Active[3],
+        new("sysadmin02", "System Administrator", Guid.Parse("a6000000-0000-4000-8000-000000000008"))
+    ];
+
+    public static readonly string[] RetiredNames =
+        ["clerk02", "editor02", "reviewer02", "sysadmin02", "planning02", "board02"];
+
+    public static readonly DemoAccount[] All = Active;
 }
 
 internal sealed class DemoAccounts(ACUDDbContext database, UserManager<ACUDUser> users, bool legacyFixtures = false)
@@ -33,13 +44,26 @@ internal sealed class DemoAccounts(ACUDDbContext database, UserManager<ACUDUser>
     {
         await using var transaction = await database.Database.BeginTransactionAsync();
         await database.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(22992, 601)");
+        var targetAccounts = legacyFixtures ? DemoAccount.Legacy : DemoAccount.Active;
         var missing = new List<DemoAccount>();
-        foreach (var account in legacyFixtures ? DemoAccount.All[..8] : DemoAccount.All)
+        foreach (var account in targetAccounts)
         {
             var existing = await users.FindByNameAsync(account.Name);
             if (existing is null) missing.Add(account);
             else if (existing.Id != account.Id)
                 throw new InvalidOperationException($"The name {account.Name} belongs to a different account.");
+            else if (!existing.IsActive)
+            {
+                existing.IsActive = true;
+                RequireSuccess(await users.UpdateSecurityStampAsync(existing));
+            }
+        }
+        if (!legacyFixtures)
+        {
+            await database.Database.ExecuteSqlAsync($"""
+                UPDATE auth.users SET "IsActive" = false
+                WHERE "UserName" = ANY({DemoAccount.RetiredNames}) AND "IsActive" = true
+                """);
         }
         var path = Path.Combine(credentialDirectory, "demo-logins.txt");
         if (missing.Count == 0)
@@ -95,7 +119,7 @@ internal sealed class DemoAccounts(ACUDDbContext database, UserManager<ACUDUser>
         foreach (var line in File.ReadLines(path))
         {
             var parts = line.Split('\t');
-            if (parts.Length != 2 || !DemoAccount.All.Any(a => a.Name == parts[0]) ||
+            if (parts.Length != 2 || (!DemoAccount.Legacy.Any(a => a.Name == parts[0]) && !DemoAccount.RetiredNames.Contains(parts[0])) ||
                 parts[1].Length < 24 || !result.TryAdd(parts[0], parts[1]))
                 throw new InvalidOperationException("The private initial credentials file is malformed.");
         }

@@ -7,7 +7,13 @@ export type FeatureResult = { featureId: string; layerId: string; label: string;
 export type SearchPage = { total: number; items: FeatureResult[] };
 export type MapResponse = { srid: number; items: ParcelMapFeature[] };
 export type FeatureDetails = Parcel & { geometry: ParcelMapFeature["geometry"] | null };
-export type ApprovedVersion = { version: number; operation: string; approvedAt: string };
+export type ApprovedVersion = {
+  version: number;
+  operation: string;
+  approvedAt: string;
+  details?: string | null;
+  actorName?: string | null;
+};
 export type SheetRow = { sheetId: string; sheetName: string; sourceRowKey: string; values: Record<string, unknown> };
 export type Dictionary = { fields: { name: string; label: string; domain: string | null }[];
   domains: { domain: string; code: number; label: string }[] };

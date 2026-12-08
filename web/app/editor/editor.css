@@ -82,8 +82,91 @@
 .cad-reference input[type="checkbox"], .cad-reference input[type="range"], .cad-trace-check input { accent-color: var(--accent); }
 .cad-reference input[type="range"] { padding-inline: .25rem; }
 .cad-trace-check { font-size: .83rem; }
-.editor-map .cad-swatch { border-block-start: 3px solid #1761a5; }
-[data-theme="dark"] .editor-map .cad-swatch { border-block-start-color: #83c7fa; }
+.editor-map .cad-swatch { border-block-start: 3px solid #1d4ed8; }
+[data-theme="dark"] .editor-map .cad-swatch { border-block-start-color: #60a5fa; }
+
+.editor-tool-rail {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  z-index: 7;
+  display: grid;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+}
+
+.editor-rail-btn {
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  transition: all 0.14s ease;
+}
+
+.editor-rail-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--surface-hover);
+  border-color: var(--line);
+}
+
+.editor-rail-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.editor-sketch-bar {
+  position: absolute;
+  inset-block-end: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--accent);
+  box-shadow: var(--shadow-lg);
+  max-inline-size: calc(100% - 76px);
+  overflow-x: auto;
+}
+
+.editor-sketch-bar .ui-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.editor-sketch-tol select {
+  min-block-size: 34px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+
+.editor-sketch-metrics {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.76rem;
+  color: var(--muted);
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--line);
+}
 
 @media (max-width: 880px) {
   .editor-map-options .ui-button, .editor-panel .ui-button { min-block-size: 44px; }

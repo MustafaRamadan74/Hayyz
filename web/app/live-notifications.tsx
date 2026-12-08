@@ -1,0 +1,221 @@
+"use client";
+
+import { HttpTransportType, HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { readOffice } from "./office/data";
+import { sessionPost } from "./lib/session-client";
+import { usePreferences } from "./preferences";
+
+export type NotificationEntry = {
+  eventId: number;
+  kind: "ticket" | "activity";
+  ticketId: string | null;
+  action: string;
+  actorName: string;
+  titleEn: string;
+  titleAr: string;
+  targetPath: string | null;
+  featureId: string | null;
+  happenedAt: string;
+  readAt: string | null;
+};
+
+type ThreadUnread = {
+  conversationId: string;
+  userName: string;
+  unread: number;
+  latest: string | null;
+};
+
+type ActivityPush = {
+  action: string;
+  actorName: string;
+  titleEn: string;
+  titleAr: string;
+  targetPath?: string | null;
+  featureId?: string | null;
+};
+
+type NotificationsContextValue = {
+  notifications: NotificationEntry[];
+  unreadNotifications: number;
+  unreadMessages: number;
+  markRead: (entry: NotificationEntry) => Promise<void>;
+  markAllRead: () => Promise<void>;
+  refreshAll: () => void;
+};
+
+const NotificationsContext = createContext<NotificationsContextValue | null>(null);
+
+export function useLiveNotifications() {
+  const ctx = useContext(NotificationsContext);
+  if (!ctx) {
+    return {
+      notifications: [] as NotificationEntry[],
+      unreadNotifications: 0,
+      unreadMessages: 0,
+      markRead: async () => {},
+      markAllRead: async () => {},
+      refreshAll: () => {},
+    };
+  }
+  return ctx;
+}
+
+export function LiveNotificationsProvider({ children, actorId }: { children: ReactNode; actorId: string }) {
+  const { locale } = usePreferences();
+  const [notifications, setNotifications] = useState<NotificationEntry[]>([]);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [tick, setTick] = useState(0);
+  const lastUnreadRef = useRef<number | null>(null);
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+
+  const refreshAll = useCallback(() => setTick(n => n + 1), []);
+
+  useEffect(() => {
+    const handler = () => setTick(n => n + 1);
+    window.addEventListener("acud:chat-updated", handler);
+    window.addEventListener("acud:work-updated", handler);
+    return () => {
+      window.removeEventListener("acud:chat-updated", handler);
+      window.removeEventListener("acud:work-updated", handler);
+    };
+  }, []);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void readOffice<NotificationEntry[]>("work/notifications", abort.signal)
+      .then(rows => { if (!abort.signal.aborted) setNotifications(rows); })
+      .catch(() => {});
+    void readOffice<ThreadUnread[]>("chat/inbox", abort.signal)
+      .then(rows => {
+        if (abort.signal.aborted) return;
+        const total = rows.reduce((sum, item) => sum + (item.unread || 0), 0);
+        if (lastUnreadRef.current !== null && total > lastUnreadRef.current && !location.pathname.startsWith("/workspace/messages")) {
+          const sender = rows.find(r => r.unread > 0)?.userName;
+          toast.info(
+            localeRef.current === "ar"
+              ? `رسالة جديدة غير مقروءة${sender ? ` من ${sender}` : ""}`
+              : `New unread message${sender ? ` from ${sender}` : ""}`,
+          );
+        }
+        lastUnreadRef.current = total;
+        setUnreadMessages(total);
+      })
+      .catch(() => {});
+    return () => abort.abort();
+  }, [tick, actorId]);
+
+  useEffect(() => {
+    let closed = false;
+    let workHub: ReturnType<HubConnectionBuilder["build"]> | undefined;
+    let chatHub: ReturnType<HubConnectionBuilder["build"]> | undefined;
+    let starting = false;
+
+    async function connectHubs() {
+      if (starting || closed || !navigator.onLine) return;
+      starting = true;
+      try {
+        const csrf = await fetch("/api/v1/auth/csrf", { cache: "no-store" });
+        if (!csrf.ok || closed) return;
+        const { token } = await csrf.json();
+        if (closed) return;
+
+        if (!workHub || workHub.state === HubConnectionState.Disconnected) {
+          workHub = new HubConnectionBuilder()
+            .withUrl("/api/v1/work/live", {
+              transport: HttpTransportType.LongPolling,
+              headers: { "X-CSRF-Token": token },
+            })
+            .configureLogging(LogLevel.None)
+            .withAutomaticReconnect()
+            .build();
+          workHub.on("Changed", () => {
+            if (closed) return;
+            setTick(n => n + 1);
+            toast.info(localeRef.current === "ar" ? "تحديث جديد في مهام العمل" : "New work queue update");
+          });
+          workHub.on("Activity", (payload: ActivityPush) => {
+            if (closed) return;
+            setTick(n => n + 1);
+            const message = localeRef.current === "ar" ? payload.titleAr : payload.titleEn;
+            const label = payload.actorName ? `${payload.actorName}: ${message}` : message;
+            if (payload.action === "review_rejected") toast.warning(label);
+            else if (payload.action === "review_approved") toast.success(label);
+            else toast.info(label);
+          });
+          await workHub.start().catch(() => {});
+        }
+
+        if (!chatHub || chatHub.state === HubConnectionState.Disconnected) {
+          chatHub = new HubConnectionBuilder()
+            .withUrl("/api/v1/chat/live", {
+              transport: HttpTransportType.LongPolling,
+              headers: { "X-CSRF-Token": token },
+            })
+            .configureLogging(LogLevel.None)
+            .withAutomaticReconnect()
+            .build();
+          chatHub.on("Changed", () => {
+            if (!closed) setTick(n => n + 1);
+          });
+          await chatHub.start().catch(() => {});
+        }
+      } finally {
+        starting = false;
+      }
+    }
+
+    void connectHubs();
+    const stopOnSignOut = () => {
+      closed = true;
+      void workHub?.stop();
+      void chatHub?.stop();
+    };
+    window.addEventListener("acud:signing-out", stopOnSignOut);
+    const timer = window.setInterval(() => {
+      if (navigator.onLine && !closed) {
+        setTick(n => n + 1);
+        void connectHubs();
+      }
+    }, 25000);
+
+    return () => {
+      closed = true;
+      window.removeEventListener("acud:signing-out", stopOnSignOut);
+      clearInterval(timer);
+      void workHub?.stop();
+      void chatHub?.stop();
+    };
+  }, [actorId]);
+
+  const markRead = useCallback(async (entry: NotificationEntry) => {
+    if (entry.readAt) return;
+    setNotifications(prev =>
+      prev.map(item =>
+        item.eventId === entry.eventId && item.kind === entry.kind
+          ? { ...item, readAt: new Date().toISOString() }
+          : item,
+      ),
+    );
+    await sessionPost(`work/notifications/${entry.eventId}/read?kind=${entry.kind}`);
+  }, []);
+
+  const markAllRead = useCallback(async () => {
+    const now = new Date().toISOString();
+    setNotifications(prev => prev.map(item => ({ ...item, readAt: item.readAt ?? now })));
+    await sessionPost("work/notifications/read-all");
+  }, []);
+
+  const unreadNotifications = notifications.filter(item => !item.readAt).length;
+
+  return (
+    <NotificationsContext.Provider
+      value={{ notifications, unreadNotifications, unreadMessages, markRead, markAllRead, refreshAll }}
+    >
+      {children}
+    </NotificationsContext.Provider>
+  );
+}

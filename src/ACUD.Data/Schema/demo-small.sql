@@ -1,43 +1,45 @@
+SELECT set_config('hayyiz.seed_feature_id', 'allow', true);
+
 INSERT INTO auth.scopes VALUES
     ('a6100000-0000-4000-8000-000000000001', 'A', 'Demo scope A'),
     ('a6100000-0000-4000-8000-000000000002', 'B', 'Demo scope B')
 ON CONFLICT (scope_id) DO NOTHING;
 
 WITH assignment(account_no, scope_no, actions) AS (VALUES
-    (1,1,ARRAY['View','Export','UploadDocument']),
-    (2,2,ARRAY['View','Export','UploadDocument']),
-    (3,1,ARRAY['View','Export','ProposeEdit']),
-    (4,1,ARRAY['View','Export','ProposeEdit']),
-    (4,2,ARRAY['View','Export','ProposeEdit']),
-    (5,1,ARRAY['View','Review']),
-    (6,1,ARRAY['View','Review','PublishLayer']),
-    (6,2,ARRAY['View','Review']),
-    (7,1,ARRAY['View','ManageUsers']),
-    (7,2,ARRAY['View','ManageUsers']),
-    (8,1,ARRAY['View','ManageUsers']),
-    (8,2,ARRAY['View','ManageUsers'])
+    (1,1,ARRAY['View','Export','UploadDocument','ReadSource','UseAssistant']),
+    (1,2,ARRAY['View','Export','UploadDocument','ReadSource','UseAssistant']),
+    (3,1,ARRAY['View','Export','ProposeEdit','ClaimTask','ReadSource','UseAssistant','ManageLayout']),
+    (3,2,ARRAY['View','Export','ProposeEdit','ClaimTask','ReadSource','UseAssistant','ManageLayout']),
+    (5,1,ARRAY['View','Review','PublishLayer','ReadSource','UseAssistant','ManageLayout','PublishLayout']),
+    (5,2,ARRAY['View','Review','PublishLayer','ReadSource','UseAssistant','ManageLayout','PublishLayout']),
+    (7,1,ARRAY['View','ManageUsers','DecideRemoval']),
+    (7,2,ARRAY['View','ManageUsers','DecideRemoval'])
 )
 INSERT INTO auth.access_grants (user_id,layer_id,scope_id,action,granted_by)
 SELECT ('a6000000-0000-4000-8000-00000000000' || account_no)::uuid, layer_id,
        ('a6100000-0000-4000-8000-00000000000' || scope_no)::uuid, action,
        'a6000000-0000-4000-8000-000000000007'
 FROM assignment CROSS JOIN catalog.layers CROSS JOIN LATERAL unnest(actions) AS a(action)
-WHERE NOT EXISTS (SELECT FROM demo.completed_bundles WHERE bundle_key='city50-v1');
+WHERE NOT EXISTS (SELECT FROM demo.completed_bundles WHERE bundle_key='city50-v1')
+ON CONFLICT DO NOTHING;
 
-WITH fixtures(fixture_key,business_id,parcel,district,project,developer,sheet,shape) AS (VALUES
-    ('parcel-a-20', 620, 'MU 20', 'Demo district A', 'District A قطعة MU 20', 'Demo Developer', 'DEMO-A', ST_MakeEnvelope(650000,750000,650060,750040,22992)),
-    ('parcel-a-21', 621, 'MU 21', 'Demo district A', 'قطعة MU 21', 'Demo Works', 'DEMO-A', ST_MakeEnvelope(650060,750000,650120,750040,22992)),
-    ('parcel-a-22', 622, 'MU 22', 'Demo district A', 'MU 22 West', NULL, NULL, ST_MakeEnvelope(650120,750000,650180,750040,22992)),
-    ('parcel-b-20', 720, 'MU 20', 'Demo district B', 'MU 20 East', '', NULL, ST_MakeEnvelope(651000,751000,651060,751040,22992)),
-    ('parcel-a-multi', 623, 'MU 23', 'Demo district A', 'Multipart sample', NULL, NULL,
+WITH fixtures(fixture_id,fixture_key,business_id,parcel,district,project,developer,sheet,status_id,landuse_id,sec_use_id,shape) AS (VALUES
+    ('c5100000-0000-4000-8000-000000000001'::uuid,'parcel-a-20', 620, 'MU 20', 'Demo district A', 'District A قطعة MU 20', 'Demo Developer', 'DEMO-A', 1, 1, 105, ST_MakeEnvelope(650000,750000,650060,750040,22992)),
+    ('c5100000-0000-4000-8000-000000000002'::uuid,'parcel-a-21', 621, 'MU 21', 'Demo district A', 'قطعة MU 21', 'Demo Works', 'DEMO-A', 2, 3, 301, ST_MakeEnvelope(650060,750000,650120,750040,22992)),
+    ('c5100000-0000-4000-8000-000000000003'::uuid,'parcel-a-22', 622, 'MU 22', 'Demo district A', 'MU 22 West', NULL, NULL, 4, 41, NULL, ST_MakeEnvelope(650120,750000,650180,750040,22992)),
+    ('c5100000-0000-4000-8000-000000000004'::uuid,'parcel-b-20', 720, 'MU 20', 'Demo district B', 'MU 20 East', '', NULL, 2, 12, 1218, ST_MakeEnvelope(651000,751000,651060,751040,22992)),
+    ('c5100000-0000-4000-8000-000000000005'::uuid,'parcel-a-multi', 623, 'MU 23', 'Demo district A', 'Multipart sample', NULL, NULL, 3, 1, 101,
         ST_Collect(ST_MakeEnvelope(650000,750150,650020,750170,22992),ST_MakeEnvelope(650030,750150,650050,750170,22992))),
-    ('parcel-a-hole', 624, 'MU 24', 'Demo district A', 'Courtyard sample', NULL, NULL,
+    ('c5100000-0000-4000-8000-000000000006'::uuid,'parcel-a-hole', 624, 'MU 24', 'Demo district A', 'Courtyard sample', NULL, NULL, 2, 5, 520,
         ST_Difference(ST_MakeEnvelope(650080,750150,650140,750190,22992),ST_MakeEnvelope(650095,750160,650115,750180,22992)))
 ), parcels AS (
-    INSERT INTO gis.cp_parcel (id,parcel_number,district_name,project_name,developer_name,"ID_sheets","Shape")
-    SELECT business_id,parcel,district,project,developer,sheet,ST_Multi(shape) FROM fixtures RETURNING id,feature_id
+    INSERT INTO gis.cp_parcel (feature_id,id,parcel_number,district_name,project_name,developer_name,"ID_sheets",status_id,landuse_type_id,specific_landuse_id,total_area,"Shape")
+    SELECT fixture_id,business_id,parcel,district,project,developer,sheet,status_id,landuse_id,sec_use_id,round(ST_Area(shape)::numeric,2)::double precision,ST_Multi(shape) FROM fixtures
+    ON CONFLICT (feature_id) DO NOTHING
+    RETURNING id,feature_id
 )
-INSERT INTO demo.feature_keys SELECT fixture_key, feature_id FROM fixtures JOIN parcels ON id=business_id;
+INSERT INTO demo.feature_keys SELECT fixture_key, feature_id FROM fixtures JOIN parcels ON id=business_id
+ON CONFLICT DO NOTHING;
 
 WITH shape AS (SELECT ST_Multi(ST_MakeEnvelope(650250,750000,650290,750030,22992)) AS g),
 setback AS (INSERT INTO gis.au_setback_area (id,parcel_number,"Shape") SELECT 601,'Demo setback',g FROM shape RETURNING feature_id),
