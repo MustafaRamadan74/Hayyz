@@ -11,6 +11,11 @@ export type CadOverlay = {
   owner: string; layers: CadLayer[]; raw: boolean; visible: boolean; opacity: number;
   snap: SnapRules[string]; fit: number; pick: { point: (point: Point) => void } | null;
   source?: { documentId: string; versionNo: number };
+  alignment?: CadAlignment;
+};
+export type CadAlignment = {
+  documentId: string; versionNo: number; method: "local" | "epsg"; units: string; sourceSrid?: number;
+  cadPoints?: number[]; gridPoints?: number[]; layers: string[];
 };
 export type TraceMode = "edge" | "long-edge" | "perimeter";
 export type Anchor = { segment: number; point: Point; distance: number };

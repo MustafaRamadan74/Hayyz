@@ -77,6 +77,9 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const scope = saved?.request.scopeId ?? (grants.some(item => item.scopeId === scopeId) ? scopeId : grants[0]?.scopeId ?? "");
   const cadOwner = layerId + ":" + scope;
   const cad = cadOverlay?.owner === cadOwner ? cadOverlay : undefined;
+  const draftDetails = saved?.request.spatialDecision?.details;
+  const savedAlignment = draftDetails?.boundary?.cadAlignment ?? draftDetails?.command?.cadAlignment;
+  const sourceTicket = ticketId ?? saved?.request.ticketId ?? correction?.ticketId ?? undefined;
   const cadReady = Boolean(cad?.visible && !cad.raw && !cad.pick && cad.layers.some(item => item.paths.length));
   const isDraft = !saved || saved.request.status === "draft";
   const stale = (isDraft || saved?.request.status === "submitted") && saved?.request.items.some(item => item.stale);
@@ -309,14 +312,16 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     void run(async () => {
       const isBoundary = "boundary" in edit;
       const path = isBoundary ? "spatial/shared-drafts" : "spatial/drafts";
-      const ticketQuery = ticketId ? new URLSearchParams({ ticketId }) : null;
+      const ticketQuery = sourceTicket ? new URLSearchParams({ ticketId: sourceTicket }) : null;
       if (ticketQuery && cad?.source) {
         ticketQuery.set("sourceDocument",cad.source.documentId);
         ticketQuery.set("sourceVersion",String(cad.source.versionNo));
       }
-      const payload = { ...(isBoundary ? edit.boundary : edit.command), supersedesRequestId: correction?.requestId };
+      const payload = { ...(isBoundary ? edit.boundary : edit.command),
+        cadAlignment:cad?.alignment ?? savedAlignment, supersedesRequestId:correction?.requestId };
       const request = saved
-        ? await write<Draft>(path + "/" + saved.request.requestId, { ...edit, revision: saved.request.revision }, "PUT")
+        ? await write<Draft>(path + "/" + saved.request.requestId,
+          { ...(isBoundary ? { boundary:payload } : { command:payload }), revision:saved.request.revision },"PUT")
         : await write<Draft>(ticketQuery ? path + "?" + ticketQuery : path, payload);
       setSaved({ request, snapshot: current });
       setCorrection(undefined);
@@ -457,8 +462,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
               onChange={event => { setTolerance(event.target.value); setSnap(null); }} /></label>
           </div>
         </details>
-        <CadReference key={cadOwner + (ticketId ?? "")} owner={cadOwner} layer={layerId} scope={scope} onOverlay={setCadOverlay}
-          ticketId={ticketId}
+        <CadReference key={cadOwner + (sourceTicket ?? "")} owner={cadOwner} layer={layerId} scope={scope} onOverlay={setCadOverlay}
+          ticketId={sourceTicket} savedAlignment={savedAlignment}
           editing={Boolean(drawing || trace || stylePreview)} />
         <section className="editor-tool" aria-label={labels.editTools}>
           <h3>{labels[operation]}</h3>

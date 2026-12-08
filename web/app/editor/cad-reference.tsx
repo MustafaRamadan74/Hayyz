@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { sessionPost, sessionUpload } from "../lib/session-client";
 import { useOfficeRead } from "../office/data";
 import { usePreferences } from "../preferences";
-import { alignCad, drawingUnits, type CadDrawing, type CadLayer, type CadOverlay, type DrawingUnit } from "./cad";
+import { alignCad, drawingUnits, type CadAlignment, type CadDrawing, type CadLayer, type CadOverlay, type DrawingUnit } from "./cad";
 import { cadCopy } from "./cad-copy";
 import { editorCopy } from "./copy";
 import type { Point, SnapRules } from "./model";
@@ -20,9 +20,9 @@ function points(values: Controls): [Point, Point] | null {
   return [[Number(values[0]), Number(values[1])], [Number(values[2]), Number(values[3])]];
 }
 
-export default function CadReference({ owner, layer, scope, onOverlay, editing, ticketId }: {
+export default function CadReference({ owner, layer, scope, onOverlay, editing, ticketId, savedAlignment }: {
   owner: string; layer: string; scope: string; onOverlay: (overlay: CadOverlay | undefined) => void; editing: boolean;
-  ticketId?: string;
+  ticketId?: string; savedAlignment?: CadAlignment;
 }) {
   const { locale } = usePreferences();
   const labels = cadCopy(locale);
@@ -48,9 +48,16 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
   const ticket = useOfficeRead<{ sources: StoredSource[] }>(
     ticketId ? "tickets/" + ticketId : null);
   const stored = ticket.data?.sources.find(source => /\.(dxf|dwg)$/i.test(source.originalFilename));
+  const savedSource = ticket.data?.sources.find(source =>
+    source.documentId === savedAlignment?.documentId && source.versionNo === savedAlignment?.versionNo);
 
   const display = raw ? document?.layers ?? noLayers : aligned ?? noLayers;
   const layers = useMemo(() => display.filter(item => enabled.includes(item.name)), [display, enabled]);
+  const alignment = useMemo<CadAlignment | undefined>(() => {
+    if (!loadedSource || !aligned || enabled.length===0) return undefined;
+    return { documentId: loadedSource.documentId, versionNo: loadedSource.versionNo, method, units, layers: enabled,
+      ...(method === "epsg" ? { sourceSrid: Number(epsg) } : { cadPoints: cad.map(Number), gridPoints: grid.map(Number) }) };
+  }, [loadedSource,aligned,method,units,enabled,epsg,cad,grid]);
 
   useEffect(() => {
     function point([x, y]: Point) {
@@ -66,12 +73,12 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
       setAligned(undefined);
     }
     onOverlay(document ? { owner, layers, raw, visible: raw || visible, opacity: raw ? 1 : opacity / 100,
-      snap: raw ? "off" : snap, fit, pick: pick ? { point } : null, source: loadedSource } : undefined);
-  }, [owner, document, layers, raw, visible, opacity, snap, fit, pick, loadedSource, onOverlay]);
+      snap: raw ? "off" : snap, fit, pick: pick ? { point } : null, source: loadedSource, alignment } : undefined);
+  }, [owner, document, layers, raw, visible, opacity, snap, fit, pick, loadedSource, alignment, onOverlay]);
 
-  async function read(source: File | undefined, projected: boolean, version?: StoredSource) {
+  async function read(source: File | undefined, projected: boolean, version?: StoredSource, projection?: { epsg: string; units: string }) {
     if (version && ticketId) {
-      const query = projected ? "?" + new URLSearchParams({ sourceSrid: epsg, units }) : "";
+      const query = projected ? "?" + new URLSearchParams({ sourceSrid: projection?.epsg ?? epsg, units: projection?.units ?? units }) : "";
       const response = await sessionPost("tickets/" + ticketId + "/sources/" + version.documentId
         + "/versions/" + version.versionNo + "/cad-preview" + query);
       if (response.ok) return response.json() as Promise<CadDrawing>;
@@ -91,6 +98,46 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
     if (response.ok) return response.json() as Promise<CadDrawing>;
     const problem = await response.json().catch(() => null);
     throw new Error(problem?.title ?? labels.uploadError);
+  }
+
+  async function openSaved() {
+    if (!savedSource || !savedAlignment || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const loaded = await read(undefined,false,savedSource);
+      const storedCad = savedAlignment.cadPoints?.map(String) as Controls | undefined;
+      const storedGrid = savedAlignment.gridPoints?.map(String) as Controls | undefined;
+      let restored: CadLayer[];
+      if (savedAlignment.method === "epsg") {
+        restored = (await read(undefined,true,savedSource, {
+          epsg:String(savedAlignment.sourceSrid), units:savedAlignment.units,
+        })).layers;
+      } else {
+        const from = storedCad && points(storedCad), to = storedGrid && points(storedGrid);
+        if (!from || !to || !(savedAlignment.units in drawingUnits)) throw new Error(labels.coordinatesRequired);
+        const transformed = alignCad(loaded.layers,savedAlignment.units as DrawingUnit,from,to);
+        if (!Array.isArray(transformed)) throw new Error(labels.outOfRange);
+        restored = transformed;
+      }
+      setDocument(loaded);
+      setLoadedSource(savedSource);
+      setMethod(savedAlignment.method);
+      setUnits(savedAlignment.units);
+      setEpsg(savedAlignment.sourceSrid?.toString() ?? "");
+      setCad(storedCad ?? blank);
+      setGrid(storedGrid ?? blank);
+      setEnabled(savedAlignment.layers);
+      setAligned(restored);
+      setVisible(true);
+      setRaw(false);
+      setPick(undefined);
+      setFit(value=>value+1);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : labels.uploadError);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function upload() {
@@ -115,7 +162,7 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
   }
 
   async function align() {
-    if (!document || (!file && !stored) || busy) return;
+    if (!document || (!file && !loadedSource) || busy) return;
     setError("");
     if (!units) { setError(labels.sourceRequired); return; }
     if (method === "local") {
@@ -169,6 +216,8 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
           setFile(event.target.files?.[0]); setDocument(undefined); setAligned(undefined); setRaw(false); setPick(undefined); setError("");
         }} /></label>}
         <button className="ui-button secondary" type="button" disabled={!file && !stored} onClick={() => void upload()}>{labels.read}</button>
+        {savedSource && <button className="ui-button secondary" type="button" onClick={() => void openSaved()}>
+          {locale === "ar" ? "فتح المحاذاة المحفوظة" : "Open saved alignment"} <bdi>v{savedSource.versionNo}</bdi></button>}
       </div>
       <p className="editor-note">{labels.formats}</p>
       {document && <>

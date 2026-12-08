@@ -84,7 +84,7 @@ Use `--namespace` with the same permanent dataset name on each preview, review o
 
 `./scripts/Verify-Stage04.ps1` creates a disposable PostGIS database, runs the EF migrations and verifies Identity and publication against it. Add `-InstallDevelopment` to apply successful migrations to the local development database and run the browser regression suite.
 
-In pgAdmin, open `hayyiz → Schemas → auth → Tables → roles` for the four built-in roles. The `review` schema contains the request, item, base version and lineage tables. The `audit.events` table records attributed changes. Staff sign in through the web workspace and reviewers open scoped requests from the Review role.
+In pgAdmin, open `hayyiz → Schemas → auth → Tables → roles` for the six roles. The `review` schema contains the request, item, base version and lineage tables. The `audit.events` table records attributed changes. Staff sign in through the web workspace and reviewers open scoped requests from the Review role.
 
 ## Document, staging and chat storage
 
@@ -104,7 +104,7 @@ docker compose run --rm --no-deps provision-dev accounts reset clerk01
 
 Provisioning preserves existing passwords. The explicit reset writes a private `demo-reset-clerk01.txt` for that user. For local .NET commands, set `ACUD_ENVIRONMENT=Development`, configure `ACUD_SEED_CONNECTION` for `hayyiz_seed` and point `ACUD_DEMO_CREDENTIALS_DIR` to the protected directory. Then use `dotnet run --project src/ACUD.Seed -- accounts provision --if-missing` or `dotnet run --project src/ACUD.Seed -- seed --profile small`. The separate Compose preparation service is the only service given the migration credentials.
 
-The small bundle adds ten spatial features, including two parcels called MU 20 in separate scopes, reference PDFs and a JPEG, a sheet, review requests and a conversation. CSV, XLSX, polygon and point Shapefile ZIPs and DXF samples are in `src/ACUD.Seed/Samples`. The medium and stress profiles add 1,000 and 10,000 performance parcels respectively. Switching to a smaller profile keeps existing fixtures. In pgAdmin, use `demo.feature_keys`, `auth.scopes` and `gis.cp_parcel` to locate the synthetic data. Run `./scripts/Verify-Stage06.ps1` for isolated verification.
+The small bundle adds ten spatial features, including two parcels called MU 20 in separate scopes, reference PDFs and a JPEG, a sheet, review requests and a conversation. CSV, XLSX, polygon and point Shapefile ZIPs and DXF samples are in `src/ACUD.Seed/Samples`. The medium and stress profiles add 1,000 and 10,000 performance parcels respectively. The optional `city50` profile adds 25 parcels per scope with its own fixture keys. Switching to a smaller profile keeps existing fixtures. In pgAdmin, use `demo.feature_keys`, `auth.scopes` and `gis.cp_parcel` to locate the synthetic data. Run `./scripts/Verify-Operations.ps1` for isolated operational verification.
 
 ## Sessions and scoped API access
 
@@ -128,7 +128,7 @@ Stage a UTF-8 CSV or XLSX via multipart `POST /api/v1/sheets/staging` with a CSR
 
 Use `/api/v1/features/{featureId}/documents` to list the latest metadata for each document. Under that base, `GET /{documentId}/versions` lists the version history newest first, and `GET /{documentId}/versions/{version}` returns one version's metadata. Both collections accept `page` and `pageSize`. Add `/preview` or `/download` to the version URL for inline viewing or saving the original bytes.
 
-Send a multipart `POST` to the documents collection with `file`, `title` and an optional `documentDate` (ISO date). Send `file` and optional `documentDate` to `/{documentId}/versions` to append. Send the session's `X-CSRF-Token` and a non-empty UUID in `Idempotency-Key`. Reuse that key for an identical retry to receive the same version and metadata. Reusing a key with different inputs returns 409. The API checks the extension against the file signature and supports PDF, JPEG and PNG. The file ceiling is 25 MiB by default. The API environment can set a lower limit in bytes using `ACUD__AttachmentMaxBytes`.
+Send a multipart `POST` to the documents collection with `file`, `title`, and the optional `documentDate` (ISO date) and `reason` fields. Send `file` and the corresponding optional fields to `/{documentId}/versions` to append. Include `expectedVersion` when updating a document from the current version. Send the session's `X-CSRF-Token` and a non-empty UUID in `Idempotency-Key`. An identical retry returns the recorded version. A stale expected version or the same key with different inputs returns 409. The API accepts PDF, JPEG, PNG and bounded XLSX originals. The successful receipt identifies the work ticket and the current mirror status. The file ceiling is 25 MiB by default and `ACUD__AttachmentMaxBytes` configures a lower limit.
 
 Run `./scripts/Verify-Stage09.ps1 -InstallDevelopment` to check the document API with disposable data before updating the local stack.
 

@@ -15,6 +15,8 @@ public sealed record SpatialSnapRequest(Guid ScopeId, Guid ReferenceFeatureId, i
 public sealed record SpatialSnap(Guid ReferenceFeatureId, long ReferenceVersion, string Mode, SpatialPoint Source,
     SpatialPoint? Target, double DistanceMetres, double ToleranceMetres);
 public sealed record SpatialSnapLayer(string LayerId, string Mode);
+public sealed record CadAlignmentSnapshot(Guid DocumentId,int VersionNo,string Method,string Units,int? SourceSrid,
+    double[]? CadPoints,double[]? GridPoints,string[]? Layers);
 public sealed record SpatialLayerSnapRequest(Guid ScopeId, int Srid, double X, double Y, double ToleranceMetres,
     SpatialSnapLayer[]? Layers);
 
@@ -23,9 +25,10 @@ public sealed record SpatialCommand(
     string? GeometryWkt, string? ToolWkt, int? Part, string? PathToReplace, double? ToleranceMetres,
     double? DeltaX, double? DeltaY, double? AngleDegrees, double? PivotX, double? PivotY, SpatialVertexEdit? Vertex,
     string? CoverageWkt, JsonElement? Attributes, JsonElement[]? ResultAttributes, Guid[][]? ResultSheetRowIds,
-    Guid? SupersedesRequestId, string? BasisWkt = null);
+    Guid? SupersedesRequestId, string? BasisWkt = null, CadAlignmentSnapshot? CadAlignment = null);
 
-public sealed record SharedBoundaryCommand(SpatialCommand[]? Commands, bool Confirmed, Guid? SupersedesRequestId = null);
+public sealed record SharedBoundaryCommand(SpatialCommand[]? Commands, bool Confirmed, Guid? SupersedesRequestId = null,
+    CadAlignmentSnapshot? CadAlignment = null);
 public sealed record SpatialDraftRevision(int Revision, SpatialCommand Command);
 public sealed record SharedBoundaryRevision(int Revision, SharedBoundaryCommand Boundary);
 
@@ -55,7 +58,10 @@ public sealed class SpatialEditing(ACUDDbContext db, ReviewWorkflow review)
         Guid? requestId = null, int revision = 0, Guid? ticketId = null, Guid? sourceDocument = null,
         int? sourceVersion = null)
     {
+        ValidateAlignment(command.CadAlignment,sourceDocument,sourceVersion);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        await RequireAlignmentSourceAsync(command.CadAlignment,requestId,ticketId,sourceDocument,sourceVersion,token);
+        await RequireCorrectionTicketAsync(command.SupersedesRequestId,ticketId,token);
         var plan = await BuildAsync(command, actor, token);
         var preview = plan.Preview;
         if (!preview.CanCreateDraft)
@@ -95,8 +101,11 @@ public sealed class SpatialEditing(ACUDDbContext db, ReviewWorkflow review)
         Guid? requestId = null, int revision = 0, Guid? ticketId = null, Guid? sourceDocument = null,
         int? sourceVersion = null)
     {
+        ValidateAlignment(boundary.CadAlignment,sourceDocument,sourceVersion);
         if (!boundary.Confirmed) throw Invalid("Confirm that both neighbors belong in the same request.");
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        await RequireAlignmentSourceAsync(boundary.CadAlignment,requestId,ticketId,sourceDocument,sourceVersion,token);
+        await RequireCorrectionTicketAsync(boundary.SupersedesRequestId,ticketId,token);
         var plan = await BuildBoundaryAsync(boundary, actor, token);
         var preview = plan.Preview;
         var evidence = JsonSerializer.SerializeToElement(new { boundary, preview.SourceAreas,
@@ -108,6 +117,61 @@ public sealed class SpatialEditing(ACUDDbContext db, ReviewWorkflow review)
             await LinkTicketAsync(ticket, id, actor, sourceDocument, sourceVersion, token);
         await transaction.CommitAsync(token);
         return id;
+    }
+
+    private static void ValidateAlignment(CadAlignmentSnapshot? alignment,Guid? document,int? version)
+    {
+        if (alignment is null) return;
+        if (alignment.DocumentId==Guid.Empty || alignment.VersionNo<1
+            || (document.HasValue && document.Value!=alignment.DocumentId)
+            || (version.HasValue && version.Value!=alignment.VersionNo)
+            || alignment.Units is not ("m" or "mm" or "cm" or "ft" or "in" or "deg")
+            || alignment.Layers is not { Length: >0 and <=500 }
+            || alignment.Layers.Any(name=>string.IsNullOrWhiteSpace(name) || name.Length>256))
+            throw Invalid("The saved CAD alignment must identify the selected source, units and visible layers.");
+        if (alignment.Method=="epsg" && alignment.SourceSrid is >=1 and <=999999) return;
+        if (alignment.Method=="local" && PointsValid(alignment.CadPoints) && PointsValid(alignment.GridPoints)) return;
+        throw Invalid("Supply projected CRS settings or two pairs of CAD and grid coordinates.");
+    }
+
+    private static bool PointsValid(double[]? points) =>
+        points is { Length:4 } && points.All(point=>double.IsFinite(point) && Math.Abs(point)<=1e10);
+
+    private async Task RequireAlignmentSourceAsync(CadAlignmentSnapshot? alignment,Guid? draft,Guid? ticket,
+        Guid? document,int? version,CancellationToken token)
+    {
+        if (alignment is null) return;
+        if (draft is Guid request)
+        {
+            if (await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS (SELECT FROM operations.proposal_sources s
+                        JOIN docs.document_versions v USING (document_id,version_no)
+                        WHERE s.request_id={request} AND s.document_id={alignment.DocumentId}
+                            AND s.version_no={alignment.VersionNo}
+                            AND v.content_type IN ('image/vnd.dxf','image/vnd.dwg')
+                            AND operations.version_available(s.document_id,s.version_no)) AS "Value"
+                    """).SingleAsync(token)) return;
+        }
+        else if (ticket.HasValue && document==alignment.DocumentId && version==alignment.VersionNo
+            && await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS (SELECT FROM operations.ticket_sources s
+                    JOIN docs.document_versions v USING (document_id,version_no)
+                    WHERE s.ticket_id={ticket} AND s.document_id={alignment.DocumentId}
+                        AND s.version_no={alignment.VersionNo}
+                        AND v.content_type IN ('image/vnd.dxf','image/vnd.dwg')
+                        AND operations.version_available(s.document_id,s.version_no)) AS "Value"
+                """).SingleAsync(token)) return;
+        throw Invalid("The saved alignment must refer to the CAD version linked to this draft.");
+    }
+
+    private async Task RequireCorrectionTicketAsync(Guid? supersedes,Guid? ticket,CancellationToken token)
+    {
+        if (supersedes is not Guid previous) return;
+        var linked = await db.Database.SqlQuery<Guid?>($"""
+            SELECT ticket_id AS "Value" FROM operations.ticket_proposals WHERE request_id={previous}
+            """).SingleOrDefaultAsync(token);
+        if (linked.HasValue && linked!=ticket)
+            throw new ReviewWorkflowException(ReviewFailure.Conflict,"Open the original ticket to correct its linked proposal.");
     }
 
     private async Task LinkTicketAsync(Guid ticket, Guid draft, Guid actor, Guid? sourceDocument, int? sourceVersion,

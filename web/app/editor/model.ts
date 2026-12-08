@@ -4,6 +4,7 @@ import WKT from "ol/format/WKT";
 import type { FeatureDetails } from "../office/types";
 import type { ParcelGeometry, Profile } from "../lib/workspace";
 import type { ReviewRecord, ReviewSummary } from "../review/model";
+import type { CadAlignment } from "./cad";
 export { managedFields } from "../lib/workspace";
 export { sessionWrite as write } from "../lib/session-client";
 
@@ -23,11 +24,12 @@ export type Command = {
   toleranceMetres?: number; deltaX?: number; deltaY?: number; angleDegrees?: number; pivotX?: number;
   pivotY?: number; attributes?: Values; resultAttributes?: Values[];
   supersedesRequestId?: string;
+  cadAlignment?: CadAlignment;
   vertex?: { part: number; ring: number; index: number; action: string; x?: number; y?: number;
     snapTo?: { referenceFeatureId: string; expectedVersion: number; mode: SnapMode; toleranceMetres: number } };
 };
 
-export type Boundary = { commands: [Command, Command]; confirmed: boolean; supersedesRequestId?: string };
+export type Boundary = { commands: [Command, Command]; confirmed: boolean; supersedesRequestId?: string; cadAlignment?: CadAlignment };
 export type Edit = { command: Command } | { boundary: Boundary };
 type Shape = {
   featureId: string | null; suggestedBusinessId?: string | null; geometryWkt: string | null;

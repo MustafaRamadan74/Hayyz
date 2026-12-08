@@ -157,10 +157,22 @@ cad_plan = {"layerId": "cp_parcel", "scopeId": scope, "srid": 22992, "operation"
             "attributes": {"project_name": "Linked CAD proposal"}}
 cad_draft_path = f"/spatial/drafts?ticketId={cad_ticket}&sourceDocument={drawing['documentId']}&sourceVersion="
 json_request(editor, cad_draft_path + "1", 409, cad_plan)
+alignment = {"documentId": drawing["documentId"], "versionNo": 2, "method": "local", "units": "m",
+             "cadPoints": [650000,750000,650060,750000], "gridPoints": [650000,750000,650060,750000],
+             "layers": ["DEMO_BOUNDARY"]}
+cad_plan["cadAlignment"] = alignment
 cad_draft = json_request(editor, cad_draft_path + "2", 201, cad_plan)
 assert cad_draft["ticketId"] == cad_ticket
 cad_evidence = editor.get(reviews + "/" + cad_draft["requestId"] + "/evidence")
 assert cad_evidence["officialSources"][0]["versionNo"] == 2
+loaded_again = Session("editor01").get(reviews + "/" + cad_draft["requestId"])
+assert loaded_again["spatialDecision"]["details"]["command"]["cadAlignment"]["gridPoints"] == alignment["gridPoints"]
+if os.environ.get("ACUD_TEST_STORED_CAD") == "1":
+    preview_path = f"/tickets/{cad_ticket}/sources/{drawing['documentId']}/versions/2/cad-preview"
+    preview = json_request(editor,preview_path,200,{})
+    assert preview["format"]=="ASCII DXF" and any(layer["name"]=="DEMO_BOUNDARY" for layer in preview["layers"])
+    board.post(preview_path,{},404)
+    print("Decoded the pinned, stored CAD version through the local GDAL service.")
 item = {"featureId": feature, "layerId": "cp_parcel", "baseVersion": card["version"], "operation": "update",
         "attributes": {"project_name": "Initial saved operation"}}
 draft = json_request(editor, reviews, 201, {"scopeId": scope, "items": [item]})
