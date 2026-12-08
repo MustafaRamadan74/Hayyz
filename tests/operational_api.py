@@ -34,7 +34,8 @@ class Session:
             response = error
         with response:
             payload = response.read()
-            assert response.status == status, (path, status, response.status, payload[:500])
+            assert response.status in (status if isinstance(status, tuple) else (status,)), (
+                path, status, response.status, payload[:500])
             return payload
 
     def get(self, path):
@@ -216,3 +217,87 @@ assert ambiguous["status"] == "ChooseParcel" and len(ambiguous["matches"]) == 2
 isolated = json_request(editor, "/assistant/ask", 200, {"parcel": "MU20", "question": "What is the allocation?"})
 assert isolated["status"] == "NeedsConfiguration" and isolated["sources"][0]["featureId"] == feature
 print("Saved undo and redo, version conflict, removal gates and restore, layout publication, and scoped evidence passed.")
+
+# Mirror conflict is simulated on the verifier's own destination. The worker must never replace it.
+marker.rename(backup)
+try:
+    conflict_upload = clerk.upload(document_path, "allocation.xlsx", workbook, {
+        "title": "Mirror conflict fixture", "reason": "Verify that a conflicting file is retained"
+    })
+    conflict_ticket = conflict_upload["ticketId"]
+    relative = clerk.get("/tickets/" + conflict_ticket)["sources"][0]["relativePath"]
+    conflicting_path = (share / relative).resolve()
+    assert conflicting_path.is_relative_to(share.resolve())
+    conflicting_path.parent.mkdir(parents=True, exist_ok=True)
+    conflicting_path.write_bytes(b"Intentionally distinct test content")
+finally:
+    backup.rename(marker)
+deadline = monotonic() + 20
+while clerk.get("/tickets/" + conflict_ticket)["sources"][0]["mirrorStatus"] != "Conflict":
+    assert monotonic() < deadline
+    sleep(0.4)
+assert conflicting_path.read_bytes() == b"Intentionally distinct test content"
+assert any(row["ticketId"]==conflict_ticket and row["status"]=="Conflict" for row in admin.get("/storage/copy-issues"))
+
+versions = document_path + "/" + conflict_upload["documentId"] + "/versions"
+concurrent_fields = {"expectedVersion": 1, "reason": "Concurrent version fixture"}
+clerk_again = Session("clerk01")
+
+def racing_upload(client, filename):
+    return client.upload(versions, filename, workbook, concurrent_fields, status=(201,409))
+
+with ThreadPoolExecutor(max_workers=2) as pool:
+    futures = [pool.submit(racing_upload,clerk,"first.xlsx"),pool.submit(racing_upload,clerk_again,"second.xlsx")]
+    outcomes = [future.result() for future in futures]
+assert [result.get("versionNo") for result in outcomes].count(2) == 1
+assert [result.get("status") for result in outcomes].count(409) == 1
+assert metadata["documentId"] != conflict_upload["documentId"]
+
+cad_path = "/tickets/" + cad_ticket
+notice = next(row for row in Session("editor02").get("/work/notifications") if row["ticketId"]==cad_ticket)
+assert notice["readAt"] is None
+other_editor.post(f"/work/notifications/{notice['eventId']}/read",{},204)
+assert next(row for row in other_editor.get("/work/notifications") if row["eventId"]==notice["eventId"])["readAt"]
+editor.post(cad_path + "/discussion",{"body":"Confirm the drawing boundary","clarification":True},204)
+assert any(row["action"]=="ClarificationRequested" for row in planning.get(cad_path)["events"])
+assert not any(row["action"]=="ClarificationRequested" for row in other_editor.get(cad_path)["events"])
+
+queue_row = next(row for row in admin.get("/tickets/assignment-queue") if row["ticketId"]==cad_ticket)
+other_id = next(person["id"] for person in queue_row["eligibleEditors"] if person["name"]=="editor02")
+assert not other_editor.get("/tickets/assignment-queue")
+admin.post(cad_path + "/assignment",{"revision":queue_row["revision"],"editorId":other_id,
+                                    "reason":"Transfer CAD to another scoped editor"},204)
+assert other_editor.get(cad_path)["ticket"]["assignedTo"]=="editor02"
+transferred = json_request(other_editor,cad_draft_path + "2",201,cad_plan)
+assert transferred["ticketId"]==cad_ticket and transferred["requestId"]!=cad_draft["requestId"]
+admin.request(f"/admin/grants/{other_id}/cp_parcel/{scope}/ClaimTask",204,"DELETE",
+              headers={"X-CSRF-Token":admin.csrf})
+assert planning.get(cad_path)["ticket"]["assignedTo"] is None
+assert any(row["action"]=="TaskReleased" for row in planning.get(cad_path)["events"])
+editor_id = editor.get("/me")["id"]
+admin.request(f"/admin/grants/{editor_id}/cp_parcel/{scope}/ClaimTask",204,"DELETE",
+              headers={"X-CSRF-Token":admin.csrf})
+assert next(row for row in admin.get("/tickets/assignment-queue") if row["ticketId"]==cad_ticket)["eligibleEditors"]==[]
+print("Preserved a conflicting mirror, serialized concurrent expected-version updates, and verified offline work notifications,")
+print("scoped discussion, administrative transfer, grant-based requeue and empty-team escalation.")
+
+document_request = f"/document-removals/documents/{metadata['documentId']}"
+removal = json_request(clerk,document_request,201,{"versionNo":1,"expectedVersion":1,"reason":"Archive this verified workbook"})
+removal_path = "/document-removals/" + removal["removalId"]
+assert clerk.request(route + "/download",200)==workbook
+board.post(document_request,{"versionNo":1,"expectedVersion":1,"reason":"Outside upload rights"},404)
+clerk.post(removal_path + "/decision",{"approve":True,"reason":"Cannot decide the same request"},404)
+admin.post(removal_path + "/decision",{"approve":True,"reason":"Authorize the workbook archive"},204)
+clerk.request(route + "/download",404)
+board.request(document_path + f"/{metadata['documentId']}/versions/1/download",404)
+row = next(item for item in admin.get("/document-removals/queue") if item["removalId"]==removal["removalId"])
+assert row["externalStatus"]=="RestrictionPending"
+admin.post(removal_path + "/restore",{"reason":"Restore the unchanged workbook"},204)
+assert clerk.request(route + "/download",200)==workbook
+
+cad_request = f"/document-removals/documents/{drawing['documentId']}"
+alternate = json_request(planning,cad_request,201,{"versionNo":1,"expectedVersion":2,"reason":"Remove the older CAD version"})
+admin.post("/document-removals/" + alternate["removalId"] + "/decision",{"approve":True,"reason":"Archive one CAD version"},204)
+planning.request(stored,404)
+assert planning.get(cad_path)["sources"][0]["versionNo"]==2
+print("Document and CAD archives required a separate administrator; restored originals retained their bytes.")

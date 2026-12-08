@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePreferences } from "../preferences";
 import { Icon } from "../icons";
 import { textDirection } from "../lib/workspace";
-import { sessionUpload } from "../lib/session-client";
+import { sessionPost, sessionUpload } from "../lib/session-client";
 import { chooseDirectory, saveTicketVersion, useDirectoryPickerSupport } from "../lib/local-copy";
 import { officeCopy, type OfficeCopy } from "./copy";
 import { useOfficeRead } from "./data";
@@ -98,8 +98,9 @@ function UploadDialog({ path, previous, close, saved }: {
   </OfficeDialog>;
 }
 
-function VersionList({ featureId, document, open, labels }: {
+function VersionList({ featureId, document, open, labels, requestRemoval }: {
   featureId: string; document: DocumentVersion; open: (version: DocumentVersion) => void; labels: OfficeCopy;
+  requestRemoval?: (version: DocumentVersion) => void;
 }) {
   const [page, setPage] = useState(1);
   const { locale } = usePreferences();
@@ -123,6 +124,8 @@ function VersionList({ featureId, document, open, labels }: {
             {version.ticketId && <Link className="ui-button secondary" href={"/workspace/work?ticket=" + version.ticketId}>
               {locale === "ar" ? "تذكرة العمل" : "Work ticket"}</Link>}
             <a href={path + "/download"} className="ui-button secondary" download><Icon name="download" />{labels.download}</a>
+            {requestRemoval && <button className="ui-button secondary" type="button" onClick={() => requestRemoval(version)}>
+              {locale === "ar" ? "طلب إزالة الإصدار" : "Request version removal"}</button>}
           </div>
         </li>;
       })}
@@ -139,6 +142,7 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
   const [preview, setPreview] = useState<DocumentVersion | null>(null);
   const [upload, setUpload] = useState<{ previous: DocumentVersion | null } | null>(null);
   const [receipt, setReceipt] = useState<DocumentVersion | null>(null);
+  const [removalNotice, setRemovalNotice] = useState("");
   const [device, setDevice] = useState<"verified" | "unavailable" | "conflict" | null>(null);
   const docs = useOfficeRead<DocumentVersion[]>(filesPath(featureId) + "?page=" + page);
   const id = useId();
@@ -154,12 +158,26 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
     docs.retry();
   }
 
+  async function requestRemoval(document: DocumentVersion, versionNo?: number) {
+    const reason = window.prompt(locale === "ar" ? "سبب طلب الإزالة" : "Removal request reason")?.trim();
+    if (!reason) return;
+    try {
+      const response = await sessionPost("document-removals/documents/" + document.documentId,
+        { versionNo, expectedVersion: document.versionNo, reason });
+      if (!response.ok) throw new Error();
+      setRemovalNotice(locale === "ar" ? "اتسجّل طلب الإزالة للمراجعة." : "Removal request saved for review.");
+    } catch {
+      setRemovalNotice(locale === "ar" ? "تعذّر تقديم الطلب. راجع الإصدار والصلاحية." : "Could not submit the request. Check the version and access grant.");
+    }
+  }
+
   return <section className="office-documents">
     {canUpload && <div className="office-actions">
       <button type="button" className="ui-button primary" onClick={() => setUpload({ previous: null })}>
         <Icon name="upload" />{labels.uploadDocument}</button>
     </div>}
     {receipt && <p className="office-confirm" role="status">{labels.uploadDone} {labels.version} <bdi dir="ltr">{receipt.versionNo}</bdi></p>}
+    {removalNotice && <p role="status">{removalNotice}</p>}
     {device && <p role="status">{device === "verified"
       ? (locale === "ar" ? "اتحفظت نسخة الجهاز وتم التحقق منها." : "Device copy saved and verified.")
       : device === "conflict"
@@ -190,10 +208,13 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
                 onClick={() => setExpanded(expanded === doc.documentId ? null : doc.documentId)}>{labels.versions}</button>
               {canUpload && <button className="ui-button secondary" type="button"
                 onClick={() => setUpload({ previous: doc })}>{labels.addVersion}</button>}
+              {canUpload && <button className="ui-button secondary" type="button" onClick={() => void requestRemoval(doc)}>
+                {locale === "ar" ? "طلب إزالة المستند" : "Request document removal"}</button>}
             </div>
           </div>
           <div id={id + doc.documentId} hidden={expanded !== doc.documentId}>
-            {expanded === doc.documentId && <VersionList featureId={featureId} document={doc} labels={labels} open={setPreview} />}
+            {expanded === doc.documentId && <VersionList featureId={featureId} document={doc} labels={labels} open={setPreview}
+              requestRemoval={canUpload ? version => void requestRemoval(doc,version.versionNo) : undefined} />}
           </div>
         </li>)}
       </ul>

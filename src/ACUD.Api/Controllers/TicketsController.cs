@@ -11,6 +11,9 @@ public sealed record SubmitDocumentOnly([Range(1, int.MaxValue)] int Revision, G
     [Range(1, int.MaxValue)] int VersionNo, [Required, StringLength(4000)] string Reason);
 public sealed record DecideDocumentOnly([Range(1, int.MaxValue)] int Revision, [Required] bool? Approve,
     [StringLength(4000)] string? Reason);
+public sealed record AssignTicketInput([Range(1,int.MaxValue)] int Revision,Guid? EditorId,
+    [Required,StringLength(4000)] string Reason);
+public sealed record DiscussTicketInput([Required,StringLength(4000)] string Body,bool Clarification);
 
 [ApiController]
 [Route("api/v1/tickets")]
@@ -22,6 +25,29 @@ public sealed class TicketsController(TicketWork work, WorkSignals signals) : Co
     [HttpGet]
     public Task<List<TicketSummary>> List([FromQuery, Range(1, 10_000)] int page = 1,
         CancellationToken token = default) => work.ListAsync(Actor, null, page, token);
+
+    [HttpGet("assignment-queue")]
+    public Task<List<AssignmentSummary>> AssignmentQueue([FromQuery, Range(1,10_000)] int page = 1,
+        CancellationToken token = default) => work.AssignmentQueueAsync(Actor,page,token);
+
+    [HttpPost("{ticketId:guid}/assignment")]
+    public async Task<IActionResult> Assign(Guid ticketId, AssignTicketInput input, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(input.Reason)) return BadRequest();
+        if (!await work.AssignAsync(ticketId,Actor,input.Revision,input.EditorId,input.Reason.Trim(),token))
+            return Problem(statusCode:409,title:"The assignment is unavailable. Check the revision and eligible editors.");
+        await signals.ChangedAsync(ticketId);
+        return NoContent();
+    }
+
+    [HttpPost("{ticketId:guid}/discussion")]
+    public async Task<IActionResult> Discuss(Guid ticketId,DiscussTicketInput input,CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(input.Body)) return BadRequest();
+        if (!await work.DiscussAsync(ticketId,Actor,input.Clarification,input.Body.Trim(),token)) return NotFound();
+        await signals.ChangedAsync(ticketId);
+        return NoContent();
+    }
 
     [HttpGet("{ticketId:guid}", Name = nameof(Ticket))]
     public async Task<IActionResult> Ticket(Guid ticketId, CancellationToken token)

@@ -14,7 +14,7 @@ import { chooseDirectory, saveLocalCopy, useDirectoryPickerSupport } from "./lib
 type Ticket = {
   ticketId: string; ticketNumber: number; title: string; status: string; createdBy: string;
   assignedTo: string | null; canClaim: boolean; canSubmitDocument: boolean; canDecideDocument: boolean;
-  proposalId: string | null; revision: number;
+  proposalId: string | null; revision: number; canDiscuss: boolean; proposalSourceIsCurrent: boolean;
 };
 type Source = {
   documentId: string; versionNo: number; originalFilename: string; uploadedBy: string; uploadedAt: string;
@@ -40,6 +40,7 @@ export default function WorkTickets({ profile, selected, catalog }: {
   const [busy, setBusy] = useState(false);
   const [previous, setPrevious] = useState<Source | null>(null);
   const [decisionReason, setDecisionReason] = useState("");
+  const [discussion, setDiscussion] = useState("");
   const [intakeGrant, setIntakeGrant] = useState(0);
   const [area, setArea] = useState("");
   const [parcels, setParcels] = useState("");
@@ -78,9 +79,12 @@ export default function WorkTickets({ profile, selected, catalog }: {
       Conflict: "Conflict", Missing: "Missing", Changed: "Changed" };
   const events: Record<string, string> = ar
     ? { SourceUploaded: "رفع مصدر", TaskClaimed: "استلام مهمة", ProposalSaved: "حفظ مقترح",
-      Submitted: "إرسال للمراجعة", Approved: "اعتماد", Returned: "إعادة للتصحيح" }
+      Submitted: "إرسال للمراجعة", Approved: "اعتماد", Returned: "إعادة للتصحيح", TaskReleased: "إعادة المهمة للطابور",
+      TaskReassigned: "إعادة إسناد", Commented: "تعليق", ClarificationRequested: "مطلوب استيضاح" }
     : { SourceUploaded: "Source uploaded", TaskClaimed: "Task claimed", ProposalSaved: "Proposal saved",
-      Submitted: "Submitted for review", Approved: "Approved", Returned: "Returned for correction" };
+      Submitted: "Submitted for review", Approved: "Approved", Returned: "Returned for correction",
+      TaskReleased: "Task returned to queue", TaskReassigned: "Task reassigned", Commented: "Commented",
+      ClarificationRequested: "Clarification requested" };
 
   const sourcePath = (ticket: string, source: Source) =>
     "/api/v1/tickets/" + ticket + "/sources/" + source.documentId + "/versions/" + source.versionNo;
@@ -119,6 +123,35 @@ export default function WorkTickets({ profile, selected, catalog }: {
     try {
       if ((await sessionPost("work/notifications/" + id + "/read")).ok) notifications.retry();
     } catch { /* An unread notification remains available. */ }
+  }
+
+  async function postDiscussion(ticketId: string, clarification: boolean) {
+    if (busy || !discussion.trim()) return;
+    setBusy(true);
+    try {
+      const result = await sessionPost("tickets/" + ticketId + "/discussion", { body: discussion, clarification });
+      if (!result.ok) throw new Error();
+      setDiscussion("");
+      detail.retry();
+    } catch {
+      setNotice(ar ? "تعذّر حفظ التعليق." : "Could not save the discussion.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestCadRemoval(source: Source, latest: number) {
+    const reason = window.prompt(ar ? "سبب طلب إزالة مصدر CAD" : "CAD removal request reason")?.trim();
+    if (!reason) return;
+    try {
+      const result = await sessionPost("document-removals/documents/" + source.documentId, {
+        versionNo: source.versionNo, expectedVersion: latest, reason,
+      });
+      setNotice(result.ok ? (ar ? "اتسجّل طلب الإزالة." : "Removal request saved.")
+        : (ar ? "تعذّر تقديم طلب الإزالة." : "Could not submit the removal request."));
+    } catch {
+      setNotice(ar ? "تعذّر تقديم طلب الإزالة." : "Could not submit the removal request.");
+    }
   }
 
   async function pick() {
@@ -302,8 +335,12 @@ export default function WorkTickets({ profile, selected, catalog }: {
         onClick={() => void claim(detail.data!.ticket.ticketId)}>{ar ? "استلام المهمة" : "Claim task"}</button>}
       {profile.roles.includes("GIS Editor") && detail.data.ticket.assignedTo === profile.userName
         && <Link className="ui-button secondary" href={"/workspace/editor?ticket=" + detail.data.ticket.ticketId
-          + (detail.data.ticket.proposalId && detail.data.ticket.status !== "Returned" ? "&draft=" + detail.data.ticket.proposalId : "")}>
+          + (detail.data.ticket.proposalId && detail.data.ticket.status !== "Returned" && detail.data.ticket.proposalSourceIsCurrent
+            ? "&draft=" + detail.data.ticket.proposalId : "")}>
           {ar ? "فتح في محرر GIS" : "Open in GIS editor"}</Link>}
+      {!detail.data.ticket.proposalSourceIsCurrent && <p role="status">
+        {ar ? "فيه إصدار أحدث للمصدر. افتحه واعمل مسودة مرتبطة به." : "A newer source is available. Open it and create a linked draft."}
+      </p>}
       {profile.roles.includes("GIS Reviewer") && detail.data.ticket.proposalId
         && <Link className="ui-button secondary" href={"/workspace/review?request=" + detail.data.ticket.proposalId}>
           {ar ? "مراجعة مقترح GIS" : "Review GIS proposal"}</Link>}
@@ -340,6 +377,10 @@ export default function WorkTickets({ profile, selected, catalog }: {
             {i === 0 && grants.length > 0 && /\.(dxf|dwg)$/i.test(source.originalFilename)
               && <button className="ui-button secondary" type="button" onClick={() => { setPrevious(source); key.current = null; }}>
                 {ar ? "رفع إصدار جديد" : "Upload next version"}</button>}
+            {grants.length > 0 && source.uploadedBy === profile.userName && /\.(dxf|dwg)$/i.test(source.originalFilename)
+              && <button className="ui-button secondary" type="button" onClick={() => void requestCadRemoval(source,
+                Math.max(...detail.data!.sources.filter(item => item.documentId === source.documentId).map(item => item.versionNo)))}>
+                {ar ? "طلب إزالة مصدر CAD" : "Request CAD removal"}</button>}
           </div>
         </li>;
       })}</ul>
@@ -347,6 +388,15 @@ export default function WorkTickets({ profile, selected, catalog }: {
         {events[event.action] ?? event.action} · <bdi>{event.actorName}</bdi> · {new Date(event.happenedAt).toLocaleString(locale)}
         {event.reason && <p dir="auto">{event.reason}</p>}
       </li>)}</ul>
+      {detail.data.ticket.canDiscuss && <fieldset>
+        <label>{ar ? "رسالة داخل التذكرة" : "Ticket discussion"}
+          <textarea value={discussion} onChange={event => setDiscussion(event.target.value)} maxLength={4000} />
+        </label>
+        <button type="button" className="ui-button secondary" disabled={busy || !discussion.trim()}
+          onClick={() => void postDiscussion(detail.data!.ticket.ticketId,false)}>{ar ? "إضافة تعليق" : "Add comment"}</button>
+        <button type="button" className="ui-button secondary" disabled={busy || !discussion.trim()}
+          onClick={() => void postDiscussion(detail.data!.ticket.ticketId,true)}>{ar ? "طلب استيضاح" : "Request clarification"}</button>
+      </fieldset>}
     </section>}
   </div>;
 }

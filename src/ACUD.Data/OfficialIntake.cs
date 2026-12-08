@@ -124,6 +124,10 @@ public sealed class OfficialIntake(ACUDDbContext database, DocumentStore documen
 
     private async Task RequireAppendAsync(IntakeContext context, Guid document, Guid actor, CancellationToken token)
     {
+        if (!await database.Database.SqlQuery<bool>($"""
+                SELECT operations.allow_document_append({document}) AS "Value"
+                """).SingleAsync(token))
+            throw new KeyNotFoundException();
         if (context.FeatureId is Guid feature)
         {
             if (!await documents.HasFeatureDocumentAsync(feature, document, token))
@@ -151,7 +155,8 @@ public sealed class OfficialIntake(ACUDDbContext database, DocumentStore documen
             FROM docs.document_versions v
             LEFT JOIN operations.ticket_sources s USING (document_id,version_no)
             LEFT JOIN docs.share_copies c USING (document_id,version_no)
-            WHERE v.document_id={document} AND v.version_no={version} AND (
+            WHERE v.document_id={document} AND v.version_no={version}
+                AND operations.version_available(v.document_id,v.version_no) AND (
                 (s.ticket_id IS NOT NULL AND operations.can_open(s.ticket_id,{actor}))
                 OR (s.ticket_id IS NULL AND EXISTS (
                     SELECT FROM docs.feature_documents link JOIN gis.feature_registry f USING (feature_id)

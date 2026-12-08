@@ -12,6 +12,8 @@ import WorkTickets from "../../work-tickets";
 import ParcelTools from "../../parcel-tools";
 import RemovalQueue from "../../removal-queue";
 import StorageWorkbench from "../../storage-workbench";
+import TaskAssignment from "../../task-assignment";
+import DocumentRemovals from "../../document-removals";
 import { UUID } from "../../review/model";
 import type { Layer, LayerExtent, WorkspaceMapCatalog } from "../../office/types";
 
@@ -40,8 +42,8 @@ export default async function RoleWorkspace({ params, searchParams }: {
       redirect("/workspace");
     return <WorkspaceShell roles={roles} profile={profile}>
       {requested === "tools" ? <ParcelTools profile={profile} /> : <>
-        {canRemove && <RemovalQueue />}
-        {canManageStorage && <StorageWorkbench />}
+        {canRemove && <><RemovalQueue /><DocumentRemovals /></>}
+        {canManageStorage && <><TaskAssignment /><StorageWorkbench /></>}
       </>}
     </WorkspaceShell>;
   }

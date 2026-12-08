@@ -47,6 +47,7 @@ public sealed class LegacyBackfill(ACUDDbContext database, IntakeStorage storage
         JOIN auth.users u ON u."Id"=v.uploaded_by
         JOIN docs.mirror_roots r ON r.root_id={rootId} AND r.enabled
         WHERE NOT f.archived
+            AND operations.version_available(v.document_id,v.version_no)
             AND NOT EXISTS (SELECT FROM operations.ticket_sources s WHERE s.document_id=v.document_id AND s.version_no=v.version_no)
             AND NOT EXISTS (SELECT FROM docs.share_copies copy WHERE copy.document_id=v.document_id AND copy.version_no=v.version_no)
             AND EXISTS (SELECT FROM auth.feature_scopes s WHERE s.feature_id=f.feature_id)

@@ -14,6 +14,8 @@
     <EmbeddedResource Include="Schema/operational-decisions.sql" />
     <EmbeddedResource Include="Schema/draft-history.sql" />
     <EmbeddedResource Include="Schema/governed-removal.sql" />
+    <EmbeddedResource Include="Schema/work-assignment.sql" />
+    <EmbeddedResource Include="Schema/document-removal.sql" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.0" />
     <ProjectReference Include="../ACUD.Application/ACUD.Application.csproj" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL.NetTopologySuite" Version="11.0.0" />

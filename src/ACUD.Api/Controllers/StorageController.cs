@@ -78,6 +78,7 @@ public sealed class StorageController(ACUDDbContext database, IntakeStorage stor
             UPDATE docs.share_copies SET status='Pending',attempts=0,next_attempt_at=clock_timestamp(),
                 lease_token=NULL,lease_until=NULL,last_error=NULL
             WHERE document_id={documentId} AND version_no={version} AND root_id={input.RootId}
+                AND operations.version_available(document_id,version_no)
                 AND status IN ('Retrying','NeedsAttention','Missing','Changed','Conflict')
                 AND (lease_until IS NULL OR lease_until<clock_timestamp())
             """,token);

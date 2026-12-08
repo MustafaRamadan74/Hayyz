@@ -25,7 +25,7 @@ Run `./scripts/Verify-Operations.ps1` against a disposable PostGIS database. The
 
 The legacy runtime baseline was captured before upgrading the checkout. Local account `clerk01` opened scoped demo parcel `3fffb140-8e63-4acf-92c9-3b32a6c0a213` and downloaded three stored originals. Their SHA-256 digests began with `0e11453b`, `a6f8eb93` and `e256d060`.
 
-The local operational suite passed 216 grant checks across twelve accounts. It also verified the exact CAD source on a linked draft, legacy backfill, and two runs of City 50 with the same feature IDs and 25 valid EPSG:22992 parcels in each scope. The attachment regression checked byte equality, concurrent versions and transaction rollback. The spatial regression verified split and merge lineage, shared geometry workflows, topology checks and scope restrictions. The upgrade and restore run compared the older geometry, document versions and a private message attachment against the migrated and restored copies.
+The local operational suite passed 216 grant checks across twelve accounts. It also verified the exact CAD source on a linked draft, legacy backfill, and two runs of City 50 with the same feature IDs and 25 valid EPSG:22992 parcels in each scope. The attachment regression checked byte equality, concurrent versions and transaction rollback. The spatial regression verified split and merge lineage, shared geometry workflows, topology checks and scope restrictions. The upgrade and restore run compared the older geometry, document versions and a private message attachment against the migrated and restored copies. The relocated local checkout served the API health and browser sign-in routes, and re-reading the three baseline files returned the same SHA-256 fingerprints.
 
 On the development website, sign in as `planning01`, choose **Work tickets**, and upload the training DXF in scope A. Enter a visible parcel ID. Open the result as `editor01` and claim the task. Check the same version on the ticket and in the configured share. As `clerk01`, open **Office**, find MU 20 in A, and attach the training workbook. As `reviewer01`, review the document-only proposal after the editor submits it. The Board workspace displays scoped approved source versions.
 
@@ -33,16 +33,16 @@ On the development website, sign in as `planning01`, choose **Work tickets**, an
 
 | Case | Local evidence | Remaining evidence |
 | --- | --- | --- |
-| T01 | CAD upload, durable ticket, exact DB download, verified mirror and ZIP | Offline editor reconnect through SignalR |
+| T01 | CAD upload, durable ticket, exact DB download, verified mirror, ZIP, and persisted work notification in a new editor session | Browser SignalR reconnect replay |
 | T02 | Version 2 retains its ticket and a proposal against version 1 is rejected | Distinct same-name documents across uploaders and restarting the UI |
 | T03 | Original available while the root marker was unavailable, then automatic mirror recovery | Service-account denial on SMB |
-| T04 | Rolled-back official document creation in the attachment regression | Worker crash, competing workers and external conflict drills |
-| T05 | Identical retry, conflict on changed inputs and rejection of a stale expected version | Two concurrent updates with the same explicit expected version |
+| T04 | Rolled-back official document creation and preservation of a conflicting file at the expected mirror path | Worker crash and competing worker processes |
+| T05 | Identical retry, conflict on changed inputs and simultaneous updates from the same base version reject one of the requests | Replay through the hosted endpoint |
 | T06 | XLSX and invalid XLSX, plus PDF/JPEG/PNG regression and scoped byte downloads | Full upload-limit and workbook-staging isolation replay |
-| T07 | Two editors cannot claim the same active task through the API | Reallocation and empty-team escalation |
+| T07 | Claim conflict, administrator transfer, requeue on grant revocation, scoped discussion and empty-team visibility | Browser replay of notifications and assignment changes |
 | T08 | Split into two 1,200 m² parts, merge and spatial regression, separate sessions for saved Undo/Redo | Replay of shared-edge and split Undo/Redo after browser restart |
 | T09 | Document-only decision, stale-source rejection and self-review denial in the existing review foundation | End-to-end correction on a linked GIS ticket across combined roles |
-| T10 | Two gates on feature removal and standalone restoration; split and merge retain lineage | Remaining entity kinds and external archive restriction |
+| T10 | Two gates on feature removal, standalone restoration, independently approved document and CAD removal, and byte-preserving document restore | Additional entity kinds and external archive restriction |
 | T11 | Restored private conversation and attached bytes | Cross-scope Board-to-Office chat scenario on the new build |
 | T12 | Twelve accounts, 216 grant checks and two identical City 50 runs | The full preconfigured training ticket and archive matrix |
 | T13 | Ambiguous and single-scope parcel evidence, layout versioning and publication | Approved model connector and provider failure test |
@@ -61,6 +61,6 @@ On the development website, sign in as `planning01`, choose **Work tickets**, an
 - The live HostedDemo requires a separate hosted PostgreSQL database, private storage, and a public HTTPS host approved by the owner. Follow the [HostedDemo runbook](hosted-demo.md) and verify the exact provider's conditional-write behavior.
 - The company SMB share requires the owner's service identity, approved roots, and groups. Exercise interruption, access denial, recovery, archive access, and restore under that identity.
 - The assistant serves local scoped evidence. Connecting a model and sending document content require an approved endpoint, eligible fields and file types, and a test on that service. The local assistant reports that configuration is required.
-- The validated archive path covers GIS feature removal, split/merge consumption and sheet-link removal. Full lifecycle coverage for independent document, CAD, sheet, layer, ticket and chat removal is still pending. External archive moves, verification of revoked share access, and restoring consumed parents require additional acceptance work.
-- The file worker verifies expected copies and identifies missing or changed known files. An inventory of unrelated extra files, administrator reallocation of all task types, retained CAD alignment across devices, and full staging-to-ticket coverage remain open.
+- The archive supports GIS feature removal, split/merge consumption, sheet unlinking, and individual or complete document and CAD archive requests. Independent sheet, layer, ticket and chat removal remain open. External archive moves and verification of revoked share access remain pending. A consumed parent requires a reviewed correction before restoration.
+- The file worker verifies expected copies and identifies missing or changed known files. An inventory of unrelated extra files, retained CAD alignment across devices, and full staging-to-ticket coverage remain open.
 - The operational test report must record the remaining T01–T22 cases individually, including the company share and true two-device HTTPS tests, before release acceptance.

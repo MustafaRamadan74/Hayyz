@@ -45,6 +45,7 @@ public sealed class FileMirrorWorker(IServiceScopeFactory scopes, IConfiguration
                 FROM docs.share_copies c JOIN docs.mirror_roots r USING (root_id)
                 WHERE ((c.root_id=ANY({rootIds}) AND r.storage_mode='FileSystem')
                     OR (c.root_id=ANY({objectIds}) AND r.storage_mode='ObjectStorage'))
+                    AND operations.version_available(c.document_id,c.version_no)
                     AND (c.lease_until IS NULL OR c.lease_until < clock_timestamp())
                     AND ((c.status IN ('Pending','Retrying') AND c.next_attempt_at<=clock_timestamp())
                         OR (c.status='Verified' AND c.last_checked_at<clock_timestamp()-interval '15 minutes'))
