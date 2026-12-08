@@ -1,11 +1,12 @@
 """Private Chromium worker for server-generated parcel cards."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from os import environ
 from pathlib import Path
 from subprocess import DEVNULL, SubprocessError, run
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 
-slots = BoundedSemaphore(2)
+slots = BoundedSemaphore(int(environ.get("ACUD_PDF_SLOTS", "2")))
 
 
 class Renderer(BaseHTTPRequestHandler):
@@ -47,4 +48,4 @@ class Renderer(BaseHTTPRequestHandler):
             slots.release()
 
 
-ThreadingHTTPServer(("0.0.0.0", 8090), Renderer).serve_forever()
+ThreadingHTTPServer((environ.get("ACUD_WORKER_HOST", "0.0.0.0"), 8090), Renderer).serve_forever()

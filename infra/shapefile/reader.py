@@ -3,6 +3,7 @@
 import io
 import json
 import math
+from os import environ
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -286,4 +287,4 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 8091), Handler).serve_forever()
+    ThreadingHTTPServer((environ.get("ACUD_WORKER_HOST", "0.0.0.0"), 8091), Handler).serve_forever()

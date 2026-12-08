@@ -28,6 +28,16 @@ docker compose --env-file .env.hosted-demo -f compose.hosted-demo.yaml up -d
 
 Set `ACUD_ALLOW_HOSTED_PROVISION=1` and the dedicated migration and seed settings while running the setup jobs. Disable that flag and remove the owner and seed connections from the runtime environment after provisioning. The application container uses the restricted runtime connection. Persistent Caddy and API key volumes preserve TLS state and ASP.NET Data Protection keys across container restarts.
 
+## Render Web Service
+
+Use a Docker Web Service with the repository root as the build context, `./infra/render.Dockerfile` as the Dockerfile, and `/api/v1/health` as the health check. Render terminates public HTTPS. Next.js serves the UI and proxies the API on the same origin. ASP.NET Core, Chromium, and the GDAL decoder listen only on loopback and run under separate system identities.
+
+Apply migrations and seed the isolated PostgreSQL database from a trusted operator machine using the setup commands above. For a non-superuser owner, it may be necessary to create `hayyiz_import_publisher` before migrating and grant the owner permission to `SET ROLE` to it so the import migration can transfer ownership. Create that publisher as a dedicated `NOLOGIN` role in the isolated demo only.
+
+Save `ConnectionStrings__ACUD` as a Render environment secret with the restricted runtime login and `SSL Mode=VerifyFull`. Set `ACUD__Storage__DefaultRootId=hosted-demo` and `ACUD__Storage__MaxStoredSourceBytes=134217728`. Set `Endpoint`, `Region`, `Bucket`, `AccessKey` and `SecretKey` under the `ACUD__Storage__ObjectRoots__hosted-demo__` environment prefix using the private bucket settings. Set `ACUD__AttachmentMaxBytes` only if the demo needs a different per-file limit from 2 MiB.
+
+Use Render's Manual Deploy menu to restart or deploy a reviewed revision. The free Web Service sleeps when idle and its container filesystem is ephemeral. Database records and mirrored objects persist externally. A restart can invalidate antiforgery tokens issued before the restart; refresh the page to obtain a fresh token.
+
 ## Verify from a second network
 
 Turn off the development workstation and open the hosted DNS name. Sign in with a single test role per session first. Upload a small training DXF and approved workbook, reopen the ticket in an editor session, compare the exact version with the object digest, export an Arabic PDF, and test a denied download. Check the uploaded originals and ZIP files in a device folder granted by the browser. A download is distinct from a confirmed write to a selected folder.
