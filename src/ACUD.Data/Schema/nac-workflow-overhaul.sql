@@ -453,12 +453,12 @@ END $$;
 WITH city_relocate AS (
     SELECT
         p.feature_id,
-        substring(k.fixture_key FROM '[0-9]+')::int AS n,
-        (substring(k.fixture_key FROM '[0-9]+')::int - 1) % 25 AS cell,
-        CASE WHEN substring(k.fixture_key FROM '[0-9]+')::int <= 25 THEN 'A' ELSE 'B' END AS scope_code,
-        686000 + ((substring(k.fixture_key FROM '[0-9]+')::int - 1) / 25) * 340
-               + ((substring(k.fixture_key FROM '[0-9]+')::int - 1) % 5) * 65 AS x,
-        811200 + (((substring(k.fixture_key FROM '[0-9]+')::int - 1) % 25) / 5) * 65 AS y
+        substring(k.fixture_key FROM 'city50-([0-9]+)$')::int AS n,
+        (substring(k.fixture_key FROM 'city50-([0-9]+)$')::int - 1) % 25 AS cell,
+        CASE WHEN substring(k.fixture_key FROM 'city50-([0-9]+)$')::int <= 25 THEN 'A' ELSE 'B' END AS scope_code,
+        686000 + ((substring(k.fixture_key FROM 'city50-([0-9]+)$')::int - 1) / 25) * 340
+               + ((substring(k.fixture_key FROM 'city50-([0-9]+)$')::int - 1) % 5) * 65 AS x,
+        811200 + (((substring(k.fixture_key FROM 'city50-([0-9]+)$')::int - 1) % 25) / 5) * 65 AS y
     FROM gis.cp_parcel p
     JOIN demo.feature_keys k USING (feature_id)
     WHERE k.fixture_key ~ '^city50-[0-9]+$'
