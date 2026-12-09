@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace ACUD.Data;
 
@@ -7,7 +8,7 @@ public sealed record LayerSummary(string LayerId, string Label, string GeometryT
 public sealed record LayerField(string Name, string Label, string Type, bool Nullable, string? Domain);
 public sealed record DomainValue(string Domain, int Code, string Label);
 public sealed record FeatureSummary(Guid FeatureId, string LayerId, string Label, string? District, string? Project,
-    string? ScopeCode = null, string? BusinessId = null);
+    string? ScopeCode = null, string? BusinessId = null, double? AreaSqM = null, string? Developer = null, int? StatusId = null);
 public sealed record FeaturePage(long Total, FeatureSummary[] Items);
 public sealed record PendingRemovalInfo(Guid RemovalId, string RequestedBy, DateTime RequestedAt, string Reason);
 public sealed record FeatureCard(Guid FeatureId, string LayerId, string Label, string? District, string? Project,
@@ -59,15 +60,25 @@ public sealed class ParcelReads(ACUDDbContext db)
             ORDER BY d.domain,d.code
             """).ToListAsync(token);
 
-    public async Task<FeaturePage> SearchAsync(Guid actor, string query, int page, int size, CancellationToken token)
+    public Task<FeaturePage> SearchAsync(Guid actor, string query, int page, int size, CancellationToken token) =>
+        QueryFeaturesAsync(actor, query, null, null, requireQuery: true, page, size, token);
+
+    public Task<FeaturePage> ListAsync(Guid actor, string? query, Guid? scopeId, string? district, int page, int size,
+        CancellationToken token) =>
+        QueryFeaturesAsync(actor, query ?? string.Empty, scopeId, district, requireQuery: false, page, size, token);
+
+    private async Task<FeaturePage> QueryFeaturesAsync(Guid actor, string query, Guid? scopeId, string? district,
+        bool requireQuery, int page, int size, CancellationToken token)
     {
         var trimmed = query.Trim();
+        var filterDistrict = string.IsNullOrWhiteSpace(district) ? null : district.Trim();
         var hasGuid = Guid.TryParse(trimmed, out var parsedUuid);
         var json = await db.Database.SqlQuery<string>($"""
             WITH allowed AS MATERIALIZED (
                 SELECT g.layer_id, g.scope_id, s.code AS scope_code
                 FROM auth.effective_grants g JOIN auth.scopes s USING (scope_id)
                 WHERE g.user_id={actor} AND g.action='View'
+                  AND ({scopeId}::uuid IS NULL OR g.scope_id={scopeId})
             ), visible AS MATERIALIZED (
                 SELECT f.feature_id, f.layer_id,
                     coalesce(nullif(f.label,''), f."OBJECTID"::text) AS label,
@@ -75,20 +86,27 @@ public sealed class ParcelReads(ACUDDbContext db)
                     (SELECT string_agg(DISTINCT a.scope_code, ',' ORDER BY a.scope_code)
                      FROM auth.feature_scopes s JOIN allowed a USING (scope_id)
                      WHERE s.feature_id=f.feature_id AND a.layer_id=f.layer_id) AS scope_code,
-                    coalesce(nullif(f.attributes->>'id',''), f."OBJECTID"::text) AS business_id
+                    coalesce(nullif(f.attributes->>'id',''), f."OBJECTID"::text) AS business_id,
+                    round(coalesce(nullif((f.attributes->>'total_area')::numeric, 0), public.ST_Area(f.shape)::numeric), 2)::double precision AS area_sqm,
+                    nullif(btrim(f.attributes->>'developer_name'), '') AS developer,
+                    (f.attributes->>'status_id')::int AS status_id
                 FROM catalog.feature_read f JOIN gis.feature_registry r USING (feature_id)
                 CROSS JOIN (SELECT catalog.search_key({trimmed}) AS key) q
-                WHERE NOT r.archived AND ({hasGuid} OR q.key <> '' OR {trimmed} <> '')
+                WHERE NOT r.archived
+                  AND (NOT {requireQuery} OR {hasGuid} OR q.key <> '' OR {trimmed} <> '')
                   AND EXISTS (SELECT FROM auth.feature_scopes s JOIN allowed a USING (scope_id)
                     WHERE s.feature_id=f.feature_id AND a.layer_id=f.layer_id)
+                  AND ({filterDistrict}::text IS NULL OR f.district = {filterDistrict})
                   AND (
-                    ({hasGuid} AND f.feature_id = {parsedUuid})
+                    {trimmed} = ''
+                    OR ({hasGuid} AND f.feature_id = {parsedUuid})
                     OR f."OBJECTID"::text = {trimmed}
                     OR coalesce(f.attributes->>'id','') = {trimmed}
                     OR (q.key <> '' AND (
                         catalog.search_key(f.label) || '|' ||
                         catalog.search_key(f.district) || '|' ||
                         catalog.search_key(f.project) || '|' ||
+                        catalog.search_key(coalesce(f.attributes->>'developer_name','')) || '|' ||
                         catalog.search_key(f."OBJECTID"::text) || '|' ||
                         catalog.search_key(coalesce(f.attributes->>'id','')) || '|' ||
                         catalog.search_key(f.feature_id::text)
@@ -103,7 +121,8 @@ public sealed class ParcelReads(ACUDDbContext db)
                 'Items',coalesce((SELECT jsonb_agg(jsonb_build_object(
                     'FeatureId',feature_id,'LayerId',layer_id,
                     'Label',label,'District',district,'Project',project,
-                    'ScopeCode',scope_code,'BusinessId',business_id)
+                    'ScopeCode',scope_code,'BusinessId',business_id,
+                    'AreaSqM',area_sqm,'Developer',developer,'StatusId',status_id)
                     ORDER BY label ASC, feature_id ASC)
                     FROM result_page),'[]'::jsonb)
             )::text AS "Value"
@@ -154,14 +173,21 @@ public sealed class ParcelReads(ACUDDbContext db)
             """).SingleOrDefaultAsync(token);
         if (card is null) return null;
 
-        var pendingRemoval = await db.Database.SqlQuery<PendingRemovalInfo>($"""
-            SELECT fr.removal_id AS "RemovalId", u."UserName" AS "RequestedBy", fr.requested_at AS "RequestedAt", fr.reason AS "Reason"
-            FROM operations.feature_removal_requests fr
-            JOIN auth.users u ON u."Id" = fr.requested_by
-            WHERE fr.feature_id = {feature} AND fr.status = 'pending'
-            LIMIT 1
-            """).SingleOrDefaultAsync(token);
-        return pendingRemoval is null ? card : card with { PendingRemoval = pendingRemoval };
+        try
+        {
+            var pendingRemoval = await db.Database.SqlQuery<PendingRemovalInfo>($"""
+                SELECT fr.removal_id AS "RemovalId", u."UserName" AS "RequestedBy", fr.requested_at AS "RequestedAt", fr.reason AS "Reason"
+                FROM operations.feature_removal_requests fr
+                JOIN auth.users u ON u."Id" = fr.requested_by
+                WHERE fr.feature_id = {feature} AND fr.status = 'pending'
+                LIMIT 1
+                """).SingleOrDefaultAsync(token);
+            return pendingRemoval is null ? card : card with { PendingRemoval = pendingRemoval };
+        }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn)
+        {
+            return card;
+        }
     }
 
     public Task<List<LinkedSheetRow>> LinkedSheetsAsync(Guid actor, Guid feature, int page, int size, CancellationToken token) =>

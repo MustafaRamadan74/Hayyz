@@ -14,9 +14,16 @@ def run():
     api_settings = {
         name: value
         for name, value in os.environ.items()
-        if name in ("ConnectionStrings__ACUD", "ACUD_MIGRATION_CONNECTION", "ACUD_ALLOW_HOSTED_PROVISION")
+        if name in (
+            "ConnectionStrings__ACUD",
+            "ACUD_MIGRATION_CONNECTION",
+            "ACUD_DEMO_MIGRATION_CONNECTION",
+            "ACUD_ALLOW_HOSTED_PROVISION",
+            "ACUD_MAX_CAD_MB",
+        )
         or name.startswith(("ACUD__Storage__", "ACUD__Assistant__"))
     }
+    max_cad_mb = os.environ.get("ACUD_MAX_CAD_MB", "35")
     api_settings.update(
         DOTNET_ROOT="/usr/share/dotnet",
         ASPNETCORE_ENVIRONMENT="HostedDemo",
@@ -26,10 +33,11 @@ def run():
         ACUD__PdfOrigin="http://127.0.0.1:8090",
         ACUD__ShapefileOrigin="http://127.0.0.1:8091",
         ACUD__AttachmentMaxBytes=os.environ.get("ACUD__AttachmentMaxBytes", "52428800"),
+        ACUD__MaxCadUploadMb=max_cad_mb,
     )
     services = [
         ("pdf", ["python3", "render.py"], {"ACUD_WORKER_HOST": "127.0.0.1", "ACUD_PDF_SLOTS": "1"}),
-        ("shapes", ["python3", "reader.py"], {"ACUD_WORKER_HOST": "127.0.0.1", "PROJ_NETWORK": "OFF"}),
+        ("shapes", ["python3", "reader.py"], {"ACUD_WORKER_HOST": "127.0.0.1", "PROJ_NETWORK": "OFF", "ACUD_MAX_CAD_MB": max_cad_mb}),
         ("api", ["/usr/share/dotnet/dotnet", "ACUD.Api.dll"], api_settings),
         ("web", ["node", "--max-old-space-size=168", "server.js"], {
             "HOSTNAME": "0.0.0.0",

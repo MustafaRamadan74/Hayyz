@@ -50,6 +50,13 @@ public sealed class ParcelController(ParcelReads parcels) : ControllerBase
             new MapBounds(values[0], values[1], values[2], values[3]), limit, token, scope));
     }
 
+    [HttpGet("features")]
+    public async Task<ActionResult<FeaturePage>> List([FromQuery, StringLength(100)] string? q = null,
+        [FromQuery] Guid? scopeId = null, [FromQuery, StringLength(120)] string? district = null,
+        [FromQuery, Range(1, 10000)] int page = 1, [FromQuery, Range(1, 100)] int pageSize = 20,
+        CancellationToken token = default) =>
+        await parcels.ListAsync(Actor, q, scopeId, district, page, pageSize, token);
+
     [HttpGet("features/search")]
     public async Task<ActionResult<FeaturePage>> Search([FromQuery, Required, StringLength(100)] string q,
         [FromQuery, Range(1, 10000)] int page = 1, [FromQuery, Range(1, 100)] int pageSize = 25,

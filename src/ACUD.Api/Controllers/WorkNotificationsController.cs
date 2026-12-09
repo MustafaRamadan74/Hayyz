@@ -269,4 +269,17 @@ public sealed class WorkSignals(ACUDDbContext database, IHubContext<WorkHub> hub
             logger.LogWarning("Could not broadcast workflow activity notification ({ErrorType}).", failure.GetType().Name);
         }
     }
+
+    public async Task MapUpdatedAsync(Guid? scopeId = null, string? layerId = null, Guid? featureId = null)
+    {
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await hub.Clients.All.SendAsync("MapUpdated", new { scopeId, layerId, featureId }, deadline.Token);
+        }
+        catch (Exception failure)
+        {
+            logger.LogWarning("Could not broadcast map update event ({ErrorType}).", failure.GetType().Name);
+        }
+    }
 }

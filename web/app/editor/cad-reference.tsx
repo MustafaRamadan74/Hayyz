@@ -1,5 +1,10 @@
 "use client";
 
+import { toast as cadToast } from "sonner";
+import { extractCadPolygons } from "./cad";
+import { sessionWrite as cadSessionWrite } from "../lib/session-client";
+import { requestPath as cadRequestPath } from "../review/model";
+
 import { useEffect, useMemo, useState } from "react";
 import { sessionPost, sessionUpload } from "../lib/session-client";
 import { useOfficeRead } from "../office/data";
@@ -44,7 +49,48 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
   const [pick, setPick] = useState<Pick>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [savingDb, setSavingDb] = useState(false);
   const [loadedSource, setLoadedSource] = useState<StoredSource>();
+
+  async function saveToDatabase() {
+    if (!scope || !layer || !layers.length) return;
+    const polygons = extractCadPolygons(layers);
+    if (!polygons.length) {
+      cadToast.error(labels.noClosedPolygons);
+      return;
+    }
+    setSavingDb(true);
+    try {
+      for (let offset = 0; offset < polygons.length; offset += 50) {
+        const batch = polygons.slice(offset, offset + 50);
+        const created = await cadSessionWrite<{ requestId: string; revision: number }>("review/requests", {
+          scopeId: scope,
+          items: batch.map((poly, idx) => ({
+            layerId: layer,
+            operation: "create",
+            featureId: null,
+            baseVersion: null,
+            attributes: layer === "cp_parcel"
+              ? {
+                  parcel_number: `CAD-${(poly.layerName || "CAD").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 12) || "CAD"}-${offset + idx + 1}`,
+                  district_name: "New Administrative Capital",
+                }
+              : {},
+            geometryWkt: poly.wkt,
+            srid: 22992,
+            sheetRowIds: null,
+          })),
+        });
+        await cadSessionWrite(cadRequestPath(created.requestId) + "/submit", { revision: created.revision });
+      }
+      cadToast.success(`${labels.savedToDb} (${polygons.length})`);
+      window.dispatchEvent(new Event("acud:work-updated"));
+    } catch (err) {
+      cadToast.error(err instanceof Error ? err.message : "Could not save CAD geometry to database.");
+    } finally {
+      setSavingDb(false);
+    }
+  }
   const ticket = useOfficeRead<{ sources: StoredSource[] }>(
     ticketId ? "tickets/" + ticketId : null);
   const stored = ticket.data?.sources.find(source => /\.(dxf|dwg)$/i.test(source.originalFilename));
@@ -149,12 +195,24 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
       setLoadedSource(stored);
       setDocument(loaded);
       setEnabled(loaded.layers.map(item => item.name));
-      setAligned(undefined);
+      const inEgyptRedBelt = loaded.layers.some(layerItem =>
+        layerItem.paths.some(path =>
+          path.some(([x, y]) => Number.isFinite(x) && Number.isFinite(y)
+            && x >= 200000 && x <= 1000000 && y >= 2200000 && y <= 3600000)));
+      if (inEgyptRedBelt) {
+        setMethod("epsg");
+        setUnits(loaded.declaredUnits ?? "m");
+        setEpsg("22992");
+        setAligned(loaded.layers);
+        setFit(v => v + 1);
+      } else {
+        setAligned(undefined);
+        setUnits(loaded.declaredUnits ?? "");
+      }
       setCad(blank);
       setGrid(blank);
       setRaw(false);
       setVisible(true);
-      setUnits(loaded.declaredUnits ?? "");
       setPick(undefined);
     } catch (error) {
       setError(error instanceof Error ? error.message : labels.uploadError);
@@ -245,6 +303,8 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
         </>}
         <div className="cad-actions">
           <button className="ui-button primary" type="button" onClick={() => void align()}>{labels.apply}</button>
+          <button className="ui-button primary" type="button" disabled={busy || savingDb || !layers.length || !scope}
+            onClick={() => void saveToDatabase()}>{savingDb ? labels.savingToDb : labels.saveToDb}</button>
           <button className="ui-button secondary" type="button" onClick={() => {
             setRaw(!raw); setPick(undefined);
           }}>{raw ? labels.doneRaw : labels.showRaw}</button>

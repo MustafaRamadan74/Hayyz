@@ -24,7 +24,7 @@ public sealed record ApproveReviewRequest([StringLength(2000)] string? Reason);
 [Route("api/v1/review/requests")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore documents, WorkSignals signals,
-    ILogger<ReviewController> logger) : ControllerBase
+    MapTileCache tileCache, ILogger<ReviewController> logger) : ControllerBase
 {
     private const int DraftRequestLimit = 2 * 1024 * 1024;
     private Guid Actor => SessionAuthentication.UserId(User);
@@ -116,6 +116,8 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
                 }
                 else if (notifyKind == "approve")
                 {
+                    tileCache.Clear();
+                    await signals.MapUpdatedAsync(request.ScopeId, layerId, featureId);
                     await signals.NotifyActivityAsync(new(Actor, "review_approved",
                         "Review request approved",
                         "تم اعتماد طلب المراجعة",

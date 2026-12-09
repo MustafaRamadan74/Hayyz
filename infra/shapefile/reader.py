@@ -1,10 +1,11 @@
-"""Internal, bounded ESRI Shapefile & FileGeodatabase (.gdb) decoder. The API owns staging and authorization."""
+"""Internal, bounded Spatial Archive & Vector decoder (.zip, .rar, .gdb, .shp, .dwg, .dxf, .geojson, .gpkg, .kml, .kmz)."""
 import io
 import json
 import math
 from os import environ
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import stat
 import struct
 import subprocess
@@ -16,16 +17,17 @@ from urllib.parse import parse_qs, urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from osgeo import gdal, ogr
-from cad import MAX_CAD_UPLOAD, UNIT_METRES
+from cad import DWG_VERSIONS, MAX_CAD_UPLOAD, UNIT_METRES, convert_dwg_to_dxf
 
 MAX_UPLOAD = 100 * 1024 * 1024
 MAX_EXPANDED = 250 * 1024 * 1024
 MAX_RESPONSE = 64 * 1024 * 1024
-MAX_MEMBERS = 250
+MAX_MEMBERS = 400
 MAX_ROWS = 10_000
 MAX_FIELDS = 64
 REQUIRED = {".shp", ".shx", ".dbf"}
 OPTIONAL = {".prj", ".cpg", ".sbn", ".sbx", ".qix", ".xml"}
+SINGLE_GIS_EXTS = {".dwg", ".dxf", ".geojson", ".json", ".gpkg", ".kml", ".kmz"}
 ENCODINGS = {
     "UTF-8": "UTF-8", "UTF8": "UTF-8", "65001": "UTF-8",
     "CP1256": "CP1256", "1256": "CP1256", "WINDOWS-1256": "CP1256", "ANSI 1256": "CP1256",
@@ -54,7 +56,7 @@ gdal.SetConfigOption("OGR_ORGANIZE_POLYGONS", "ONLY_CCW")
 
 
 def is_ignored_member(raw: str) -> bool:
-    segments = [seg for seg in raw.strip("/").split("/") if seg]
+    segments = [seg for seg in raw.replace("\\", "/").strip("/").split("/") if seg]
     if not segments:
         return True
     name = segments[-1].casefold()
@@ -112,10 +114,116 @@ def detect_gdb_root(usable):
     return None
 
 
-def unpack(payload, folder: Path):
+def extract_rar(payload: bytes, folder: Path) -> Path:
+    archive_path = folder / "archive.rar"
+    extract_dir = folder / "rar_extracted"
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    archive_path.write_bytes(payload)
+
+    extracted = False
+    unar = shutil.which("unar")
+    bsdtar = shutil.which("bsdtar")
+    if unar:
+        res = subprocess.run(
+            [unar, "-force-overwrite", "-o", str(extract_dir), str(archive_path)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=45, check=False,
+        )
+        extracted = res.returncode == 0
+    if not extracted and bsdtar:
+        res = subprocess.run(
+            [bsdtar, "-xf", str(archive_path), "-C", str(extract_dir)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=45, check=False,
+        )
+        extracted = res.returncode == 0
+    if not extracted:
+        raise ValueError("The RAR archive could not be extracted. Verify it is an unencrypted RAR archive.")
+
+    total_size = 0
+    file_count = 0
+    root_resolved = extract_dir.resolve()
+    for p in extract_dir.rglob("*"):
+        if p.is_symlink():
+            raise ValueError("The RAR archive contains unsupported symbolic links.")
+        if not p.resolve().is_relative_to(root_resolved):
+            raise ValueError("The RAR archive contains an unsafe member path.")
+        if p.is_file():
+            file_count += 1
+            total_size += p.stat().st_size
+            if file_count > MAX_MEMBERS or total_size > MAX_EXPANDED:
+                raise ValueError(f"The RAR archive exceeds the limit ({MAX_MEMBERS} members or {MAX_EXPANDED // (1024 * 1024)} MiB).")
+    return extract_dir
+
+
+def resolve_extracted_tree(extract_dir: Path, folder: Path):
+    all_files = [
+        p for p in extract_dir.rglob("*")
+        if p.is_file() and not is_ignored_member(str(p.relative_to(extract_dir)))
+    ]
+    if not all_files:
+        raise ValueError("The archive contains no readable spatial files.")
+
+    # 1. FileGeodatabase (.gdb directory or .gdbtable files)
+    gdb_dirs = [p for p in extract_dir.rglob("*") if p.is_dir() and p.name.casefold().endswith(".gdb")]
+    if gdb_dirs:
+        return "gdb", gdb_dirs[0]
+    if any(p.name.casefold() == "gdb" or p.suffix.casefold() == ".gdbtable" for p in all_files):
+        target_gdb = folder / "source.gdb"
+        target_gdb.mkdir(parents=True, exist_ok=True)
+        for p in all_files:
+            shutil.copy2(p, target_gdb / p.name)
+        return "gdb", target_gdb
+
+    # 2. Shapefile triplet
+    shp_files = [p for p in all_files if p.suffix.casefold() == ".shp"]
+    if shp_files:
+        base_dir = shp_files[0].parent
+        stem = shp_files[0].stem.casefold()
+        found_exts = set()
+        for p in base_dir.iterdir():
+            if not p.is_file():
+                continue
+            ext = p.suffix.casefold()
+            p_stem = p.stem[:-4].casefold() if ext == ".xml" and p.stem.casefold().endswith(".shp") else p.stem.casefold()
+            if p_stem == stem and ext in REQUIRED | {".prj", ".cpg"}:
+                shutil.copy2(p, folder / ("source" + ext))
+                found_exts.add(ext)
+        if REQUIRED <= found_exts:
+            return "shp", folder / "source.shp"
+        raise ValueError("The shapefile inside the archive needs matching .shp, .shx, and .dbf files.")
+
+    # 3. Single vector GIS/CAD file
+    for p in all_files:
+        ext = p.suffix.casefold()
+        if ext in SINGLE_GIS_EXTS:
+            dest = folder / ("source" + ext)
+            shutil.copy2(p, dest)
+            return ext.lstrip("."), dest
+
+    raise ValueError("Archive does not contain a supported spatial dataset (.gdb, .shp, .dwg, .dxf, .geojson, .gpkg, .kml).")
+
+
+def unpack(payload: bytes, folder: Path, filename: str = ""):
+    ext = Path(filename).suffix.casefold() if filename else ""
+    if ext == ".rar" or payload[:4] == b"Rar!":
+        extract_dir = extract_rar(payload, folder)
+        return resolve_extracted_tree(extract_dir, folder)
+
+    if ext in {".dwg", ".dxf", ".geojson", ".json", ".gpkg", ".kml"} and payload[:2] != b"PK":
+        target = folder / ("source" + ext)
+        target.write_bytes(payload)
+        return ext.lstrip("."), target
+
     try:
         with ZipFile(io.BytesIO(payload)) as archive:
             usable = validate_zip_entries(archive.infolist())
+            if ext == ".kmz" or (not detect_gdb_root(usable) and any(p.suffix.casefold() == ".kml" for _, p in usable)):
+                kml_item = next((pair for pair in usable if pair[1].suffix.casefold() == ".kml"), None)
+                if kml_item is None:
+                    raise ValueError("The KMZ archive contains no .kml vector file.")
+                target = folder / "source.kml"
+                copy_member(archive, kml_item[0], target)
+                return "kml", target
+
             gdb_root = detect_gdb_root(usable)
             if gdb_root is not None:
                 target_gdb = folder / "source.gdb"
@@ -133,7 +241,15 @@ def unpack(payload, folder: Path):
                     extracted += 1
                 if extracted == 0 or not ((target_gdb / "gdb").exists() or any(target_gdb.glob("*.gdbtable"))):
                     raise ValueError("The .gdb ZIP does not contain readable FileGeodatabase tables.")
-                return "gdb"
+                return "gdb", target_gdb
+
+            single_gis = [pair for pair in usable if pair[1].suffix.casefold() in SINGLE_GIS_EXTS - {".kmz"}]
+            if len(single_gis) == 1 and not any(p.suffix.casefold() in REQUIRED for _, p in usable):
+                item, path = single_gis[0]
+                s_ext = path.suffix.casefold()
+                target = folder / ("source" + s_ext)
+                copy_member(archive, item, target)
+                return s_ext.lstrip("."), target
 
             stem = None
             parts = set()
@@ -143,7 +259,7 @@ def unpack(payload, folder: Path):
                 if suffix == ".xml" and name.endswith(".shp"):
                     name = name[:-4]
                 if suffix not in REQUIRED | OPTIONAL or stem not in (None, name) or suffix in parts:
-                    raise ValueError("Include one Shapefile (.shp, .shx, .dbf) or FileGeodatabase (.gdb/) in the ZIP.")
+                    raise ValueError("Include one Shapefile, FileGeodatabase (.gdb), CAD (.dwg/.dxf), GeoJSON, GeoPackage, or KML/KMZ.")
                 stem = name
                 parts.add(suffix)
                 if suffix not in REQUIRED | {".prj", ".cpg"}:
@@ -153,11 +269,11 @@ def unpack(payload, folder: Path):
                 copy_member(archive, item, folder / ("source" + suffix))
             if not REQUIRED <= parts:
                 raise ValueError("The ZIP needs matching .shp, .shx and .dbf files (or a .gdb directory).")
-            return "shp"
+            return "shp", folder / "source.shp"
     except ValueError:
         raise
     except (BadZipFile, NotImplementedError, RuntimeError, OSError) as error:
-        raise ValueError("The ZIP archive could not be opened or verified.") from error
+        raise ValueError("The spatial archive could not be opened or verified.") from error
 
 
 def headers(folder):
@@ -219,10 +335,29 @@ def ogr_geom_kind(geom_type):
         return "Point", dropped
     if flat == ogr.wkbMultiPoint:
         return "MultiPoint", dropped
-    if flat in (ogr.wkbLineString, ogr.wkbMultiLineString):
+    if flat in (ogr.wkbLineString, ogr.wkbMultiLineString, ogr.wkbCircularString, ogr.wkbCompoundCurve):
         return "MultiLineString", dropped
-    if flat in (ogr.wkbPolygon, ogr.wkbMultiPolygon):
+    if flat in (ogr.wkbPolygon, ogr.wkbMultiPolygon, ogr.wkbCurvePolygon, ogr.wkbMultiSurface):
         return "MultiPolygon", dropped
+    return None, dropped
+
+
+def infer_geom_kind(layer):
+    kind, dropped = ogr_geom_kind(layer.GetGeomType())
+    if kind is not None:
+        return kind, dropped
+    layer.ResetReading()
+    for _ in range(min(50, max(1, layer.GetFeatureCount()))):
+        f = layer.GetNextFeature()
+        if f is None:
+            break
+        g = f.GetGeometryRef()
+        if g is not None and not g.IsEmpty():
+            k, d = ogr_geom_kind(g.GetGeometryType())
+            if k is not None:
+                layer.ResetReading()
+                return k, d
+    layer.ResetReading()
     return None, dropped
 
 
@@ -251,13 +386,161 @@ def format_field_value(feature, position: int, ftype: str):
     return value
 
 
-def decode(payload, override_srid, override_encoding, requested_layer=""):
+def extract_features_from_layer(layer, result, count_limit=MAX_ROWS):
+    definition = layer.GetLayerDefn()
+    if definition.GetFieldCount() > MAX_FIELDS:
+        raise ValueError(f"Use a layer with at most {MAX_FIELDS} attribute fields.")
+    names = set()
+    for index in range(definition.GetFieldCount()):
+        field = definition.GetFieldDefn(index)
+        raw_name = (field.GetName() or f"field_{index + 1}").strip()[:63]
+        candidate = raw_name
+        suffix = 1
+        while candidate.casefold() in names:
+            suffix += 1
+            candidate = f"{raw_name[:58]}_{suffix}"
+        names.add(candidate.casefold())
+        result["fields"].append({"name": candidate, "type": FIELD_TYPES.get(field.GetType(), "text"), "pos": index})
+
+    used = 0
+    layer.ResetReading()
+    while True:
+        feature = layer.GetNextFeature()
+        if feature is None:
+            break
+        if len(result["rows"]) >= count_limit:
+            raise ValueError(f"An import must contain at most {count_limit} source rows.")
+        row = {"rowNo": len(result["rows"]) + 1, "values": {}, "geometry": None, "issue": None}
+        try:
+            for field in result["fields"]:
+                row["values"][field["name"]] = format_field_value(feature, field["pos"], field["type"])
+            shape = feature.GetGeometryRef()
+            if shape is None or shape.IsEmpty():
+                row["issue"] = "Source geometry is missing."
+            elif shape.WkbSize() > 320_000:
+                row["issue"] = "Source geometry exceeds the per-row size limit."
+            else:
+                linear = shape.GetLinearGeometry(4.0) if ogr.GT_IsNonLinear(shape.GetGeometryType()) else shape
+                linear.FlattenTo2D()
+                row["geometry"] = linear.ExportToWkt()
+        except (RuntimeError, ValueError, UnicodeError):
+            row["values"] = {}
+            row["issue"] = "Source record contains invalid geometry or attribute values."
+        used += len(json.dumps(row, ensure_ascii=False).encode("utf-8"))
+        if used > MAX_RESPONSE - 65_536:
+            raise ValueError("The decoded spatial file exceeds the preview payload limit.")
+        result["rows"].append(row)
+
+    for f in result["fields"]:
+        f.pop("pos", None)
+
+
+def decode_cad_import(kind: str, target_path: Path, folder: Path, override_srid, override_encoding):
+    raw_bytes = target_path.read_bytes()
+    if len(raw_bytes) > MAX_CAD_UPLOAD:
+        raise ValueError(f"Upload a CAD drawing of at most {MAX_CAD_UPLOAD // (1024 * 1024)} MiB.")
+    driver = "DXF"
+    read_path = target_path
+    if kind == "dwg":
+        sig = raw_bytes[:6]
+        if sig not in DWG_VERSIONS:
+            raise ValueError("Use AutoCAD DWG (AC1015–AC1032) or ASCII DXF.")
+        if sig == b"AC1015":
+            driver = "CAD"
+        else:
+            dxf_out = folder / "converted.dxf"
+            convert_dwg_to_dxf(target_path, dxf_out, str(folder))
+            read_path = dxf_out
+            driver = "DXF"
+    elif raw_bytes.startswith(b"AutoCAD Binary DXF"):
+        raise ValueError("Binary DXF is unsupported. Export ASCII DXF.")
+
+    gdal.SetConfigOption("DXF_FEATURE_LIMIT_PER_BLOCK", "500")
+    dataset = gdal.OpenEx(str(read_path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=[driver])
+    if dataset is None and kind == "dwg" and driver == "CAD":
+        dxf_out = folder / "converted.dxf"
+        convert_dwg_to_dxf(target_path, dxf_out, str(folder))
+        read_path = dxf_out
+        driver = "DXF"
+        dataset = gdal.OpenEx(str(read_path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=["DXF"])
+    if dataset is None:
+        raise ValueError("GDAL could not open the CAD drawing.")
+
+    encoding = (ENCODINGS.get(override_encoding.strip().upper()) if override_encoding else "UTF-8") or "UTF-8"
+    rows_raw = []
+    geom_counts = {"MultiPolygon": 0, "MultiLineString": 0, "Point": 0, "MultiPoint": 0}
+    within_egypt = True
+    has_any_coords = False
+    for layer in dataset:
+        for feature in layer:
+            if driver == "DXF" and (feature.GetField("PaperSpace") or (feature.GetStyleString() or "").startswith("LABEL(")):
+                continue
+            geom = feature.GetGeometryRef()
+            if geom is None or geom.IsEmpty():
+                continue
+            linear = geom.GetLinearGeometry(4.0)
+            linear.FlattenTo2D()
+            # Closed polyline in DXF may come as LineString with start == end; promote closed 4+ vertex ring to Polygon
+            flat = ogr.GT_Flatten(linear.GetGeometryType())
+            if flat == ogr.wkbLineString and linear.GetPointCount() >= 4:
+                p0, p1 = linear.GetPoint(0), linear.GetPoint(linear.GetPointCount() - 1)
+                if math.hypot(p0[0] - p1[0], p0[1] - p1[1]) < 1e-4:
+                    ring = ogr.Geometry(ogr.wkbLinearRing)
+                    for i in range(linear.GetPointCount()):
+                        pt = linear.GetPoint(i)
+                        ring.AddPoint_2D(pt[0], pt[1])
+                    ring.CloseRings()
+                    poly = ogr.Geometry(ogr.wkbPolygon)
+                    poly.AddGeometry(ring)
+                    if poly.IsValid() and poly.GetArea() > 1e-4:
+                        linear = poly
+            k, _ = ogr_geom_kind(linear.GetGeometryType())
+            if k is None:
+                continue
+            env = linear.GetEnvelope()
+            has_any_coords = True
+            if not (450_000 <= env[0] <= 950_000 and 500_000 <= env[2] <= 1_200_000):
+                within_egypt = False
+            geom_counts[k] = geom_counts.get(k, 0) + 1
+            layer_name = (feature.GetField("Layer") if driver == "DXF" else layer.GetName()) or "0"
+            handle = str(feature.GetField("EntityHandle") if driver == "DXF" else "")
+            rows_raw.append((k, {"cad_layer": str(layer_name)[:80], "entity_handle": handle[:40]}, linear.ExportToWkt()))
+            if len(rows_raw) > MAX_ROWS:
+                raise ValueError(f"CAD import exceeds {MAX_ROWS} vector entities.")
+
+    if not rows_raw:
+        raise ValueError("The CAD drawing contains no supported spatial geometries.")
+
+    dominant = max(geom_counts.items(), key=lambda kv: kv[1])[0]
+    srid = override_srid or (22992 if has_any_coords and within_egypt else None)
+    rows = []
+    for idx, (k, vals, wkt_str) in enumerate(rows_raw, start=1):
+        issue = None if k == dominant else f"Skipped {k} while layer targets {dominant}."
+        rows.append({"rowNo": idx, "values": vals, "geometry": wkt_str if issue is None else None, "issue": issue})
+
+    result = {
+        "sourceSrid": srid,
+        "encoding": encoding,
+        "geometryType": dominant,
+        "droppedDimensions": False,
+        "total": len(rows),
+        "fields": [{"name": "cad_layer", "type": "text"}, {"name": "entity_handle", "type": "text"}],
+        "rows": rows if (srid and encoding) else [],
+    }
+    return result
+
+
+def decode(payload, override_srid, override_encoding, requested_layer="", filename=""):
     with TemporaryDirectory(prefix="acud-shape-") as scratch:
         folder = Path(scratch)
-        kind = unpack(payload, folder)
+        kind, target_path = unpack(payload, folder, filename)
+
+        if kind in ("dwg", "dxf"):
+            return decode_cad_import(kind, target_path, folder, override_srid, override_encoding)
+
         if kind == "gdb":
             dataset = gdal.OpenEx(
-                str(folder / "source.gdb"),
+                str(target_path),
                 gdal.OF_VECTOR | gdal.OF_READONLY,
                 allowed_drivers=["OpenFileGDB", "FileGDB"],
             )
@@ -268,7 +551,7 @@ def decode(payload, override_srid, override_encoding, requested_layer=""):
                 cand = dataset.GetLayer(idx)
                 if cand is None or cand.GetGeomType() == ogr.wkbNone:
                     continue
-                gkind, _ = ogr_geom_kind(cand.GetGeomType())
+                gkind, _ = infer_geom_kind(cand)
                 if gkind is not None:
                     spatial_layers.append(cand)
             if not spatial_layers:
@@ -283,18 +566,18 @@ def decode(payload, override_srid, override_encoding, requested_layer=""):
             count = layer.GetFeatureCount()
             if not 1 <= count <= MAX_ROWS:
                 raise ValueError(f"Layer '{layer.GetName()}' has {count} rows; allowed range is 1 to {MAX_ROWS}.")
-            geom_kind, dropped_dims = ogr_geom_kind(layer.GetGeomType())
+            geom_kind, dropped_dims = infer_geom_kind(layer)
             if not geom_kind:
                 raise ValueError("Unsupported FileGeodatabase geometry type.")
             encoding = (ENCODINGS.get(override_encoding.strip().upper()) if override_encoding else "UTF-8") or "UTF-8"
             srid = override_srid or epsg_of(layer)
-        else:
+        elif kind == "shp":
             count, shape_type = headers(folder)
             encoding = read_encoding(folder, override_encoding)
             if override_encoding and not encoding:
                 raise ValueError("The selected DBF encoding is unsupported.")
             dataset = gdal.OpenEx(
-                str(folder / "source.shp"),
+                str(target_path),
                 gdal.OF_VECTOR | gdal.OF_READONLY,
                 allowed_drivers=["ESRI Shapefile"],
                 open_options=["ENCODING=" + (encoding or "")],
@@ -305,6 +588,38 @@ def decode(payload, override_srid, override_encoding, requested_layer=""):
             srid = override_srid or epsg_of(layer)
             geom_kind = GEOMETRIES[shape_type]
             dropped_dims = shape_type > 10
+        elif kind in ("geojson", "json", "gpkg", "kml"):
+            drivers = ["GPKG"] if kind == "gpkg" else ["GeoJSON", "GeoJSONSeq"] if kind in ("geojson", "json") else ["LIBKML", "KML"]
+            dataset = gdal.OpenEx(str(target_path), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=drivers)
+            if dataset is None:
+                raise ValueError(f"GDAL could not read the {kind.upper()} file.")
+            spatial_layers = []
+            for idx in range(dataset.GetLayerCount()):
+                cand = dataset.GetLayer(idx)
+                if cand is None or cand.GetGeomType() == ogr.wkbNone:
+                    continue
+                gkind, _ = infer_geom_kind(cand)
+                if gkind is not None:
+                    spatial_layers.append(cand)
+            if not spatial_layers:
+                raise ValueError(f"The {kind.upper()} file contains no Point, Line, or Polygon features.")
+            if requested_layer:
+                layer = next((l for l in spatial_layers if l.GetName() == requested_layer), None)
+                if layer is None:
+                    names = ", ".join(l.GetName() for l in spatial_layers)
+                    raise ValueError(f"Layer '{requested_layer}' was not found. Available spatial layers: {names}.")
+            else:
+                layer = next((l for l in spatial_layers if l.GetFeatureCount() > 0), spatial_layers[0])
+            count = layer.GetFeatureCount(force=1)
+            if not 1 <= count <= MAX_ROWS:
+                raise ValueError(f"Layer '{layer.GetName()}' has {count} features; allowed range is 1 to {MAX_ROWS}.")
+            geom_kind, dropped_dims = infer_geom_kind(layer)
+            if not geom_kind:
+                raise ValueError("Unsupported vector geometry type.")
+            encoding = (ENCODINGS.get(override_encoding.strip().upper()) if override_encoding else "UTF-8") or "UTF-8"
+            srid = override_srid or epsg_of(layer) or (4326 if kind in ("geojson", "json", "kml") else None)
+        else:
+            raise ValueError("Unsupported spatial format.")
 
         result = {
             "sourceSrid": srid,
@@ -319,45 +634,7 @@ def decode(payload, override_srid, override_encoding, requested_layer=""):
         if not srid or not encoding:
             return result
 
-        definition = layer.GetLayerDefn()
-        if definition.GetFieldCount() > MAX_FIELDS:
-            raise ValueError(f"Use a layer with at most {MAX_FIELDS} attribute fields.")
-        names = set()
-        for index in range(definition.GetFieldCount()):
-            field = definition.GetFieldDefn(index)
-            name = field.GetName()
-            normalized = name.casefold()
-            if normalized in names or not name or len(name) > 63:
-                raise ValueError("Attribute field names must be non-empty and distinct.")
-            names.add(normalized)
-            result["fields"].append({"name": name, "type": FIELD_TYPES.get(field.GetType(), "text")})
-
-        used = 0
-        layer.ResetReading()
-        for index in range(count):
-            row = {"rowNo": index + 1, "values": {}, "geometry": None, "issue": None}
-            try:
-                feature = layer.GetNextFeature()
-                if feature is None:
-                    row["issue"] = "Source record is missing or unreadable."
-                else:
-                    for position, field in enumerate(result["fields"]):
-                        row["values"][field["name"]] = format_field_value(feature, position, field["type"])
-                    shape = feature.GetGeometryRef()
-                    if shape is None or shape.IsEmpty():
-                        row["issue"] = "Source geometry is missing."
-                    elif shape.WkbSize() > 320_000:
-                        row["issue"] = "Source geometry exceeds the per-row size limit."
-                    else:
-                        shape.FlattenTo2D()
-                        row["geometry"] = shape.ExportToWkt()
-            except (RuntimeError, ValueError, UnicodeError):
-                row["values"] = {}
-                row["issue"] = "Source record contains invalid geometry or attribute values."
-            used += len(json.dumps(row, ensure_ascii=False).encode("utf-8"))
-            if used > MAX_RESPONSE - 65_536:
-                raise ValueError("The decoded spatial file exceeds the preview payload limit.")
-            result["rows"].append(row)
+        extract_features_from_layer(layer, result, MAX_ROWS)
         return result
 
 
@@ -391,7 +668,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 1 <= length <= MAX_UPLOAD:
-                self.send_json(413, {"message": "Upload a ZIP of at most 100 MiB."})
+                self.send_json(413, {"message": "Upload a file or archive of at most 100 MiB."})
                 return
             query = parse_qs(route.query)
             srid = query.get("srid", [""])[0]
@@ -399,12 +676,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Supply a supported positive EPSG code.")
             encoding = query.get("encoding", [""])[0]
             layer_name = query.get("layer", [""])[0]
+            filename = query.get("filename", [""])[0]
             payload = self.rfile.read(length)
             if len(payload) != length:
-                raise ValueError("The uploaded ZIP was incomplete.")
-            self.send_json(200, decode(payload, int(srid) if srid else None, encoding, layer_name))
+                raise ValueError("The uploaded archive was incomplete.")
+            self.send_json(200, decode(payload, int(srid) if srid else None, encoding, layer_name, filename))
         except (ValueError, OSError, RuntimeError, UnicodeError, struct.error) as error:
-            message = str(error) if isinstance(error, ValueError) else f"The spatial archive could not be decoded ({type(error).__name__})."
+            message = str(error) if isinstance(error, ValueError) else f"The spatial file could not be decoded ({type(error).__name__})."
             self.send_json(422, {"message": message})
         finally:
             SLOTS.release()
@@ -416,7 +694,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 1 <= length <= MAX_CAD_UPLOAD:
-                self.send_json(413, {"message": "Upload a drawing of at most 8 MiB."})
+                self.send_json(413, {"message": f"Upload a drawing of at most {MAX_CAD_UPLOAD // (1024 * 1024)} MiB."})
                 return
             extension = query.get("format", [""])[0]
             srid = query.get("srid", ["0"])[0]
@@ -430,7 +708,7 @@ class Handler(BaseHTTPRequestHandler):
             with TemporaryDirectory(prefix="cad-") as directory:
                 result = subprocess.run([sys.executable, str(Path(__file__).with_name("cad.py")),
                                          extension, srid, units, directory], input=payload,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=False)
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45, check=False)
             if result.returncode not in {0, 2} or not 0 < len(result.stdout) < MAX_RESPONSE:
                 raise ValueError("The drawing could not be decoded within the preview limits.")
             self.send_json(200 if result.returncode == 0 else 422, json.loads(result.stdout))

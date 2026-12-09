@@ -69,7 +69,12 @@ export default async function RoleWorkspace({ params, searchParams }: {
     return shell(<EditorWorkbench catalog={catalog} profile={profile} initialRequest={readId(query.draft)}
       ticketId={readId(query.ticket)} initialFeature={readId(query.feature)} sampleFeatures={samples?.items ?? []} initialShare={initialShare} />);
   }
+  if (role === "admin" || role === "office") {
+    const emptyCatalog: WorkspaceMapCatalog = { layers: [], primaryLayer: null, extent: null, unavailable: false };
+    return shell(role === "admin"
+      ? <AdminWorkbench catalog={emptyCatalog} profile={profile} initialShare={initialShare} />
+      : <OfficeWorkbench role={role} catalog={emptyCatalog} profile={profile} initialShare={initialShare} initialFeature={readId(query.feature)} />);
+  }
   const catalog = await readCatalog();
-  if (role === "admin") return shell(<AdminWorkbench catalog={catalog} profile={profile} initialShare={initialShare} />);
   return shell(<OfficeWorkbench role={role} catalog={catalog} profile={profile} initialShare={initialShare} initialFeature={readId(query.feature)} />);
 }

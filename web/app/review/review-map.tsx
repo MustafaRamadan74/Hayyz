@@ -16,7 +16,9 @@ import {
   applyBasemapLayer,
   BasemapSwitcher,
   createBasemapLayer,
+  createMapInteractions,
   ensureRedBeltProjection,
+  middleMouseMapHandlers,
   useBasemapPreference,
 } from "../lib/basemaps";
 import { usePreferences } from "../preferences";
@@ -66,6 +68,7 @@ export default function ReviewMap({ items, useCurrent }: { items: ReviewItem[]; 
         enableRotation: false,
       }),
       layers: [tileLayer, proposed, prior],
+      interactions: createMapInteractions(),
       controls: [new ScaleLine({ units: "metric" })],
     });
     const current = { map, tileLayer, proposed, prior };
@@ -137,6 +140,7 @@ export default function ReviewMap({ items, useCurrent }: { items: ReviewItem[]; 
           ref={node}
           tabIndex={0}
           aria-label={copy.mapRegion}
+          {...middleMouseMapHandlers}
           onPointerDownCapture={event => event.currentTarget.focus({ preventScroll: true })}
         />
         <div className="map-controls">

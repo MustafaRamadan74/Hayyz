@@ -63,14 +63,15 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const [drawing, setDrawing] = useState<SketchType | null>(null);
   const [cadOverlay, setCadOverlay] = useState<CadOverlay>();
   const [trace, setTrace] = useState<TraceMode | null>(null);
-  const [rules, setRules] = useState<SnapRules>({});
-  const [tolerance, setTolerance] = useState("0.5");
+  const [rules, setRules] = useState<SnapRules>({ cp_parcel: "edge" });
+  const [tolerance, setTolerance] = useState("0.001");
   const [marker, setMarker] = useState<Point | null>(null);
   const [snap, setSnap] = useState<Snap | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const pending = useRef(false);
+  const pendingDrawTool = useRef<Operation | null>(null);
 
   const current = journal.entries[journal.at];
   const layer = catalog.layers.find(item => item.layerId === layerId);
@@ -96,6 +97,12 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const requests = useOfficeRead<DraftSummary[]>("review/requests?own=true&pageSize=15&page=" + requestPage);
   const mine = requests.data?.filter(request => request.proposerId === profile.id) ?? [];
   const dictQuery = useOfficeRead<Dictionary>(layerId ? "layers/" + layerId + "/dictionary" : null);
+
+  useEffect(() => {
+    const refresh = () => requests.retry();
+    window.addEventListener("acud:map-updated", refresh);
+    return () => window.removeEventListener("acud:map-updated", refresh);
+  }, [requests]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -165,9 +172,25 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
         return;
       }
       if (editLayer) setLayerId(editLayer);
-      setSelected([...selected, ...additions].slice(0, 49));
+      const nextSelected = [...selected, ...additions].slice(0, 49);
+      setSelected(nextSelected);
+      const deferred = pendingDrawTool.current;
+      if (deferred && !lockedSelection) {
+        const needed = deferred === "merge" ? nextSelected.length >= 2
+          : deferred === "shared" ? nextSelected.length === 2
+            : deferred === "draw" || nextSelected.length === 1;
+        if (needed) {
+          pendingDrawTool.current = null;
+          setBox(false);
+          setTrace(null);
+          if (deferred === "split" || deferred === "reshape" || deferred === "shared") setDrawing("LineString");
+          else if (deferred === "draw" || deferred === "replace" || deferred === "multipart" || deferred === "holes") {
+            setDrawing(layer?.geometryType.includes("Polygon") ? "Polygon" : "LineString");
+          }
+        }
+      }
     });
-  }, [formDirty, lockedSelection, labels, run, selected]);
+  }, [formDirty, lockedSelection, labels, run, selected, layer?.geometryType]);
 
   const applyRequest = useCallback(async (detail: Draft) => {
     if (detail.proposerId !== profile.id) throw new Error("This request belongs to another account.");
@@ -276,7 +299,10 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     if (!drawing) return;
     const usesLine = operation === "split" || operation === "reshape" || operation === "shared";
     const key = usesLine ? "toolWkt" : "geometryWkt";
-    const nextFields = { ...fields, [key]: value };
+    const baseFields = operation === "split"
+      ? Object.fromEntries(Object.entries(fields).filter(([k]) => !k.startsWith("partId:")))
+      : fields;
+    const nextFields: Fields = { ...baseFields, [key]: value };
     setFields(nextFields);
     setDrawing(null);
     const currentlyBlocked = !scope
@@ -285,12 +311,34 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       || (operation !== "merge" && operation !== "shared" && operation !== "draw" && selected.length !== 1);
     if (!currentlyBlocked && layer) {
       try {
-        const edit = createEdit(operation, selected, layer, scope, nextFields, dictQuery.data, current, snap, Number(tolerance));
+        const baseSnapshot = operation === "split" ? undefined : current;
+        const edit = createEdit(operation, selected, layer, scope, nextFields, dictQuery.data, baseSnapshot, snap, Number(tolerance));
         void run(async () => {
-          const outcome = "boundary" in edit
-            ? await write<Preview>("spatial/shared-preview", edit.boundary)
-            : await write<Preview>("spatial/preview", edit.command);
-          const snapshot = { preview: outcome, sources: selected, edit };
+          let activeEdit = edit;
+          let outcome = "boundary" in activeEdit
+            ? await write<Preview>("spatial/shared-preview", activeEdit.boundary)
+            : await write<Preview>("spatial/preview", activeEdit.command);
+
+          if (
+            operation === "split"
+            && !outcome.canCreateDraft
+            && outcome.results.length >= 2
+            && outcome.results.every(r => Boolean(r.suggestedBusinessId))
+          ) {
+            const ids = outcome.results.map(r => r.suggestedBusinessId as string);
+            if (new Set(ids).size === ids.length) {
+              const splitFields: Fields = { ...nextFields };
+              ids.forEach((idVal, idx) => { splitFields["partId:" + idx] = idVal; });
+              setFields(splitFields);
+              const firstSnapshot: Snapshot = { preview: outcome, sources: selected, edit: activeEdit };
+              activeEdit = createEdit(operation, selected, layer, scope, splitFields, dictQuery.data, firstSnapshot, snap, Number(tolerance));
+              if (!("boundary" in activeEdit)) {
+                outcome = await write<Preview>("spatial/preview", activeEdit.command);
+              }
+            }
+          }
+
+          const snapshot = { preview: outcome, sources: selected, edit: activeEdit };
           setJournal(previous => {
             const entries = [...previous.entries.slice(0, previous.at + 1), snapshot].slice(-50);
             return { entries, at: entries.length - 1 };
@@ -299,12 +347,13 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
           setTrace(null);
         });
         return;
-      } catch {
-        // Fall through so user can finish any extra tool fields manually before previewing
+      } catch (err) {
+        report(err);
+        toast.error(err instanceof Error ? err.message : labels.invalid);
       }
     }
     setFormDirty(true);
-  }, [drawing, operation, fields, scope, selected, layer, dictQuery.data, current, snap, tolerance, run]);
+  }, [drawing, operation, fields, scope, selected, layer, dictQuery.data, current, snap, tolerance, run, labels.invalid]);
 
   const onTrace = useCallback((value: string) => {
     setFields(previous => ({ ...previous, [operation === "reshape" ? "toolWkt" : "geometryWkt"]: value }));
@@ -495,13 +544,26 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       onStylePreview={() => { setStylePreview(true); cancelMapEdit(); }}
       onToolSelect={op => {
         if (op !== operation) changeTool(op);
-        if (op === "draw" || op === "replace" || op === "multipart" || op === "holes") {
-          setBox(false); setTrace(null); setDrawing(layer?.geometryType.includes("Polygon") ? "Polygon" : "LineString");
-        } else if (op === "split" || op === "reshape" || op === "shared") {
-          setBox(false); setTrace(null); setDrawing("LineString");
-        } else {
+        const isDrawOp = op === "draw" || op === "replace" || op === "multipart" || op === "holes";
+        const isLineOp = op === "split" || op === "reshape" || op === "shared";
+        if (!isDrawOp && !isLineOp) {
+          pendingDrawTool.current = null;
           cancelMapEdit();
+          return;
         }
+        const needCount = op === "draw" ? 0 : op === "shared" ? 2 : 1;
+        const okCount = op === "draw" || (op === "shared" ? selected.length === 2 : selected.length === needCount);
+        if (!okCount) {
+          pendingDrawTool.current = op;
+          cancelMapEdit();
+          toast.info(op === "shared" ? labels.selectMore : labels.selectOne);
+          return;
+        }
+        pendingDrawTool.current = null;
+        setBox(false);
+        setTrace(null);
+        if (isLineOp) setDrawing("LineString");
+        else setDrawing(layer?.geometryType.includes("Polygon") ? "Polygon" : "LineString");
       }}
       cadTraceControl={cadReady && cadTool ? {
         active: Boolean(trace),

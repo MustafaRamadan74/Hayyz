@@ -26,20 +26,42 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
   const id = useId();
   const [input, setInput] = useState("");
   const [search, setSearch] = useState({ query: "", page: 1 });
+  const [scopeFilter, setScopeFilter] = useState("");
   const [selected, setSelected] = useState<string | null>(initialFeature ?? null);
   const [mapRevision, setMapRevision] = useState("");
+  const [liveRefresh, setLiveRefresh] = useState(0);
   const [tab, setTab] = useState<FileTab>(() => {
     if (typeof window === "undefined") return "attributes";
     const t = new URLSearchParams(window.location.search).get("tab");
     return t === "documents" || t === "history" ? t : "attributes";
   });
-  const queryPath = search.query ? "features/search?" + new URLSearchParams({
-    q: search.query, page: String(search.page), pageSize: "15",
-  }) : null;
-  const results = useOfficeRead<SearchPage>(queryPath);
-  const parcel = useOfficeRead<FeatureDetails>(selected ? "features/" + selected : null, mapRevision);
+  const isConsole = role === "office";
+  const consoleParams = new URLSearchParams({
+    page: String(search.page),
+    pageSize: "15",
+  });
+  if (search.query) consoleParams.set("q", search.query);
+  if (scopeFilter) consoleParams.set("scopeId", scopeFilter);
+
+  const queryPath = isConsole
+    ? "features?" + consoleParams.toString()
+    : search.query
+      ? "features/search?" + new URLSearchParams({ q: search.query, page: String(search.page), pageSize: "15" })
+      : null;
+  const results = useOfficeRead<SearchPage>(queryPath, String(liveRefresh) + ":" + mapRevision);
+  const parcel = useOfficeRead<FeatureDetails>(selected ? "features/" + selected : null, mapRevision + ":" + liveRefresh);
   const can = (action: string) =>
     profile.grants.some(grant => grant.layerId === parcel.data?.layerId && grant.action === action);
+
+  const scopes = Array.from(
+    new Map(profile.grants.map(g => [g.scopeId, g.scopeCode])).entries(),
+  ).map(([scopeId, code]) => ({ scopeId, code }));
+
+  useEffect(() => {
+    const onUpdate = () => setLiveRefresh(n => n + 1);
+    window.addEventListener("acud:map-updated", onUpdate);
+    return () => window.removeEventListener("acud:map-updated", onUpdate);
+  }, []);
 
   const select = useCallback((featureId: string, nextTab?: FileTab) => {
     setSelected(prev => {
@@ -162,6 +184,137 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
       </section>
     </div>
   );
+
+  if (isConsole) {
+    return (
+      <div className="office-console">
+        <header className="office-console-header">
+          <h1>{labels.consoleTitle}</h1>
+          <div className="office-console-meta">
+            {results.data && (
+              <span className="record-state">
+                <bdi dir="ltr">{results.data.total}</bdi> {labels.cp_parcel}
+              </span>
+            )}
+            <button
+              type="button"
+              className="ui-button secondary"
+              onClick={() => { results.retry(); parcel.retry(); }}
+            >
+              <Icon name="refresh" size={16} />{labels.refreshDirectory}
+            </button>
+          </div>
+        </header>
+
+        <div className="office-console-grid">
+          <aside className="office-console-dir" aria-label={labels.consoleDirectory}>
+            <form onSubmit={find} className="office-search-form">
+              <label htmlFor={id + "-search"}>{labels.search}</label>
+              <div className="office-search-field">
+                <input
+                  id={id + "-search"}
+                  type="search"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={100}
+                  placeholder={labels.searchHint}
+                  dir={textDirection(input)}
+                  value={input}
+                  onChange={event => {
+                    const val = event.target.value;
+                    setInput(val);
+                    if (!val.trim() && search.query) setSearch({ query: "", page: 1 });
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="ui-button primary"
+                  aria-label={labels.searchSubmit}
+                  title={labels.searchSubmit}
+                >
+                  <Icon name="search" size={16} />
+                </button>
+              </div>
+            </form>
+
+            {scopes.length > 1 && (
+              <div className="office-filter-row">
+                <select
+                  aria-label={labels.consoleDirectory}
+                  value={scopeFilter}
+                  onChange={e => {
+                    setScopeFilter(e.target.value);
+                    setSearch(prev => ({ ...prev, page: 1 }));
+                  }}
+                >
+                  <option value="">{labels.allScopes}</option>
+                  {scopes.map(s => (
+                    <option key={s.scopeId} value={s.scopeId}>{s.code}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <ReadNotice {...results} labels={labels} />
+            {results.data && (
+              <div aria-live="polite">
+                {!results.data.total && <p className="office-note">{labels.noResults}</p>}
+                <ul className="office-directory-list">
+                  {results.data.items.map(row => (
+                    <li key={row.featureId}>
+                      <button
+                        type="button"
+                        className="office-directory-btn"
+                        onClick={() => select(row.featureId)}
+                        aria-pressed={selected === row.featureId}
+                      >
+                        <div className="office-dir-top">
+                          <strong><bdi dir="ltr">{row.label}</bdi></strong>
+                          <span className="record-state active-state">
+                            {row.scopeCode ? <bdi dir="ltr">{row.scopeCode}</bdi> : labels.activeStatus}
+                          </span>
+                        </div>
+                        <div className="office-dir-sub">
+                          <span><OfficeValue value={row.district ?? row.project} /></span>
+                          {row.areaSqM != null && (
+                            <bdi dir="ltr">{row.areaSqM.toLocaleString(locale)} m²</bdi>
+                          )}
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <OfficePager
+                  page={search.page}
+                  canNext={search.page * 15 < results.data.total}
+                  labels={labels}
+                  change={page => setSearch(previous => ({ ...previous, page }))}
+                />
+              </div>
+            )}
+          </aside>
+
+          <section className="office-console-detail" aria-label={labels.parcels}>
+            {!selected && <p className="office-note">{labels.selectParcel}</p>}
+            <ReadNotice {...parcel} labels={labels} />
+            {parcel.data && (
+              <ParcelFile
+                key={parcel.data.featureId}
+                parcel={parcel.data}
+                canExport={can("Export")}
+                canUpload={can("UploadDocument")}
+                canOpenDocuments={can("ReadSource") || can("View")}
+                canRequestRemoval={true}
+                onRemovalRequested={() => parcel.retry()}
+                tab={tab}
+                onTab={setTab}
+              />
+            )}
+          </section>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <WorkspaceLayout

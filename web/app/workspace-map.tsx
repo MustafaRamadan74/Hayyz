@@ -17,6 +17,7 @@ import type { Extent } from "ol/extent";
 import type { Geometry } from "ol/geom";
 import type { ParcelMapFeature, Theme } from "./lib/workspace";
 import { Icon } from "./icons";
+import { createMapInteractions, middleMouseMapHandlers } from "./lib/basemaps";
 import { usePreferences } from "./preferences";
 
 const projection = new Projection({ code: "EPSG:22992", units: "m" });
@@ -79,6 +80,7 @@ export default function WorkspaceMap({ features, selected, sample }: {
     const approvedExtent = layers.approved.getSource()!.getExtent();
     const view = new View({ projection, center: [686030,811220], zoom: 19, minZoom: 12, maxZoom: 24, enableRotation: false });
     const map = new OlMap({ target: container, view, layers: Object.values(layers),
+      interactions: createMapInteractions(),
       controls: [new ScaleLine({ units: "metric" })] });
     state.current = { map, layers, extent: approvedExtent };
     if (approvedExtent && !isEmpty(approvedExtent)) {
@@ -120,7 +122,7 @@ export default function WorkspaceMap({ features, selected, sample }: {
       <bdi className="technical" dir="ltr">EPSG:22992</bdi>
     </div>
     <div className="map-surface" dir="ltr">
-      <div className="map-target" ref={target} tabIndex={0} aria-label={copy.mapRegion} />
+      <div className="map-target" ref={target} tabIndex={0} aria-label={copy.mapRegion} {...middleMouseMapHandlers} />
       <div className="map-controls">
         <button type="button" className="icon-button" aria-label={copy.zoomIn} title={copy.zoomIn} onClick={() => zoom(1)}><Icon name="plus" /></button>
         <button type="button" className="icon-button" aria-label={copy.zoomOut} title={copy.zoomOut} onClick={() => zoom(-1)}><Icon name="minus" /></button>

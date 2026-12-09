@@ -15,7 +15,9 @@ import {
   applyBasemapLayer,
   BasemapSwitcher,
   createBasemapLayer,
+  createMapInteractions,
   ensureRedBeltProjection,
+  middleMouseMapHandlers,
   useBasemapPreference,
 } from "../lib/basemaps";
 import { usePreferences } from "../preferences";
@@ -97,6 +99,7 @@ export default function DashboardMap({
       target: targetRef.current,
       view,
       layers: [tileLayer, vectorLayer],
+      interactions: createMapInteractions(),
       controls: defaultControls({ attribution: false, rotate: false, zoom: false }).extend([
         new ScaleLine({ units: "metric" }),
       ]),
@@ -174,7 +177,14 @@ export default function DashboardMap({
 
   return (
     <div className="dash-map-wrap">
-      <div className="map-target" ref={targetRef} dir="ltr" role="region" aria-label={copy.mapRegion} />
+      <div
+        className="map-target"
+        ref={targetRef}
+        dir="ltr"
+        role="region"
+        aria-label={copy.mapRegion}
+        {...middleMouseMapHandlers}
+      />
       <div className="map-controls">
         <button
           type="button"

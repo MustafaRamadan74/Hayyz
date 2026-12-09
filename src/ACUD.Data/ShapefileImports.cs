@@ -48,31 +48,93 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
             FROM imports.staged_features s WHERE s.job_id=j.job_id) counts
         """;
 
-    public Task<ImportSummary?> FindAsync(Guid actor, Guid job, CancellationToken token) =>
-        db.Database.SqlQueryRaw<ImportSummary>($$"""
-            SELECT {{SummaryColumns}} FROM imports.jobs j {{CountRows}}
-            WHERE j.job_id={0} AND j.scope_id IS NOT NULL AND
-              (imports.can_propose({1},j) OR review.request_access(j.publish_request_id,{1}))
-            """,job,actor).SingleOrDefaultAsync(token);
+    private const string LegacySummaryColumns = """
+        j.job_id AS "JobId",j.original_filename AS "Filename",j.requested_by AS "RequestedBy",j.scope_id AS "ScopeId",
+        j.authority_layer_id AS "AuthorityLayerId",j.target_layer_id AS "TargetLayerId",j.layer_key AS "LayerKey",
+        j.requested_layer_name AS "LayerName",j.stroke AS "Stroke",j.inherit_readers AS "InheritReaders",
+        false AS "ReplaceMatching",
+        j.status AS "Status",j.source_crs AS "SourceCrs",j.source_encoding AS "Encoding",j.geometry_type AS "GeometryType",
+        j.dropped_dimensions AS "DroppedDimensions",j.source_total AS "Total",j.preview_revision AS "Revision",
+        j.configured AS "Configured",j.source_fields AS "Fields",j.field_mapping AS "Mapping",j.key_field AS "KeyField",
+        j.label_field AS "LabelField",j.error_details AS "Errors",j.publish_request_id AS "ReviewId",j.published_layer_id AS "PublishedLayerId",
+        counts.accepted AS "Accepted",counts.rejected AS "Rejected",counts.duplicate AS "Duplicate",0 AS "Replacing"
+        """;
+    private const string LegacyCountRows = """
+        CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE s.status='ready')::int AS accepted,
+            count(*) FILTER (WHERE s.status='rejected')::int AS rejected,
+            count(*) FILTER (WHERE s.status='duplicate')::int AS duplicate
+            FROM imports.staged_features s WHERE s.job_id=j.job_id) counts
+        """;
 
-    public Task<List<ImportSummary>> ListAsync(Guid actor, int page, CancellationToken token) =>
-        db.Database.SqlQueryRaw<ImportSummary>($$"""
-            SELECT {{SummaryColumns}} FROM imports.jobs j {{CountRows}}
-            WHERE j.scope_id IS NOT NULL AND
-                (imports.can_propose({0},j) OR review.request_access(j.publish_request_id,{0}))
-            ORDER BY j.created_at DESC,j.job_id LIMIT 20 OFFSET {1}
-            """,actor,(page-1)*20).ToListAsync(token);
+    public async Task<ImportSummary?> FindAsync(Guid actor, Guid job, CancellationToken token)
+    {
+        try
+        {
+            return await db.Database.SqlQueryRaw<ImportSummary>($$"""
+                SELECT {{SummaryColumns}} FROM imports.jobs j {{CountRows}}
+                WHERE j.job_id={0} AND j.scope_id IS NOT NULL AND
+                  (imports.can_propose({1},j) OR review.request_access(j.publish_request_id,{1}))
+                """, job, actor).SingleOrDefaultAsync(token);
+        }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.UndefinedTable)
+        {
+            return await db.Database.SqlQueryRaw<ImportSummary>($$"""
+                SELECT {{LegacySummaryColumns}} FROM imports.jobs j {{LegacyCountRows}}
+                WHERE j.job_id={0} AND j.scope_id IS NOT NULL AND
+                  (imports.can_propose({1},j) OR review.request_access(j.publish_request_id,{1}))
+                """, job, actor).SingleOrDefaultAsync(token);
+        }
+    }
 
-    public Task<List<ImportPreviewRow>> RowsAsync(Guid actor, Guid job, int page, int size, CancellationToken token) =>
-        db.Database.SqlQuery<ImportPreviewRow>($"""
-            SELECT s.source_row AS "SourceRow",s.source_values AS "Source",s.mapped_values AS "Mapped",
-                ST_AsGeoJSON(s.shape,12)::jsonb AS "Geometry",s.status AS "Status",s.errors AS "Errors",
-                s.matched_feature_id AS "MatchedFeatureId"
-            FROM imports.staged_features s JOIN imports.jobs j USING (job_id)
-            WHERE s.job_id={job} AND j.scope_id IS NOT NULL AND
-                (imports.can_propose({actor},j) OR review.request_access(j.publish_request_id,{actor}))
-            ORDER BY s.source_row LIMIT {size} OFFSET {(page-1)*size}
-            """).ToListAsync(token);
+    public async Task<List<ImportSummary>> ListAsync(Guid actor, int page, CancellationToken token)
+    {
+        try
+        {
+            return await db.Database.SqlQueryRaw<ImportSummary>($$"""
+                SELECT {{SummaryColumns}} FROM imports.jobs j {{CountRows}}
+                WHERE j.scope_id IS NOT NULL AND
+                    (imports.can_propose({0},j) OR review.request_access(j.publish_request_id,{0}))
+                ORDER BY j.created_at DESC,j.job_id LIMIT 20 OFFSET {1}
+                """, actor, (page - 1) * 20).ToListAsync(token);
+        }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.UndefinedTable)
+        {
+            return await db.Database.SqlQueryRaw<ImportSummary>($$"""
+                SELECT {{LegacySummaryColumns}} FROM imports.jobs j {{LegacyCountRows}}
+                WHERE j.scope_id IS NOT NULL AND
+                    (imports.can_propose({0},j) OR review.request_access(j.publish_request_id,{0}))
+                ORDER BY j.created_at DESC,j.job_id LIMIT 20 OFFSET {1}
+                """, actor, (page - 1) * 20).ToListAsync(token);
+        }
+    }
+
+    public async Task<List<ImportPreviewRow>> RowsAsync(Guid actor, Guid job, int page, int size, CancellationToken token)
+    {
+        try
+        {
+            return await db.Database.SqlQuery<ImportPreviewRow>($"""
+                SELECT s.source_row AS "SourceRow",s.source_values AS "Source",s.mapped_values AS "Mapped",
+                    ST_AsGeoJSON(s.shape,12)::jsonb AS "Geometry",s.status AS "Status",s.errors AS "Errors",
+                    s.matched_feature_id AS "MatchedFeatureId"
+                FROM imports.staged_features s JOIN imports.jobs j USING (job_id)
+                WHERE s.job_id={job} AND j.scope_id IS NOT NULL AND
+                    (imports.can_propose({actor},j) OR review.request_access(j.publish_request_id,{actor}))
+                ORDER BY s.source_row LIMIT {size} OFFSET {(page-1)*size}
+                """).ToListAsync(token);
+        }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.UndefinedTable)
+        {
+            return await db.Database.SqlQuery<ImportPreviewRow>($"""
+                SELECT s.source_row AS "SourceRow",s.source_values AS "Source",s.mapped_values AS "Mapped",
+                    ST_AsGeoJSON(s.shape,12)::jsonb AS "Geometry",s.status AS "Status",s.errors AS "Errors",
+                    NULL::uuid AS "MatchedFeatureId"
+                FROM imports.staged_features s JOIN imports.jobs j USING (job_id)
+                WHERE s.job_id={job} AND j.scope_id IS NOT NULL AND
+                    (imports.can_propose({actor},j) OR review.request_access(j.publish_request_id,{actor}))
+                ORDER BY s.source_row LIMIT {size} OFFSET {(page-1)*size}
+                """).ToListAsync(token);
+        }
+    }
 
     public Task<ImportSource?> SourceAsync(Guid actor, Guid job, CancellationToken token) =>
         db.Database.SqlQuery<ImportSource>($"""

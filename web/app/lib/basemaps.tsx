@@ -3,10 +3,48 @@
 import proj4 from "proj4";
 import TileLayer from "ol/layer/Tile";
 import XYZ from "ol/source/XYZ";
+import { defaults as defaultInteractions } from "ol/interaction/defaults";
+import DragPan from "ol/interaction/DragPan";
+import MouseWheelZoom from "ol/interaction/MouseWheelZoom";
 import { get as getProjection } from "ol/proj";
 import { register } from "ol/proj/proj4";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { Locale, Theme } from "./workspace";
+
+export function createMapInteractions(
+  isDrawing?: () => boolean,
+  isBoxSelect?: () => boolean,
+) {
+  return defaultInteractions({
+    dragPan: false,
+    mouseWheelZoom: false,
+  }).extend([
+    new DragPan({
+      onFocusOnly: false,
+      condition: mapBrowserEvent => {
+        const oe = mapBrowserEvent.originalEvent as PointerEvent | MouseEvent | undefined;
+        if (!oe) return false;
+        if (oe.button === 1 || (oe.buttons & 4) !== 0) return true;
+        return oe.button === 0 && !isDrawing?.() && !isBoxSelect?.();
+      },
+    }),
+    new MouseWheelZoom({
+      onFocusOnly: false,
+      useAnchor: true,
+      constrainResolution: false,
+      condition: () => true,
+    }),
+  ]);
+}
+
+export const middleMouseMapHandlers = {
+  onMouseDown: (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button === 1) e.preventDefault();
+  },
+  onAuxClick: (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button === 1) e.preventDefault();
+  },
+};
 
 export type BasemapId = "satellite" | "streets" | "dark" | "grid";
 

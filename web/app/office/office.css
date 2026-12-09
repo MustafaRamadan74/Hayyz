@@ -161,3 +161,35 @@
   .office-search { border-inline-end:0; border-block-end:1px solid var(--line); }
   .office-results { max-block-size:220px; overflow:auto; }
 }
+
+.office-console { display:grid; gap:14px; padding:18px clamp(12px,2.2vw,26px) 26px; min-inline-size:0; }
+.office-console-header { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.office-console-header h1 { font-size:clamp(1.25rem,2.2vw,1.65rem); }
+.office-console-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.office-console-grid {
+  display:grid; grid-template-columns:minmax(310px, 430px) minmax(0, 1fr); gap:16px; align-items:start;
+}
+.office-console-dir, .office-console-detail {
+  border:1px solid var(--line); border-radius:12px; background:var(--surface); min-inline-size:0; overflow:hidden;
+}
+.office-console-dir { padding:14px; display:grid; gap:10px; }
+.office-filter-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.office-filter-row select {
+  min-block-size:38px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:var(--field);
+}
+.office-directory-list { list-style:none; margin:0; padding:0; display:grid; gap:6px; max-block-size:min(62dvh,640px); overflow:auto; }
+.office-directory-btn {
+  display:grid; gap:4px; inline-size:100%; padding:10px 12px; text-align:start;
+  border:1px solid var(--line); border-radius:9px; background:var(--field); transition:background .15s,border-color .15s;
+}
+.office-directory-btn:hover { background:var(--surface-hover); }
+.office-directory-btn[aria-pressed="true"] {
+  border-color:var(--accent); background:var(--acud-red-soft);
+}
+.office-dir-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.office-dir-sub { display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--muted); font-size:.79rem; }
+.office-console-detail { padding:18px clamp(14px,2vw,24px); }
+@media (max-width: 960px) {
+  .office-console-grid { grid-template-columns:minmax(0,1fr); }
+  .office-directory-list { max-block-size:320px; }
+}

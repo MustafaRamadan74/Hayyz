@@ -82,3 +82,40 @@ export function traceCad(path: Point[], start: Anchor, end: Anchor, longEdge: bo
     m + Math.hypot(point[0] - points[i - 1][0], point[1] - points[i - 1][1]) : m, 0);
   return (length(a) > length(b)) === longEdge ? a : b;
 }
+
+function ringArea(ring: Point[]) {
+  let sum = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    sum += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+  }
+  return Math.abs(sum) / 2;
+}
+
+export function extractCadPolygons(layers: CadLayer[]): { layerName: string; wkt: string }[] {
+  const polygons: { layerName: string; wkt: string }[] = [];
+  for (const layer of layers) {
+    for (const rawPath of layer.paths) {
+      if (rawPath.length < 3) continue;
+      const cleaned: Point[] = [];
+      for (const pt of rawPath) {
+        if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+        const prev = cleaned[cleaned.length - 1];
+        if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 1e-6) {
+          cleaned.push([pt[0], pt[1]]);
+        }
+      }
+      if (cleaned.length < 4 && !(cleaned.length === 3 && !equal(cleaned[0], cleaned[cleaned.length - 1]))) continue;
+      const first = cleaned[0];
+      const last = cleaned[cleaned.length - 1];
+      const closeGap = Math.hypot(first[0] - last[0], first[1] - last[1]);
+      if (closeGap > 0.05) continue;
+      const ring = closeGap < 1e-7
+        ? [...cleaned.slice(0, -1), first]
+        : [...cleaned, first];
+      if (ring.length < 4 || ringArea(ring) < 0.1) continue;
+      const coords = ring.map(([x, y]) => `${x.toFixed(4)} ${y.toFixed(4)}`).join(", ");
+      polygons.push({ layerName: layer.name, wkt: `POLYGON((${coords}))` });
+    }
+  }
+  return polygons;
+}

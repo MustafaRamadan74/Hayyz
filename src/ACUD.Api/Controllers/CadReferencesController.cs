@@ -12,10 +12,19 @@ public sealed record CadReferenceUpload(IFormFile File, Guid ScopeId, [Required,
 [ApiController]
 [Route("api/v1/cad/references")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class CadReferencesController(AccessCatalog access, IHttpClientFactory clients, TicketWork work) : ControllerBase
+public sealed class CadReferencesController(AccessCatalog access, IHttpClientFactory clients, TicketWork work,
+    IConfiguration configuration) : ControllerBase
 {
-    private const int FileLimit = 8 * 1024 * 1024;
-    private const int RequestLimit = FileLimit + 64 * 1024;
+    private const int MaxSupportedFileBytes = 100 * 1024 * 1024;
+    private const int RequestLimit = MaxSupportedFileBytes + 64 * 1024;
+
+    private int MaxCadMb => Math.Clamp(
+        configuration.GetValue<int?>("ACUD:MaxCadUploadMb")
+            ?? configuration.GetValue<int?>("ACUD_MAX_CAD_MB")
+            ?? 35,
+        8, 100);
+
+    private long MaxCadBytes => (long)MaxCadMb * 1024 * 1024;
 
     [HttpPost]
     [Consumes("multipart/form-data")]
@@ -28,8 +37,8 @@ public sealed class CadReferencesController(AccessCatalog access, IHttpClientFac
             || !await access.AllowsLayerScopeAsync(actor, input.LayerId, input.ScopeId, AccessAction.ProposeEdit, token))
             return Forbid();
 
-        if (input.File.Length is <= 0 or > FileLimit || Request.Form.Files.Count != 1)
-            return Problem(statusCode: 413, title: "Upload one drawing of at most 8 MiB.");
+        if (input.File.Length <= 0 || input.File.Length > MaxCadBytes || Request.Form.Files.Count != 1)
+            return Problem(statusCode: 413, title: $"Upload one drawing of at most {MaxCadMb} MiB.");
         var extension = Path.GetExtension(input.File.FileName).ToLowerInvariant();
         if (extension is not (".dxf" or ".dwg"))
             return Problem(statusCode: 400, title: "Choose an ASCII DXF or AutoCAD DWG (AC1015–AC1032) drawing.");
@@ -44,7 +53,7 @@ public sealed class CadReferencesController(AccessCatalog access, IHttpClientFac
         var source = await work.DownloadAsync(ticketId, documentId, version, SessionAuthentication.UserId(User), token);
         if (source is null) return NotFound();
         var extension = Path.GetExtension(source.OriginalFilename).ToLowerInvariant();
-        if (extension is not (".dxf" or ".dwg") || source.Content.Length > FileLimit)
+        if (extension is not (".dxf" or ".dwg") || source.Content.Length > MaxCadBytes)
             return Problem(statusCode: 422, title: "The original is available, but this version cannot be previewed.");
         return await DecodeAsync(new MemoryStream(source.Content, writable: false), source.Content.Length,
             extension, sourceSrid, units, token);

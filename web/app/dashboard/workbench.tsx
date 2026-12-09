@@ -142,6 +142,12 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
     }
   }, [error, copy.unavailable]);
 
+  useEffect(() => {
+    const refresh = () => retry();
+    window.addEventListener("acud:map-updated", refresh);
+    return () => window.removeEventListener("acud:map-updated", refresh);
+  }, [retry]);
+
   const hasFilters = Boolean(category || scopeId || district || landUse);
   function clearFilters() {
     setCategory("");

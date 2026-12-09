@@ -1,5 +1,9 @@
 const en = {
-  cad: "CAD reference", file: "CAD file", formats: "ASCII DXF or AutoCAD DWG (2000–2024 / AC1015–AC1032), up to 8 MiB.",
+  cad: "CAD reference", file: "CAD file", formats: "ASCII DXF or AutoCAD DWG (AC1015–AC1032), default up to 35 MiB (configurable up to 100 MiB).",
+  saveToDb: "Save CAD Geometry to Database (Submit for Review)",
+  savingToDb: "Submitting CAD geometries...",
+  noClosedPolygons: "No closed CAD polygons found in the enabled layers to save as parcels.",
+  savedToDb: "CAD polygon(s) submitted to Review Queue.",
   read: "Read drawing", reading: "Reading drawing…", alignment: "Drawing alignment", local: "Two control points",
   epsg: "Known EPSG code", sourceEpsg: "Source EPSG code", units: "Drawing units", chooseUnits: "Choose units",
   m: "Metres", mm: "Millimetres", cm: "Centimetres", ft: "International feet", in: "Inches", deg: "Degrees",
@@ -21,7 +25,11 @@ const en = {
   uploadError: "The CAD drawing could not be read.",
 };
 const ar: typeof en = {
-  cad: "مرجع CAD", file: "ملف CAD", formats: "ASCII DXF أو AutoCAD DWG (2000–2024 / AC1015–AC1032)، حتى ٨ MiB.",
+  cad: "مرجع CAD", file: "ملف CAD", formats: "ASCII DXF أو AutoCAD DWG (AC1015–AC1032)، الافتراضي حتى ٣٥ MiB (قابل للزيادة حتى ١٠٠ MiB).",
+  saveToDb: "حفظ هندسة CAD في قاعدة البيانات (إرسال للمراجعة)",
+  savingToDb: "جارٍ إرسال أشكال CAD للمراجعة...",
+  noClosedPolygons: "لا توجد مضلعات مغلقة صالحة في طبقات CAD المفعلة لحفظها كقطع أراضي.",
+  savedToDb: "تم إرسال مضلعات CAD إلى قائمة المراجعة بنجاح.",
   read: "قراءة الرسم", reading: "جارٍ قراءة الرسم…", alignment: "محاذاة الرسم", local: "نقطتا ضبط",
   epsg: "رمز EPSG معروف", sourceEpsg: "رمز EPSG للمصدر", units: "وحدات الرسم", chooseUnits: "اختر الوحدات",
   m: "متر", mm: "ملليمتر", cm: "سنتيمتر", ft: "قدم دولية", in: "بوصة", deg: "درجة",

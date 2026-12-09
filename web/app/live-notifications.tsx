@@ -135,11 +135,20 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
           workHub.on("Changed", () => {
             if (closed) return;
             setTick(n => n + 1);
+            window.dispatchEvent(new CustomEvent("acud:map-updated"));
             toast.info(localeRef.current === "ar" ? "تحديث جديد في مهام العمل" : "New work queue update");
+          });
+          workHub.on("MapUpdated", (payload?: { scopeId?: string | null; layerId?: string | null; featureId?: string | null }) => {
+            if (closed) return;
+            setTick(n => n + 1);
+            window.dispatchEvent(new CustomEvent("acud:map-updated", { detail: payload ?? {} }));
           });
           workHub.on("Activity", (payload: ActivityPush) => {
             if (closed) return;
             setTick(n => n + 1);
+            if (payload.action === "review_approved" || payload.action === "removal_approved") {
+              window.dispatchEvent(new CustomEvent("acud:map-updated", { detail: payload }));
+            }
             const message = localeRef.current === "ar" ? payload.titleAr : payload.titleEn;
             const label = payload.actorName ? `${payload.actorName}: ${message}` : message;
             if (payload.action === "review_rejected") toast.warning(label);

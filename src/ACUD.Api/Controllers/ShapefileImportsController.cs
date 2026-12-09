@@ -38,6 +38,11 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
         await staging.FindAsync(Actor,id,token) is not null
             ? await staging.RowsAsync(Actor,id,page,pageSize,token) : NotFound();
 
+    private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".zip", ".rar", ".dwg", ".dxf", ".geojson", ".json", ".gpkg", ".kml", ".kmz"
+    };
+
     [HttpPost]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(RequestLimit)]
@@ -48,9 +53,10 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
     {
         var name = Path.GetFileName(input.File.FileName.Replace('\\','/'));
         if (input.File.Length is <=0 or >FileLimit || Request.Form.Files.Count!=1)
-            return Problem(statusCode:413,title:"Upload one ZIP file of at most 100 MiB.");
-        if (name.Length is <5 or >240 || name.Any(char.IsControl) || !name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))
-            return Problem(statusCode:400,title:"Supply a named .zip archive.");
+            return Problem(statusCode:413,title:"Upload one spatial file or archive (.zip, .rar, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, .kmz) of at most 100 MiB.");
+        var ext = Path.GetExtension(name);
+        if (name.Length is <5 or >240 || name.Any(char.IsControl) || !AllowedExtensions.Contains(ext))
+            return Problem(statusCode:400,title:"Supply a supported spatial file (.zip, .rar, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, or .kmz).");
         if (!await access.AllowsLayerScopeAsync(Actor,input.AuthorityLayerId,input.ScopeId,AccessAction.View,token)
             || !await access.AllowsLayerScopeAsync(Actor,input.AuthorityLayerId,input.ScopeId,AccessAction.ProposeEdit,token))
             return Forbid();
@@ -70,11 +76,13 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
         if (source.Revision!=input.Revision) return Problem(statusCode:409,title:"The staging revision changed.");
         if (input.SourceSrid is int supplied && !await staging.HasProjectionAsync(supplied,token))
             return Problem(statusCode:400,title:"The selected EPSG code is unavailable in PostGIS.");
+        var meta = await staging.FindAsync(Actor,id,token);
 
         using var client = clients.CreateClient("shapefile-reader");
         if (client.BaseAddress is null) return Problem(statusCode:503,title:"Spatial archive reader is unavailable.");
         var path = "decode?srid=" + input.SourceSrid + "&encoding=" + Uri.EscapeDataString(input.Encoding ?? "")
-            + "&layer=" + Uri.EscapeDataString(input.LayerName ?? "");
+            + "&layer=" + Uri.EscapeDataString(input.LayerName ?? "")
+            + "&filename=" + Uri.EscapeDataString(meta?.Filename ?? "");
         using var data = new ByteArrayContent(source.Content);
         using var response = await client.PostAsync(path,data,token);
         if ((int)response.StatusCode>=500) return Problem(statusCode:503,title:"Spatial archive reader is busy or unavailable.");

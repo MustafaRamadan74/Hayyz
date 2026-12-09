@@ -1,9 +1,10 @@
-export async function sessionPost(path: string, body?: object, method: "POST" | "PUT" = "POST") {
-  const token = await requestToken();
+export async function sessionPost(path: string, body?: object, method: "POST" | "PUT" = "POST", signal?: AbortSignal) {
+  const token = await requestToken(signal);
   return fetch("/api/v1/" + path, {
     method,
     headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   });
 }
 
@@ -21,8 +22,8 @@ export async function sessionWrite<T>(path: string, body?: object, method: "POST
     problem?.current);
 }
 
-async function requestToken() {
-  const csrf = await fetch("/api/v1/auth/csrf", { cache: "no-store" });
+async function requestToken(signal?: AbortSignal) {
+  const csrf = await fetch("/api/v1/auth/csrf", { cache: "no-store", signal });
   if (!csrf.ok) throw new Error("Request token unavailable.");
   const { token } = await csrf.json() as { token: string };
   return token;

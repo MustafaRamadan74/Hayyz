@@ -24,6 +24,9 @@ const en = {
   created: "Created", updated: "Updated", split: "Split", merge: "Merged", archived: "Archived",
   documentUploaded: "Document uploaded", hideEmptyFields: "Hide empty fields",
   removeFeature: "Remove Feature", pendingRemovalApproval: "Pending Removal Approval",
+  consoleTitle: "Administrative Parcel Console", consoleDirectory: "Parcel Directory",
+  allScopes: "All Scopes", areaHeader: "Area (m²)", statusHeader: "Status", codeHeader: "Parcel Code",
+  districtHeader: "District / Project", activeStatus: "Active", refreshDirectory: "Refresh",
   cp_parcel: "Parcels", au_cluster: "Clusters", au_setback_area: "Setback areas",
   au_gross_land_area: "Gross land areas", au_district_project: "District projects",
 } as const;
@@ -52,6 +55,9 @@ const ar: Record<keyof typeof en, string> = {
   created: "إنشاء", updated: "تحديث", split: "تقسيم", merge: "دمج", archived: "أرشفة",
   documentUploaded: "رفع مستند", hideEmptyFields: "إخفاء الحقول الفارغة",
   removeFeature: "حذف القطعة", pendingRemovalApproval: "بانتظار موافقة الحذف",
+  consoleTitle: "إدارة ملفات القطع الإدارية", consoleDirectory: "دليل القطع المتاحة",
+  allScopes: "كل النطاقات", areaHeader: "المساحة (م²)", statusHeader: "الحالة", codeHeader: "كود القطعة",
+  districtHeader: "الحي / المشروع", activeStatus: "نشطة", refreshDirectory: "تحديث",
   cp_parcel: "قطع الأراضي", au_cluster: "التجمعات", au_setback_area: "مناطق الارتداد",
   au_gross_land_area: "مساحات الأراضي الإجمالية", au_district_project: "مشروعات الأحياء",
 };

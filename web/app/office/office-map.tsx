@@ -20,7 +20,9 @@ import {
   applyBasemapLayer,
   BasemapSwitcher,
   createBasemapLayer,
+  createMapInteractions,
   ensureRedBeltProjection,
+  middleMouseMapHandlers,
   useBasemapPreference,
 } from "../lib/basemaps";
 import { usePreferences } from "../preferences";
@@ -80,6 +82,8 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
   const [loadError, setLoadError] = useState(false);
   const [extentError, setExtentError] = useState(false);
   const [mode, setMode] = useState<Mode | null>(null);
+  const modeRef = useRef<Mode | null>(null);
+  modeRef.current = mode;
   const [measured, setMeasured] = useState<{ mode: Mode; value: number } | null>(null);
   const mapTarget = useRef<HTMLDivElement>(null);
   const state = useRef<MapState | null>(null);
@@ -97,6 +101,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
     const view = new View({ projection, center: [686330, 811360], resolution: 2,
       minResolution: .025, maxResolution: 100000, enableRotation: false });
     const map = new OlMap({ target, view, layers: [tileLayer, ...layers.values(), focus, measurements],
+      interactions: createMapInteractions(() => Boolean(modeRef.current)),
       controls: [new ScaleLine({ units: "metric" })] });
     const updateBounds = () => {
       const size = map.getSize();
@@ -191,7 +196,13 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
     void load();
     const timer = setInterval(load, 4000);
     document.addEventListener("visibilitychange", load);
-    return () => { abort.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", load); };
+    window.addEventListener("acud:map-updated", load);
+    return () => {
+      abort.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
+      window.removeEventListener("acud:map-updated", load);
+    };
   }, []);
 
   useEffect(() => {
@@ -325,6 +336,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
     <div className={"map-surface" + (grid ? "" : " plain-map")} dir="ltr" data-extent={bounds?.join(",")}
       data-map-source={overview || denseLayers.length ? "mvt" : "bbox"}>
       <div className="map-target" ref={mapTarget} tabIndex={0} aria-label={copy.mapRegion}
+        {...middleMouseMapHandlers}
         onPointerDownCapture={event => event.currentTarget.focus({ preventScroll: true })} />
       <div className="map-controls">
         <button type="button" className="icon-button" aria-label={copy.zoomIn} title={copy.zoomIn} onClick={() => zoom(1)}><Icon name="plus" /></button>

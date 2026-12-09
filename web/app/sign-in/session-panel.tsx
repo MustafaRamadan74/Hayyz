@@ -1,7 +1,8 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { toast } from "sonner";
 import type { Profile } from "../lib/workspace";
 import type { Copy } from "../lib/copy";
 import { Icon } from "../icons";
@@ -14,26 +15,49 @@ export default function SessionPanel({ notice }: { notice?: "noRole" | "password
   const [pending, setPending] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState<keyof Copy | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setPending(true);
     setMessage(null);
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let timedOut = false;
+    const coldStartTimer = setTimeout(() => {
+      setMessage("wakingServer");
+      toast.info(copy.wakingServer);
+    }, 6000);
+    const hardTimeoutTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 45000);
     try {
       const result = await sessionPost("auth/login", {
         userName: form.get("username"),
         password: form.get("password"),
-      });
+      }, "POST", controller.signal);
       if (result.ok) {
         window.location.replace("/workspace");
         return;
       }
-      setMessage(result.status === 429 ? "rateLimit" : result.status === 401 ? "authFailure" : "signInError");
+      const nextMsg: keyof Copy = result.status === 429 ? "rateLimit" : result.status === 401 ? "authFailure" : "signInError";
+      setMessage(nextMsg);
+      if (result.status >= 500) toast.error(copy.signInError);
     } catch {
-      setMessage("authUnavailable");
+      const errMsg: keyof Copy = timedOut ? "signInTimeout" : "authUnavailable";
+      setMessage(errMsg);
+      toast.error(copy[errMsg]);
+    } finally {
+      clearTimeout(coldStartTimer);
+      clearTimeout(hardTimeoutTimer);
+      if (abortRef.current === controller) abortRef.current = null;
+      setPending(false);
     }
-    setPending(false);
   }
 
   return (

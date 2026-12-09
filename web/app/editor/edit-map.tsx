@@ -26,7 +26,9 @@ import {
   applyBasemapLayer,
   BasemapSwitcher,
   createBasemapLayer,
+  createMapInteractions,
   ensureRedBeltProjection,
+  middleMouseMapHandlers,
   useBasemapPreference,
 } from "../lib/basemaps";
 import { usePreferences } from "../preferences";
@@ -157,13 +159,16 @@ export default function EditMap({
   const [coordinates, setCoordinates] = useState("");
   const [error, setError] = useState(false);
   const [traceStatus, setTraceStatus] = useState("");
-  const [liveSnapEnabled, setLiveSnapEnabled] = useState(true);
-  const [snapTolerancePx, setSnapTolerancePx] = useState(15);
+  const [reloadTick, setReloadTick] = useState(0);
   const [sketchStats, setSketchStats] = useState<{ vertices: number; measure: number } | null>(null);
 
   const target = useRef<HTMLDivElement>(null);
   const current = useRef<State | null>(null);
   const draw = useRef<Draw | null>(null);
+  const drawingActiveRef = useRef(false);
+  drawingActiveRef.current = Boolean(drawing);
+  const boxActiveRef = useRef(false);
+  boxActiveRef.current = box;
   const cadView = useRef({ raw: false, fit: 0 });
   const raw = Boolean(cad?.raw);
   const cadVisible = Boolean(cad?.visible && cad.layers.length);
@@ -195,6 +200,7 @@ export default function EditMap({
       target: element,
       view,
       layers: [tileLayer, ...layers.values(), cad, proposed, approved, sketch, markers, anchors, snapIndicator],
+      interactions: createMapInteractions(() => drawingActiveRef.current, () => boxActiveRef.current),
       controls: [new ScaleLine({ units: "metric" })],
     });
     const state = { map, tileLayer, layers, approved, proposed, sketch, markers, cad, anchors, snapIndicator };
@@ -240,6 +246,12 @@ export default function EditMap({
   }, [basemap]);
 
   useEffect(() => {
+    const refresh = () => setReloadTick(n => n + 1);
+    window.addEventListener("acud:map-updated", refresh);
+    return () => window.removeEventListener("acud:map-updated", refresh);
+  }, []);
+
+  useEffect(() => {
     const state = current.current;
     if (!state || !bounds) return;
     const visible = viewLayers ? viewLayers.split(",") : [];
@@ -265,7 +277,7 @@ export default function EditMap({
       clearTimeout(timer);
       abort.abort();
     };
-  }, [catalog, bounds, viewLayers, scope, raw]);
+  }, [catalog, bounds, viewLayers, scope, raw, reloadTick]);
 
   useEffect(() => {
     if (current.current) current.current.layers.forEach(layer => layer.getSource()!.clear());
@@ -490,7 +502,15 @@ export default function EditMap({
     }
     const sketchSource = state.sketch.getSource()!;
     const indicatorSource = state.snapIndicator.getSource()!;
-    const interaction = new Draw({ source: sketchSource, type: drawing, stopClick: true });
+    const interaction = new Draw({
+      source: sketchSource,
+      type: drawing,
+      stopClick: true,
+      condition: event => {
+        const oe = event.originalEvent as PointerEvent | MouseEvent | undefined;
+        return !oe || (oe.button === 0 && (oe.buttons & 4) === 0);
+      },
+    });
 
     let geomKey: EventsKey | undefined;
     interaction.on("drawstart", evt => {
@@ -526,39 +546,37 @@ export default function EditMap({
     state.map.addInteraction(interaction);
     draw.current = interaction;
 
-    // Add Snap interactions AFTER Draw
+    // Permanently attach Snap interactions AFTER Draw (default 14px UI snap, 1 mm server snap precision)
     const snaps: SnapInteraction[] = [];
-    if (liveSnapEnabled) {
-      const pxTolerance = Math.max(snapTolerancePx, tolerance > 0 ? Math.min(30, snapTolerancePx) : snapTolerancePx);
-      const snapSources: { source: Source | null | undefined; vertex: boolean; edge: boolean }[] = [];
+    const pxTolerance = 14;
+    const snapSources: { source: Source | null | undefined; vertex: boolean; edge: boolean }[] = [];
 
-      const activeLayerSrc = state.layers.get(layerId)?.getSource();
-      if (activeLayerSrc) snapSources.push({ source: activeLayerSrc, vertex: true, edge: true });
+    const activeLayerSrc = state.layers.get(layerId)?.getSource();
+    if (activeLayerSrc) snapSources.push({ source: activeLayerSrc, vertex: true, edge: true });
 
-      const approvedSrc = state.approved.getSource();
-      if (approvedSrc) snapSources.push({ source: approvedSrc, vertex: true, edge: true });
+    const approvedSrc = state.approved.getSource();
+    if (approvedSrc) snapSources.push({ source: approvedSrc, vertex: true, edge: true });
 
-      if (cadVisible && !raw) {
-        snapSources.push({ source: state.cad.getSource(), vertex: true, edge: true });
-      }
-
-      Object.entries(rules).forEach(([id, mode]) => {
-        if (id === layerId || mode === "off") return;
-        const src = state.layers.get(id)?.getSource();
-        if (src) snapSources.push({ source: src, vertex: mode === "vertex", edge: mode === "edge" });
-      });
-
-      snapSources.forEach(({ source, vertex, edge }) => {
-        if (!source) return;
-        const snap = new SnapInteraction({ source, vertex, edge, pixelTolerance: pxTolerance });
-        state.map.addInteraction(snap);
-        snaps.push(snap);
-      });
+    if (cadVisible && !raw) {
+      snapSources.push({ source: state.cad.getSource(), vertex: true, edge: true });
     }
+
+    Object.entries(rules).forEach(([id, mode]) => {
+      if (id === layerId || mode === "off") return;
+      const src = state.layers.get(id)?.getSource();
+      if (src) snapSources.push({ source: src, vertex: mode === "vertex", edge: mode === "edge" });
+    });
+
+    snapSources.forEach(({ source, vertex, edge }) => {
+      if (!source) return;
+      const snap = new SnapInteraction({ source, vertex, edge, pixelTolerance: pxTolerance });
+      state.map.addInteraction(snap);
+      snaps.push(snap);
+    });
 
     const moveKey = state.map.on("pointermove", evt => {
       indicatorSource.clear();
-      if (!liveSnapEnabled || evt.dragging) return;
+      if (evt.dragging) return;
       for (const s of snaps) {
         const result = s.snapTo(evt.pixel, evt.coordinate, state.map);
         if (result?.vertex) {
@@ -578,7 +596,7 @@ export default function EditMap({
       indicatorSource.clear();
       setSketchStats(null);
     };
-  }, [catalog, drawing, rules, tolerance, liveSnapEnabled, snapTolerancePx, layerId, cadVisible, onSketch, raw, pick]);
+  }, [catalog, drawing, rules, layerId, cadVisible, onSketch, raw, pick]);
 
   function zoom(delta: number) {
     const view = current.current?.map.getView();
@@ -655,6 +673,7 @@ export default function EditMap({
           ref={target}
           tabIndex={0}
           aria-label={copy.mapRegion}
+          {...middleMouseMapHandlers}
           onPointerDownCapture={event => event.currentTarget.focus({ preventScroll: true })}
         />
 
@@ -719,28 +738,6 @@ export default function EditMap({
                   <Icon name="undo" size={16} />
                   {locale === "ar" ? "تراجع عن نقطة" : "Undo Vertex"}
                 </button>
-                <button
-                  type="button"
-                  className="ui-button secondary"
-                  aria-pressed={liveSnapEnabled}
-                  onClick={() => setLiveSnapEnabled(v => !v)}
-                >
-                  <Icon name="snap" size={15} />
-                  {locale === "ar" ? "التقاط" : "Snap"}
-                </button>
-                {liveSnapEnabled && (
-                  <label className="editor-sketch-tol">
-                    <select
-                      aria-label={locale === "ar" ? "مسافة الالتقاط" : "Snap px"}
-                      value={snapTolerancePx}
-                      onChange={e => setSnapTolerancePx(Number(e.target.value))}
-                    >
-                      <option value={10}>10px</option>
-                      <option value={15}>15px</option>
-                      <option value={20}>20px</option>
-                    </select>
-                  </label>
-                )}
               </>
             )}
             {cadTraceControl?.active && cadTraceControl.showLongEdge && (

@@ -1,6 +1,8 @@
 
 "use client";
 
+import { zipSync } from "fflate";
+
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
@@ -235,19 +237,78 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
   const [name, setName] = useState("");
   const [layer, setLayer] = useState(available.find(layer => layer.layerId === "cp_parcel")?.layerId ?? available[0]?.layerId ?? "");
   const [scope, setScope] = useState("");
+  const [bundling, setBundling] = useState(false);
   const scopes = profile.grants.filter(grant => grant.layerId === layer && grant.action === "ProposeEdit");
   const key = useRef<string | null>(null);
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  const formRef = useRef<HTMLFormElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+
+  function buildFormData(sourceForm: HTMLFormElement) {
+    const form = new FormData(sourceForm);
     if (!newLayer) form.set("targetLayerId", layer);
     if (mode === "replace") form.set("replaceMatching", "true");
     else form.delete("replaceMatching");
+    return form;
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = buildFormData(event.currentTarget);
     key.current ??= crypto.randomUUID();
     upload(form, key.current);
   }
-  return <form className="import-form" onSubmit={submit} onChange={() => { key.current = null; }}>
-    <fieldset disabled={busy}>
+
+  async function handleGdbFolder(fileList: FileList | null) {
+    if (!fileList?.length || !formRef.current) return;
+    if (!formRef.current.reportValidity()) {
+      if (folderInputRef.current) folderInputRef.current.value = "";
+      return;
+    }
+    const rawFiles = Array.from(fileList).filter(file => {
+      const rel = (file.webkitRelativePath || file.name).replaceAll("\\", "/");
+      const base = rel.split("/").pop()?.toLowerCase() ?? "";
+      return rel && !rel.includes("__MACOSX/") && !base.startsWith("._") && base !== ".ds_store"
+        && base !== "thumbs.db" && !base.endsWith(".lock");
+    });
+    const hasGdbContent = rawFiles.some(file => {
+      const rel = (file.webkitRelativePath || file.name).toLowerCase();
+      return rel.endsWith(".gdbtable") || rel.includes(".gdb/");
+    });
+    if (!rawFiles.length || !hasGdbContent) {
+      toast.error(labels.gdbInvalidFolder);
+      if (folderInputRef.current) folderInputRef.current.value = "";
+      return;
+    }
+    setBundling(true);
+    try {
+      const firstRel = (rawFiles[0].webkitRelativePath || rawFiles[0].name).replaceAll("\\", "/");
+      const segments = firstRel.split("/").filter(Boolean);
+      const gdbSegment = segments.find(seg => seg.toLowerCase().endsWith(".gdb"))
+        ?? `${(segments[0] || "dataset").replace(/\.gdb$/i, "")}.gdb`;
+      const entries: Record<string, Uint8Array> = {};
+      for (const file of rawFiles) {
+        const rel = (file.webkitRelativePath || file.name).replaceAll("\\", "/").replace(/^\/+/, "");
+        const parts = rel.split("/").filter(Boolean);
+        const zipPath = rel.toLowerCase().includes(".gdb/")
+          ? rel
+          : `${gdbSegment}/${parts.length > 1 ? parts.slice(1).join("/") : file.name}`;
+        entries[zipPath] = new Uint8Array(await file.arrayBuffer());
+      }
+      const zipped = zipSync(entries, { level: 1 });
+      const zipFile = new File([new Uint8Array(zipped)], `${gdbSegment}.zip`, { type: "application/zip" });
+      const form = buildFormData(formRef.current);
+      form.set("file", zipFile);
+      upload(form, crypto.randomUUID());
+    } catch {
+      toast.error(labels.gdbInvalidFolder);
+    } finally {
+      if (folderInputRef.current) folderInputRef.current.value = "";
+      setBundling(false);
+    }
+  }
+
+  return <form ref={formRef} className="import-form" onSubmit={submit} onChange={() => { key.current = null; }}>
+    <fieldset disabled={busy || bundling}>
       <div className="import-fields">
         <label>{labels.mode}<select value={mode} onChange={event => setMode(event.target.value as "append" | "replace" | "new")}>
           <option value="append">{labels.append}</option>
@@ -272,9 +333,17 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
         </div>
         <label className="import-check"><input type="checkbox" name="inheritReaders" value="true" />{labels.readers}</label>
       </>}
-      <label>{labels.file}<input type="file" name="file" required accept=".zip,application/zip" /></label>
+      <label>{labels.file}<input type="file" name="file" required
+        accept=".zip,.rar,.dwg,.dxf,.geojson,.json,.gpkg,.kml,.kmz,application/zip,application/vnd.rar,application/x-rar-compressed,application/geo+json,application/json,application/geopackage+sqlite3,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" /></label>
+      <input ref={folderInputRef} type="file" hidden multiple
+        {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+        onChange={event => void handleGdbFolder(event.currentTarget.files)} />
       <p className="import-muted">{labels.zipHelp}</p>
-      <button className="ui-button primary" disabled={!layer || !scopes.length}>{labels.upload}</button>
+      <div className="import-actions">
+        <button className="ui-button primary" disabled={!layer || !scopes.length || bundling}>{labels.upload}</button>
+        <button className="ui-button secondary" type="button" disabled={!layer || !scopes.length || bundling}
+          onClick={() => folderInputRef.current?.click()}>{bundling ? labels.bundlingGdb : labels.selectGdbFolder}</button>
+      </div>
     </fieldset>
   </form>;
 }

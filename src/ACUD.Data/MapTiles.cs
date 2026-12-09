@@ -11,6 +11,9 @@ public sealed record MapTile(byte[] Bytes, bool CacheHit);
 public sealed class MapTileCache : IDisposable
 {
     private readonly MemoryCache tiles = new(new MemoryCacheOptions { SizeLimit = 32 * 1024 * 1024 });
+    private int _generation;
+
+    internal int Generation => Volatile.Read(ref _generation);
 
     internal bool TryRead(object key, out byte[]? bytes) => tiles.TryGetValue(key, out bytes);
 
@@ -22,6 +25,12 @@ public sealed class MapTileCache : IDisposable
                 Size = bytes.Length + 512,
                 AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(90)
             });
+    }
+
+    public void Clear()
+    {
+        Interlocked.Increment(ref _generation);
+        tiles.Compact(1.0);
     }
 
     public void Dispose() => tiles.Dispose();
@@ -43,7 +52,7 @@ public sealed class MapTiles(ACUDDbContext db, MapTileCache cache)
                FROM auth.effective_grants g WHERE g.user_id={actor} AND g.action='View'
             ), '') AS "Value" FROM catalog.map_revision r
             """).SingleAsync(token);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{actor:D}:{value}")));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{actor:D}:{cache.Generation}:{value}")));
     }
 
     public async Task<MapTile?> ReadAsync(Guid actor, string layer, Guid? scope, int z, int x, int y, CancellationToken token)
@@ -61,7 +70,8 @@ public sealed class MapTiles(ACUDDbContext db, MapTileCache cache)
             """).SingleOrDefaultAsync(token);
         if (access is null || access.Scopes.Length == 0) return null;
 
-        var key = new TileKey(actor, layer, string.Join(',', access.Scopes), access.Revision, z, x, y);
+        var generation = cache.Generation;
+        var key = new TileKey(generation, actor, layer, string.Join(',', access.Scopes), access.Revision, z, x, y);
         if (cache.TryRead(key, out var cached) && cached is not null)
             return new MapTile(cached, true);
 
@@ -93,5 +103,5 @@ public sealed class MapTiles(ACUDDbContext db, MapTileCache cache)
     }
 
     private sealed record TileAccess(long Revision, Guid[] Scopes);
-    private sealed record TileKey(Guid Actor, string Layer, string Scopes, long Revision, int Z, int X, int Y);
+    private sealed record TileKey(int Generation, Guid Actor, string Layer, string Scopes, long Revision, int Z, int X, int Y);
 }

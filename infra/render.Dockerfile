@@ -35,7 +35,7 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 COPY --from=web-build /build-trust.pem /etc/ssl/certs/build-trust.pem
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 update \
-    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates chromium-headless-shell fonts-noto-core libicu76 libssl3t64 python3 python3-gdal tini tzdata \
+    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates chromium-headless-shell fonts-noto-core libarchive-tools libicu76 libssl3t64 python3 python3-gdal tini tzdata unar \
     && rm -rf /var/lib/apt/lists/* \
     && for account in api web pdf shapes; do useradd --system --user-group --no-create-home "acud-$account"; done \
     && install -d -o acud-api -g acud-api -m 700 /app/keys

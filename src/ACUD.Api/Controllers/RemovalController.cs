@@ -29,7 +29,8 @@ public sealed record FeatureRemovalSummary(
 [ApiController]
 [Route("api/v1/admin/removals")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class RemovalController(ACUDDbContext database, AccessCatalog access, WorkSignals signals) : ControllerBase
+public sealed class RemovalController(ACUDDbContext database, AccessCatalog access, WorkSignals signals,
+    MapTileCache tileCache) : ControllerBase
 {
     private Guid Actor => SessionAuthentication.UserId(User);
 
@@ -148,6 +149,11 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
         if (!applied)
             return Problem(statusCode: 409, title: "This removal request was already decided or the parcel version changed.");
 
+        if (approved)
+        {
+            tileCache.Clear();
+            await signals.MapUpdatedAsync(featureId: existing.FeatureId);
+        }
         await signals.NotifyActivityAsync(new(Actor, approved ? "removal_approved" : "removal_rejected",
             approved ? $"Parcel removal approved: {existing.Label}" : $"Parcel removal rejected: {existing.Label}",
             approved ? $"تمت الموافقة على حذف وأرشفة القطعة: {existing.Label}" : $"تم رفض طلب حذف القطعة: {existing.Label}",

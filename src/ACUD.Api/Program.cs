@@ -20,8 +20,8 @@ var builder = WebApplication.CreateBuilder(args);
 const long maxUploadRequestBytes = 110L * 1024 * 1024;
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maxUploadRequestBytes);
 builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maxUploadRequestBytes);
-var connection = builder.Configuration.GetConnectionString("ACUD")
-    ?? throw new InvalidOperationException("Configure ConnectionStrings__ACUD before starting the API.");
+var connection = NormalizePostgresConnectionString(builder.Configuration.GetConnectionString("ACUD")
+    ?? throw new InvalidOperationException("Configure ConnectionStrings__ACUD before starting the API."));
 builder.Services.AddDbContext<ACUDDbContext>(options =>
     options.UseNpgsql(connection, provider => provider.UseNetTopologySuite()));
 builder.Services.AddIdentityCore<ACUDUser>(options =>
@@ -149,20 +149,66 @@ app.MapControllers();
 await ApplyPendingMigrationsAsync(app);
 app.Run();
 
+static string NormalizePostgresConnectionString(string raw)
+{
+    var trimmed = raw.Trim();
+    if (!trimmed.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+        && !trimmed.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+        return trimmed;
+
+    var uri = new Uri(trimmed);
+    var userInfo = uri.UserInfo.Split(':', 2);
+    var csb = new NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.Port > 0 ? uri.Port : 5432,
+        Database = uri.AbsolutePath.TrimStart('/'),
+        Username = Uri.UnescapeDataString(userInfo[0]),
+        Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : string.Empty,
+    };
+    if (!string.IsNullOrEmpty(uri.Query))
+    {
+        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = pair.Split('=', 2);
+            var key = Uri.UnescapeDataString(kv[0]).ToLowerInvariant();
+            var value = kv.Length > 1 ? Uri.UnescapeDataString(kv[1]) : string.Empty;
+            if (key == "sslmode")
+            {
+                csb.SslMode = value.ToLowerInvariant() switch
+                {
+                    "disable" => SslMode.Disable,
+                    "allow" => SslMode.Allow,
+                    "prefer" => SslMode.Prefer,
+                    "verify-ca" => SslMode.VerifyCA,
+                    "verify-full" => SslMode.VerifyFull,
+                    _ => SslMode.Require,
+                };
+            }
+        }
+    }
+    return csb.ConnectionString;
+}
+
 static async Task ApplyPendingMigrationsAsync(WebApplication app)
 {
     await using var scope = app.Services.CreateAsyncScope();
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("StartupMigrations");
-    var migrationConnection = app.Configuration["ACUD_MIGRATION_CONNECTION"];
+    var rawMigrationConnection = app.Configuration["ACUD_MIGRATION_CONNECTION"]
+        ?? app.Configuration["ACUD_DEMO_MIGRATION_CONNECTION"];
+    var migrationConnection = string.IsNullOrWhiteSpace(rawMigrationConnection)
+        ? null
+        : NormalizePostgresConnectionString(rawMigrationConnection);
     ACUDDbContext? dedicatedContext = null;
+    string[] pending = [];
     try
     {
-        var db = !string.IsNullOrWhiteSpace(migrationConnection)
+        var db = migrationConnection is not null
             ? dedicatedContext = new ACUDDbContext(new DbContextOptionsBuilder<ACUDDbContext>()
                 .UseNpgsql(migrationConnection, p => p.UseNetTopologySuite()).Options)
             : scope.ServiceProvider.GetRequiredService<ACUDDbContext>();
 
-        var pending = (await db.Database.GetPendingMigrationsAsync()).ToArray();
+        pending = (await db.Database.GetPendingMigrationsAsync()).ToArray();
         if (pending.Length == 0)
             return;
 
@@ -197,7 +243,9 @@ static async Task ApplyPendingMigrationsAsync(WebApplication app)
     }
     catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.InsufficientPrivilege)
     {
-        logger.LogWarning(ex, "Runtime database role lacks DDL privilege for automatic migrations; configure ACUD_MIGRATION_CONNECTION or apply migrations externally.");
+        logger.LogError(ex,
+            "CRITICAL: {Count} pending database migration(s) [{Migrations}] were skipped because the active DB role lacks DDL privilege. Configure ACUD_MIGRATION_CONNECTION with database owner credentials or apply EF Core migrations directly.",
+            pending.Length, string.Join(", ", pending));
     }
     catch (Exception ex)
     {

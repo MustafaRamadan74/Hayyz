@@ -15,7 +15,9 @@ import {
   applyBasemapLayer,
   BasemapSwitcher,
   createBasemapLayer,
+  createMapInteractions,
   ensureRedBeltProjection,
+  middleMouseMapHandlers,
   useBasemapPreference,
 } from "../lib/basemaps";
 import { usePreferences } from "../preferences";
@@ -51,6 +53,7 @@ export default function PreviewMap({ rows, focused }: { rows: Row[]; focused: nu
     const map = new OlMap({
       target: element.current,
       layers: [tileLayer, layer],
+      interactions: createMapInteractions(),
       controls: [new ScaleLine({ units: "metric" })],
       view: new View({
         projection,
@@ -113,6 +116,7 @@ export default function PreviewMap({ rows, focused }: { rows: Row[]; focused: nu
           ref={element}
           tabIndex={0}
           aria-label={copy.mapRegion}
+          {...middleMouseMapHandlers}
           onPointerDownCapture={event => event.currentTarget.focus({ preventScroll: true })}
         />
         <div className="map-controls">

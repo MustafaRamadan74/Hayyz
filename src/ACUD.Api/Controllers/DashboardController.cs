@@ -3,6 +3,7 @@ using ACUD.Api.Security;
 using ACUD.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace ACUD.Api.Controllers;
 
@@ -66,7 +67,7 @@ public sealed record DashboardParcel(
 [ApiController]
 [Route("api/v1/dashboard")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class DashboardController(ACUDDbContext database) : ControllerBase
+public sealed class DashboardController(ACUDDbContext database, ILogger<DashboardController> logger) : ControllerBase
 {
     private Guid Actor => SessionAuthentication.UserId(User);
 
@@ -81,10 +82,19 @@ public sealed class DashboardController(ACUDDbContext database) : ControllerBase
     {
         var filterCategory = category is "transacted" or "untransacted" or "utility" ? category : null;
         var filterDistrict = string.IsNullOrWhiteSpace(district) ? null : district.Trim();
-        var json = await database.Database.SqlQuery<string>($"""
-            SELECT gis.dashboard_summary({Actor}, {filterCategory}, {scopeId}, {filterDistrict}, {landUse}) AS "Value"
-            """).SingleAsync(token);
+        try
+        {
+            var json = await database.Database.SqlQuery<string>($"""
+                SELECT gis.dashboard_summary({Actor}, {filterCategory}, {scopeId}, {filterDistrict}, {landUse}) AS "Value"
+                """).SingleAsync(token);
 
-        return JsonSerializer.Deserialize<DashboardSummary>(json)!;
+            return JsonSerializer.Deserialize<DashboardSummary>(json)!;
+        }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn)
+        {
+            logger.LogError(ex, "Dashboard query failed because required database migrations have not been applied.");
+            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Dashboard database schema is pending migration.");
+        }
     }
 }

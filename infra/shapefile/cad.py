@@ -12,9 +12,12 @@ from tempfile import TemporaryDirectory
 
 from osgeo import gdal, ogr, osr
 
-MAX_CAD_UPLOAD = 8 * 1024 * 1024
-MAX_VECTORS = 4_000
-MAX_VERTICES = 100_000
+_CAD_MB = max(8, min(100, int(os.environ.get("ACUD_MAX_CAD_MB", "35") or "35")))
+MAX_CAD_UPLOAD = _CAD_MB * 1024 * 1024
+MAX_VECTORS = 25_000
+MAX_VERTICES = 500_000
+MAX_LAYERS = 256
+MAX_ENTITIES = 50_000
 UNIT_METRES = {"m": 1, "mm": .001, "cm": .01, "ft": .3048, "in": .0254}
 DXF_UNITS = {1: "in", 2: "ft", 4: "mm", 5: "cm", 6: "m"}
 DWG_VERSIONS = {
@@ -84,7 +87,7 @@ def convert_dwg_to_dxf(source_dwg: Path, target_dxf: Path, directory: str) -> No
             env={"PATH": search_path, "HOME": directory},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            timeout=20,
+            timeout=35,
             check=False,
         )
     except subprocess.TimeoutExpired as error:
@@ -136,8 +139,8 @@ def decode(payload, extension, srid, units, directory):
     for layer in dataset:
         for feature in layer:
             entity_count += 1
-            if entity_count > 10_000:
-                raise ValueError("The drawing exceeds the 10,000 entity limit.")
+            if entity_count > MAX_ENTITIES:
+                raise ValueError(f"The drawing exceeds the {MAX_ENTITIES:,} entity limit.")
             if driver == "DXF" and (feature.GetField("PaperSpace") or (feature.GetStyleString() or "").startswith("LABEL(")):
                 ignored += 1
                 continue
@@ -158,8 +161,10 @@ def decode(payload, extension, srid, units, directory):
             for points in read_shapes(shape):
                 vector_count += 1
                 vertex_count += len(points)
-                if vector_count > MAX_VECTORS or vertex_count > MAX_VERTICES or (name not in layers and len(layers) >= 64):
-                    raise ValueError("The drawing exceeds 64 layers, 4,000 vectors or 100,000 vertices. Export the working area.")
+                if vector_count > MAX_VECTORS or vertex_count > MAX_VERTICES or (name not in layers and len(layers) >= MAX_LAYERS):
+                    raise ValueError(
+                        f"The drawing exceeds {MAX_LAYERS} layers, {MAX_VECTORS:,} vectors or {MAX_VERTICES:,} vertices. Export the working area."
+                    )
                 if not all(math.isfinite(v) and abs(v) <= 1e10 for point in points for v in point[:2]):
                     raise ValueError("A drawing coordinate is outside the supported range.")
                 positions = [project(x, y) for x, y, *_ in points]
@@ -179,7 +184,7 @@ def decode(payload, extension, srid, units, directory):
 if __name__ == "__main__":
     try:
         extension, srid, units, directory = sys.argv[1:]
-        resource.setrlimit(resource.RLIMIT_CPU, (14, 15))
+        resource.setrlimit(resource.RLIMIT_CPU, (30, 35))
         gdal.UseExceptions()
         osr.UseExceptions()
         value = decode(sys.stdin.buffer.read(MAX_CAD_UPLOAD), extension, int(srid), units, directory)

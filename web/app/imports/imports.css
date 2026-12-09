@@ -21,6 +21,7 @@
 .import-form input[type="file"] { overflow: hidden; }
 .import-form input[type="color"] { max-inline-size: 5rem; }
 .import-form button { justify-self: start; }
+.import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
 .import-check, .import-submit label { display: flex; align-items: baseline; gap: .45rem; }
 .import-submit { display: grid; justify-items: start; gap: .65rem; margin-block: .75rem; }
 .import-counts { margin-block: .6rem; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .5rem; }
