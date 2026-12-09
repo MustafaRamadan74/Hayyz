@@ -68,14 +68,14 @@ public sealed partial class AssistantController(
                 SELECT FROM auth.user_roles ur
                 JOIN auth.roles r ON r."Id" = ur."RoleId"
                 WHERE ur."UserId" = {actor}
-                  AND r."Name" IN ('Administrative Officer', 'Board Member')
+                  AND r."Name" IN ('Administrative Officer', 'Board Member', 'Planning Sector Engineer', 'GIS Editor', 'GIS Reviewer')
             ) AS "Value"
             """).SingleAsync(token);
-        if (!hasAllowedRole)
-            return Forbid();
-
         var grants = await access.ListAsync(actor, token);
-        if (!grants.Any(grant => grant.Action == "UseAssistant")) return Forbid();
+        if (!hasAllowedRole && !grants.Any(grant => grant.Action == nameof(AccessAction.UseAssistant)))
+            return Forbid();
+        if (!grants.Any(grant => grant.Action == nameof(AccessAction.UseAssistant)))
+            return Forbid();
 
         var question = input.Question.Trim();
         if (question.Length == 0) return BadRequest();
@@ -122,7 +122,6 @@ public sealed partial class AssistantController(
             JOIN docs.documents d USING (document_id)
             WHERE fd.feature_id = {featureId} AND docs.can_open_feature_version(fd.feature_id, d.document_id, d.last_version, {actor})
             """).SingleAsync(token);
-        var sheets = await parcels.LinkedSheetsAsync(actor, featureId, 1, 25, token);
         var history = await parcels.HistoryAsync(actor, featureId, 1, 10, token);
 
         var facts = new Dictionary<string, string>();
@@ -150,7 +149,7 @@ public sealed partial class AssistantController(
                 $"CRS EPSG:{card.Srid}", $"نظام EPSG:{card.Srid}", "red"),
             new AssistantKpi("version", "Approved Version", "الإصدار المعتمد", $"v{card.Version}",
                 $"{history.Count} history record(s)", $"{history.Count} سجل تاريخي", "ink"),
-            new AssistantKpi("attachments", "Documents & Sheets", "المستندات والشيتات", $"{docs} docs · {sheets.Count} sheets",
+            new AssistantKpi("attachments", "Attached Documents", "المستندات المرفقة", $"{docs} docs",
                 devText, devText, "amber")
         };
 
@@ -159,15 +158,15 @@ public sealed partial class AssistantController(
             new AssistantBreakdown("Parcel Documentation Coverage", "اكتمال الملف والمستندات",
                 docs > 0 ? 100 : 35, docs,
                 $"{docs} verified document(s) attached", $"{docs} مستند(ات) مرفقة"),
-            new AssistantBreakdown("Linked Ledger Rows", "صفوف الشيتات المرتبطة",
-                sheets.Count > 0 ? 100 : 20, sheets.Count,
-                $"{sheets.Count} linked record(s)", $"{sheets.Count} سجل(ات) مرتبطة")
+            new AssistantBreakdown("Approved Audit History", "سجل الاعتمادات التاريخي",
+                history.Count > 0 ? 100 : 25, history.Count,
+                $"{history.Count} recorded change(s)", $"{history.Count} سجل(ات) تاريخية")
         };
 
-        var answerEn = $"Parcel **{card.Label}** ({card.District ?? "Unspecified district"}) covers **{areaSqM:N0} m²** under land use **{useText}**. Current approved version is **v{card.Version}** with **{docs} attached document(s)** and **{sheets.Count} linked sheet row(s)**.";
-        var answerAr = $"القطعة **{card.Label}** ({card.District ?? "حي غير محدد"}) بمساحة **{areaSqM:N0} م²** واستخدام **{useText}**. الإصدار المعتمد الحالي **v{card.Version}** وتضم **{docs} مستند(ات)** و**{sheets.Count} صف(وف) شيت مرتبطة**.";
+        var answerEn = $"Parcel **{card.Label}** ({card.District ?? "Unspecified district"}) covers **{areaSqM:N0} m²** under land use **{useText}**. Current approved version is **v{card.Version}** with **{docs} attached document(s)** and **{history.Count} recorded history entries**.";
+        var answerAr = $"القطعة **{card.Label}** ({card.District ?? "حي غير محدد"}) بمساحة **{areaSqM:N0} م²** واستخدام **{useText}**. الإصدار المعتمد الحالي **v{card.Version}** وتضم **{docs} مستند(ات)** و**{history.Count} سجل(ات) معتمدة**.";
 
-        var llmText = await TryExternalLlmAsync(question, new { mode = "parcel", card.Label, card.District, card.Project, card.Version, facts, docs, sheets = sheets.Count }, token);
+        var llmText = await TryExternalLlmAsync(question, new { mode = "parcel", card.Label, card.District, card.Project, card.Version, facts, docs, history = history.Count }, token);
         if (!string.IsNullOrWhiteSpace(llmText))
         {
             answerEn = llmText;
@@ -336,6 +335,6 @@ public sealed partial class AssistantController(
         return match.Success ? match.Value : "";
     }
 
-    [GeneratedRegex(@"\b(?:CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:NAC-[AB]-\d{1,2}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ParcelPattern();
 }

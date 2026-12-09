@@ -4,7 +4,6 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import type { ReferenceGeometry } from "./lib/api";
 import { Brand } from "./workspace-shell";
-import { Icon } from "./icons";
 import { PreferenceControls, usePreferences } from "./preferences";
 import SessionPanel from "./sign-in/session-panel";
 
@@ -23,37 +22,14 @@ function PublicHeader({ signIn }: { signIn?: boolean }) {
   );
 }
 
-export function SignInFrame({ reference, notice }: {
-  reference: ReferenceGeometry | null; notice?: "noRole" | "passwordChanged";
+export function SignInFrame({ notice }: {
+  reference?: ReferenceGeometry | null; notice?: "noRole" | "passwordChanged";
 }) {
-  const { copy, locale } = usePreferences();
   return (
     <div className="public-shell">
       <PublicHeader />
-      <main className="auth-split">
-        <aside className="auth-map-stage" aria-labelledby="auth-map-title">
-          <div className="auth-map-overlay">
-            {reference ? (
-              <ReferenceMap reference={reference} />
-            ) : (
-              <div className="map-surface" style={{ blockSize: "100%", inlineSize: "100%" }} />
-            )}
-            <div className="auth-map-badge">
-              <div className="auth-map-badge-row" id="auth-map-title">
-                <Icon name="layers" size={16} />
-                <span>{copy.zone} · <bdi className="technical" dir="ltr">EPSG:{reference?.srid ?? 22992}</bdi></span>
-              </div>
-              <div className="auth-map-badge-sub">
-                {locale === "ar"
-                  ? "العاصمة الإدارية للتنمية العمرانية — منصة الحوكمة العقارية والمساحية"
-                  : "Administrative Capital for Urban Development · Enterprise GIS"}
-              </div>
-            </div>
-          </div>
-        </aside>
-        <section className="auth-form-stage">
-          <SessionPanel notice={notice} />
-        </section>
+      <main className="auth-solo-stage">
+        <SessionPanel notice={notice} />
       </main>
     </div>
   );

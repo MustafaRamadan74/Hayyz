@@ -10,8 +10,9 @@ import { RoleName } from "../workspace-shell";
 import { sessionPost } from "../lib/session-client";
 
 export default function SessionPanel({ notice }: { notice?: "noRole" | "passwordChanged" }) {
-  const { copy } = usePreferences();
+  const { copy, locale, theme } = usePreferences();
   const [pending, setPending] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState<keyof Copy | null>(null);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
@@ -37,16 +38,40 @@ export default function SessionPanel({ notice }: { notice?: "noRole" | "password
 
   return (
     <section className="auth-card" aria-labelledby="session-title">
-      <div className="auth-card-logo">
-        <Icon name="logo" size={24} />
-      </div>
+      <img
+        className="auth-official-logo"
+        src={theme === "dark" ? "/acud-logo-dark.png" : "/acud-logo-light.png"}
+        alt="ACUD — Administrative Capital for Urban Development"
+        width={245}
+        height={173}
+      />
       <h1 id="session-title">{copy.signInTitle}</h1>
       <p className="auth-card-subtitle">{copy.signInHint}</p>
       <form className="ui-form" onSubmit={signIn} aria-busy={pending}>
         <label htmlFor="sign-in-username">{copy.username}</label>
         <input id="sign-in-username" name="username" dir="ltr" autoComplete="username" required maxLength={256} />
         <label htmlFor="sign-in-password">{copy.password}</label>
-        <input id="sign-in-password" type="password" name="password" dir="ltr" autoComplete="current-password" required maxLength={128} />
+        <div className="password-field-wrap">
+          <input
+            id="sign-in-password"
+            type={showPassword ? "text" : "password"}
+            name="password"
+            dir="ltr"
+            autoComplete="current-password"
+            required
+            maxLength={128}
+          />
+          <button
+            type="button"
+            className="password-toggle-btn"
+            aria-label={showPassword ? (locale === "ar" ? "إخفاء كلمة المرور" : "Hide password") : (locale === "ar" ? "إظهار كلمة المرور" : "Show password")}
+            title={showPassword ? (locale === "ar" ? "إخفاء كلمة المرور" : "Hide password") : (locale === "ar" ? "إظهار كلمة المرور" : "Show password")}
+            aria-pressed={showPassword}
+            onClick={() => setShowPassword(v => !v)}
+          >
+            <Icon name={showPassword ? "eyeOff" : "eye"} size={18} />
+          </button>
+        </div>
         <button type="submit" className="ui-button primary" disabled={pending}>
           {pending ? copy.signingIn : copy.signIn}
         </button>

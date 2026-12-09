@@ -2,7 +2,8 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Icon } from "../icons";
 import { useOfficeRead } from "../office/data";
 import { primaryParcelRole, rolePath, type Profile, type WorkspaceRole } from "../lib/workspace";
@@ -35,12 +36,39 @@ type DashboardLandUse = {
   areaSqM: number;
 };
 
+type DashboardLicenseStatus = {
+  status: number;
+  labelEn: string;
+  labelAr: string;
+  count: number;
+};
+
+type DashboardDeveloper = {
+  developer: string;
+  count: number;
+  areaSqM: number;
+};
+
+type DashboardLandUseOption = {
+  code: number;
+  label: string;
+};
+
 type DashboardSummary = {
   totalParcels: number;
   totalAreaSqM: number;
+  totalAreaFeddan: number;
+  pendingReviewCount: number;
+  pendingRemovalCount: number;
+  licensedCount: number;
+  licensedPercent: number;
   categories: DashboardCategory[];
   byDistrict: DashboardDistrict[];
   byLandUse: DashboardLandUse[];
+  byLicenseStatus: DashboardLicenseStatus[];
+  topDevelopers: DashboardDeveloper[];
+  allDistricts: string[];
+  allLandUses: DashboardLandUseOption[];
   parcels: DashboardParcelItem[];
 };
 
@@ -50,11 +78,11 @@ const categoryMeta = {
     ar: "أراضي تم التصرف بها",
     subEn: "Active allocations, leases & contracts",
     subAr: "تخصيصات وعقود وحالات جارية",
-    color: "#ef4444",
+    color: "#dc2626",
     icon: "layers" as const,
   },
   untransacted: {
-    en: "Untransacted Lands",
+    en: "Untransacted Reserve",
     ar: "أراضي لم يتم التصرف بها",
     subEn: "Available / reserve inventory",
     subAr: "مخزون متاح وغير مخصص",
@@ -64,7 +92,7 @@ const categoryMeta = {
   utility: {
     en: "Service Utility Lands",
     ar: "أراضي الخدمات والمرافق",
-    subEn: "Electrical kiosks, substations & public utilities",
+    subEn: "Electrical kiosks, substations & utilities",
     subAr: "أكشاك الكهرباء والمحطات والمرافق العامة",
     color: "#f59e0b",
     icon: "shield" as const,
@@ -90,6 +118,8 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
   const { locale, copy } = usePreferences();
   const [category, setCategory] = useState<"" | "transacted" | "untransacted" | "utility">("");
   const [scopeId, setScopeId] = useState("");
+  const [district, setDistrict] = useState("");
+  const [landUse, setLandUse] = useState("");
   const [selectedParcel, setSelectedParcel] = useState<string | null>(null);
 
   const scopes = Array.from(
@@ -99,10 +129,27 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
   const queryParams = new URLSearchParams();
   if (category) queryParams.set("category", category);
   if (scopeId) queryParams.set("scopeId", scopeId);
+  if (district) queryParams.set("district", district);
+  if (landUse) queryParams.set("landUse", landUse);
   const queryString = queryParams.toString();
   const { data, error, pending, retry } = useOfficeRead<DashboardSummary>(
     "dashboard/summary" + (queryString ? "?" + queryString : ""),
   );
+
+  useEffect(() => {
+    if (error) {
+      toast.error(copy.unavailable);
+    }
+  }, [error, copy.unavailable]);
+
+  const hasFilters = Boolean(category || scopeId || district || landUse);
+  function clearFilters() {
+    setCategory("");
+    setScopeId("");
+    setDistrict("");
+    setLandUse("");
+    setSelectedParcel(null);
+  }
 
   const inspectRole = primaryParcelRole(roles);
   const categories = data?.categories ?? [
@@ -117,6 +164,14 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
   const circumference = 2 * Math.PI * radius;
   let offsetAcc = 0;
 
+  const landUses = data?.byLandUse ?? [];
+  const maxLandUseCount = Math.max(1, ...landUses.map(u => u.count));
+  const topDevelopers = data?.topDevelopers ?? [];
+  const maxDevArea = Math.max(1, ...topDevelopers.map(d => d.areaSqM));
+  const licenseStatuses = data?.byLicenseStatus ?? [];
+  const maxLicenseCount = Math.max(1, ...licenseStatuses.map(l => l.count));
+  const pendingGov = (data?.pendingReviewCount ?? 0) + (data?.pendingRemovalCount ?? 0);
+
   return (
     <div className="dash-page">
       <header className="dash-toolbar">
@@ -124,8 +179,8 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
           <h1>{copy.dashboardTitle}</h1>
           <p>
             {locale === "ar"
-              ? "تحليل محفظة الأراضي المصرح بها حسب التصرف والخدمات على الخريطة التفاعلية"
-              : "Real-time portfolio breakdown across transacted, available reserve, and utility parcels"}
+              ? "تحليل محفظة أراضي العاصمة الإدارية الجديدة حسب التصرف والحي والاستخدام وحالة التراخيص"
+              : "New Administrative Capital real-time GIS portfolio analytics by disposition, district, land use, and licensing"}
           </p>
         </div>
         <div className="dash-filters">
@@ -144,6 +199,42 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
               </option>
             ))}
           </select>
+
+          <select
+            aria-label={copy.district}
+            value={district}
+            onChange={e => {
+              setDistrict(e.target.value);
+              setSelectedParcel(null);
+            }}
+          >
+            <option value="">{locale === "ar" ? "كل الأحياء" : "All districts"}</option>
+            {(data?.allDistricts ?? []).map(d => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
+
+          <select
+            aria-label={locale === "ar" ? "استخدام الأرض" : "Land use"}
+            value={landUse}
+            onChange={e => {
+              setLandUse(e.target.value);
+              setSelectedParcel(null);
+            }}
+          >
+            <option value="">{locale === "ar" ? "كل الاستخدامات" : "All land uses"}</option>
+            {(data?.allLandUses ?? []).map(u => (
+              <option key={u.code} value={String(u.code)}>{u.label}</option>
+            ))}
+          </select>
+
+          {hasFilters && (
+            <button type="button" className="ui-button subtle" onClick={clearFilters}>
+              <Icon name="close" size={15} />
+              {locale === "ar" ? "مسح الفلاتر" : "Clear filters"}
+            </button>
+          )}
+
           <button type="button" className="ui-button secondary" onClick={retry}>
             <Icon name="refresh" size={16} />
             {copy.refresh}
@@ -157,8 +248,30 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
         </p>
       )}
 
-      {/* 3 Clickable KPI Cards */}
+      {/* 6-Card Executive KPI Bento */}
       <section className="dash-kpis" aria-label={locale === "ar" ? "مؤشرات الأراضي" : "Land portfolio KPIs"}>
+        <div className="dash-kpi-card total">
+          <div className="dash-kpi-top">
+            <span className="dash-kpi-label">{locale === "ar" ? "إجمالي المحفظة" : "Total Portfolio"}</span>
+            <span className="dash-kpi-icon">
+              <Icon name="dashboard" size={18} />
+            </span>
+          </div>
+          <div className="dash-kpi-main">
+            <div className="dash-kpi-value">
+              {pending && !data ? "…" : (data?.totalParcels ?? 0).toLocaleString(locale)}{" "}
+              <small>{locale === "ar" ? "قطعة" : "parcels"}</small>
+            </div>
+            <Sparkline color="var(--acud-red)" points="2,21 18,16 34,18 48,11 62,12 76,5" />
+          </div>
+          <div className="dash-kpi-sub">
+            <span dir="ltr">{Math.round(data?.totalAreaSqM ?? 0).toLocaleString(locale)} m²</span>
+            <span className="dash-kpi-badge" dir="ltr">
+              {(data?.totalAreaFeddan ?? 0).toFixed(1)} {locale === "ar" ? "فدان" : "Feddan"}
+            </span>
+          </div>
+        </div>
+
         {categories.map(cat => {
           const meta = categoryMeta[cat.key];
           const pressed = category === cat.key;
@@ -179,9 +292,7 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
               <div className="dash-kpi-main">
                 <div className="dash-kpi-value">
                   {pending && !data ? "…" : cat.count.toLocaleString(locale)}{" "}
-                  <small style={{ fontSize: "0.75rem", fontWeight: 550, color: "var(--muted)" }}>
-                    {locale === "ar" ? "قطعة" : "parcels"}
-                  </small>
+                  <small>{locale === "ar" ? "قطعة" : "parcels"}</small>
                 </div>
                 <Sparkline
                   color={meta.color}
@@ -203,37 +314,157 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
             </button>
           );
         })}
+
+        <div className="dash-kpi-card governance">
+          <div className="dash-kpi-top">
+            <span className="dash-kpi-label">{locale === "ar" ? "طلبات حوكمة معلّقة" : "Pending Governance"}</span>
+            <span className="dash-kpi-icon">
+              <Icon name="review" size={18} />
+            </span>
+          </div>
+          <div className="dash-kpi-main">
+            <div className="dash-kpi-value">
+              {pending && !data ? "…" : pendingGov.toLocaleString(locale)}{" "}
+              <small>{locale === "ar" ? "طلب" : "pending"}</small>
+            </div>
+            <Sparkline color="var(--accent-blue, #3b82f6)" points="2,16 18,14 34,12 48,17 62,11 76,8" />
+          </div>
+          <div className="dash-kpi-sub">
+            <span>{locale === "ar" ? "مراجعات وطلبات حذف" : "Reviews & removal approvals"}</span>
+            <span className="dash-kpi-badge" dir="ltr">
+              {locale === "ar"
+                ? `مراجعة ${data?.pendingReviewCount ?? 0} · حذف ${data?.pendingRemovalCount ?? 0}`
+                : `Rev ${data?.pendingReviewCount ?? 0} · Rem ${data?.pendingRemovalCount ?? 0}`}
+            </span>
+          </div>
+        </div>
+
+        <div className="dash-kpi-card licensed">
+          <div className="dash-kpi-top">
+            <span className="dash-kpi-label">{locale === "ar" ? "موقف التراخيص" : "Licensing Progress"}</span>
+            <span className="dash-kpi-icon">
+              <Icon name="check" size={18} />
+            </span>
+          </div>
+          <div className="dash-kpi-main">
+            <div className="dash-kpi-value" dir="ltr">
+              {pending && !data ? "…" : `${data?.licensedPercent ?? 0}%`}
+            </div>
+            <Sparkline color="var(--success)" points="2,24 18,20 34,15 48,13 62,8 76,4" />
+          </div>
+          <div className="dash-kpi-sub">
+            <span>{locale === "ar" ? "القطع الحاصلة على ترخيص بناء" : "Building permits issued"}</span>
+            <span className="dash-kpi-badge" dir="ltr">
+              {data?.licensedCount ?? 0} {locale === "ar" ? "مرخصة" : "licensed"}
+            </span>
+          </div>
+        </div>
       </section>
 
       {/* Main Split: Spatial Map + Charts & Parcels */}
       <div className="dash-main">
-        <section className="dash-card">
-          <div className="dash-card-header">
-            <h2>{locale === "ar" ? "العرض المكاني لتصنيفات الأراضي" : "Interactive GIS Parcel Viewer"}</h2>
-            <div className="dash-pills">
-              {(["", "transacted", "untransacted", "utility"] as const).map(key => (
-                <button
-                  key={key || "all"}
-                  type="button"
-                  className="dash-pill"
-                  aria-pressed={category === key}
-                  onClick={() => setCategory(key)}
-                >
-                  {key === ""
-                    ? (locale === "ar" ? "الكل" : "All")
-                    : (locale === "ar" ? categoryMeta[key].ar : categoryMeta[key].en)}
-                </button>
-              ))}
+        <div className="dash-left-col">
+          <section className="dash-card">
+            <div className="dash-card-header">
+              <h2>{locale === "ar" ? "العرض المكاني لتصنيفات الأراضي" : "Interactive GIS Parcel Viewer"}</h2>
+              <div className="dash-pills">
+                {(["", "transacted", "untransacted", "utility"] as const).map(key => (
+                  <button
+                    key={key || "all"}
+                    type="button"
+                    className="dash-pill"
+                    aria-pressed={category === key}
+                    onClick={() => setCategory(key)}
+                  >
+                    {key === ""
+                      ? (locale === "ar" ? "الكل" : "All")
+                      : (locale === "ar" ? categoryMeta[key].ar : categoryMeta[key].en)}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
 
-          <DashboardMap
-            parcels={data?.parcels ?? []}
-            inspectRole={inspectRole}
-            selectedId={selectedParcel}
-            onSelect={setSelectedParcel}
-          />
-        </section>
+            <DashboardMap
+              parcels={data?.parcels ?? []}
+              inspectRole={inspectRole}
+              selectedId={selectedParcel}
+              onSelect={setSelectedParcel}
+            />
+          </section>
+
+          {/* Secondary Analytics Row */}
+          <div className="dash-sub-grid">
+            <section className="dash-card">
+              <div className="dash-card-header">
+                <h2>{locale === "ar" ? "توزيع استخدامات الأراضي" : "Land Use Breakdown"}</h2>
+              </div>
+              <div className="dash-bar-list">
+                {landUses.slice(0, 6).map(u => (
+                  <button
+                    key={u.code}
+                    type="button"
+                    className="dash-bar-item dash-bar-button"
+                    aria-pressed={landUse === String(u.code)}
+                    onClick={() => setLandUse(prev => (prev === String(u.code) ? "" : String(u.code)))}
+                  >
+                    <div className="dash-bar-top">
+                      <span>{u.label}</span>
+                      <span className="technical" dir="ltr">
+                        {u.count} · {Math.round(u.areaSqM).toLocaleString(locale)} m²
+                      </span>
+                    </div>
+                    <div className="dash-bar-track">
+                      <div className="dash-bar-fill-red" style={{ width: `${(u.count / maxLandUseCount) * 100}%` }} />
+                    </div>
+                  </button>
+                ))}
+                {!landUses.length && (
+                  <p className="dash-empty-note">{locale === "ar" ? "لا توجد بيانات استخدامات متاحة." : "No land use breakdown available."}</p>
+                )}
+              </div>
+            </section>
+
+            <section className="dash-card">
+              <div className="dash-card-header">
+                <h2>{locale === "ar" ? "موقف التراخيص وأكبر المطورين" : "Licensing & Top Developers"}</h2>
+              </div>
+              <div className="dash-bar-list">
+                {licenseStatuses.map(ls => (
+                  <div key={ls.status} className="dash-bar-item">
+                    <div className="dash-bar-top">
+                      <span>{locale === "ar" ? ls.labelAr : ls.labelEn}</span>
+                      <span className="technical" dir="ltr">{ls.count}</span>
+                    </div>
+                    <div className="dash-bar-track">
+                      <div
+                        className={ls.status === 1 ? "dash-bar-fill-emerald" : ls.status === 2 ? "dash-bar-fill-amber" : "dash-bar-fill-ink"}
+                        style={{ width: `${(ls.count / maxLicenseCount) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {topDevelopers.length > 0 && (
+                <div className="dash-dev-section">
+                  <div className="dash-subhead">{locale === "ar" ? "أكبر المطورين حسب المساحة" : "Top Developers by Area"}</div>
+                  <div className="dash-bar-list">
+                    {topDevelopers.slice(0, 4).map(dev => (
+                      <div key={dev.developer} className="dash-bar-item">
+                        <div className="dash-bar-top">
+                          <span className="dash-truncate">{dev.developer}</span>
+                          <span className="technical" dir="ltr">{dev.count} · {Math.round(dev.areaSqM).toLocaleString(locale)} m²</span>
+                        </div>
+                        <div className="dash-bar-track">
+                          <div className="dash-bar-fill-red" style={{ width: `${(dev.areaSqM / maxDevArea) * 100}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
 
         <aside className="dash-analytics">
           {/* SVG Donut Chart */}
@@ -292,10 +523,16 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
               <h2>{locale === "ar" ? "التوزيع حسب الأحياء" : "Parcels by District"}</h2>
             </div>
             <div className="dash-bar-list">
-              {(data?.byDistrict ?? []).slice(0, 5).map(d => {
+              {(data?.byDistrict ?? []).slice(0, 6).map(d => {
                 const denom = Math.max(1, d.total);
                 return (
-                  <div key={d.district} className="dash-bar-item">
+                  <button
+                    key={d.district}
+                    type="button"
+                    className="dash-bar-item dash-bar-button"
+                    aria-pressed={district === d.district}
+                    onClick={() => setDistrict(prev => (prev === d.district ? "" : d.district))}
+                  >
                     <div className="dash-bar-top">
                       <span>{d.district}</span>
                       <span className="technical" dir="ltr">
@@ -307,7 +544,7 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
                       <div className="dash-bar-fill-ink" style={{ width: `${(d.untransacted / denom) * 100}%` }} />
                       <div className="dash-bar-fill-amber" style={{ width: `${(d.utility / denom) * 100}%` }} />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -320,8 +557,11 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
               <span className="record-state" dir="ltr">{data?.parcels.length ?? 0}</span>
             </div>
             <ul className="dash-parcel-list">
-              {(data?.parcels ?? []).slice(0, 20).map(item => (
-                <li key={item.featureId} className="dash-parcel-row">
+              {(data?.parcels ?? []).slice(0, 25).map(item => (
+                <li
+                  key={item.featureId}
+                  className={"dash-parcel-row" + (selectedParcel === item.featureId ? " active" : "")}
+                >
                   <button
                     type="button"
                     style={{ border: 0, background: "transparent", padding: 0, textAlign: "start", flex: 1 }}
@@ -329,8 +569,11 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
                   >
                     <strong dir="ltr">{item.label}</strong>
                     <div style={{ fontSize: "0.74rem", color: "var(--muted)" }}>
-                      {item.district ?? "—"} · <span dir="ltr">{item.areaSqM.toLocaleString(locale)} m²</span>
+                      {item.district ?? "—"} · <span dir="ltr">{Math.round(item.areaSqM).toLocaleString(locale)} m²</span>
                     </div>
+                    {item.developer && (
+                      <div style={{ fontSize: "0.72rem", color: "var(--muted)" }}>{item.developer}</div>
+                    )}
                   </button>
                   <Link
                     href={rolePath(inspectRole) + "?feature=" + item.featureId}

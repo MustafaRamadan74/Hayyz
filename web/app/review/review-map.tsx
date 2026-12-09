@@ -59,7 +59,7 @@ export default function ReviewMap({ items, useCurrent }: { items: ReviewItem[]; 
       target,
       view: new View({
         projection,
-        center: [650030, 750020],
+        center: [686330, 811360],
         resolution: 1,
         minResolution: 0.025,
         maxResolution: 100000,

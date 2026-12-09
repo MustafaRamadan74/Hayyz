@@ -96,13 +96,16 @@ export function WorkspaceLayout({ role, initialShare, map, panel }: {
       <div className="detail-pane">{!drawerOpen && panel}</div>
     </div>
     <dialog id="workspace-details" ref={drawer} className="mobile-drawer" aria-labelledby="drawer-details-title"
-      onClose={() => { setDrawerOpen(false); toggle.current?.focus(); }}>
-      <div className="drawer-heading"><h2 id="drawer-details-title">{copy.details}</h2>
-        <button className="icon-button" type="button" aria-label={copy.close} onClick={() => drawer.current?.close()} autoFocus>
-          <Icon name="close" />
-        </button>
+      onClose={() => { setDrawerOpen(false); toggle.current?.focus(); }}
+      onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
+      <div className="dialog-surface" onClick={e => e.stopPropagation()}>
+        <div className="drawer-heading"><h2 id="drawer-details-title">{copy.details}</h2>
+          <button className="icon-button" type="button" aria-label={copy.close} onClick={() => drawer.current?.close()} autoFocus>
+            <Icon name="close" />
+          </button>
+        </div>
+        {drawerOpen && panel}
       </div>
-      {drawerOpen && panel}
     </dialog>
   </div>;
 }

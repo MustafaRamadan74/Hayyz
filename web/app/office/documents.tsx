@@ -82,8 +82,14 @@ function UploadDialog({ path, previous, close, saved }: {
         <label htmlFor={id + "-reason"}>{locale === "ar" ? "سبب التحديث" : "Reason for update"}</label>
         <textarea id={id + "-reason"} name="reason" required maxLength={4000} />
         <label htmlFor={id + "-file"}>{labels.file}</label>
-        <input id={id + "-file"} type="file" name="file" accept=".pdf,.jpeg,.jpg,.png,.xlsx"
-          aria-describedby={id + "-hint"} required />
+        <input
+          id={id + "-file"}
+          type="file"
+          name="file"
+          accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.xlsx,.xls,.csv,.docx,.doc,.pptx,.ppt,.txt,.dwg,.dxf,.zip"
+          aria-describedby={id + "-hint"}
+          required
+        />
         <p id={id + "-hint"} className="office-note">{labels.fileHint}</p>
         {pickerAvailable && <button className="ui-button secondary" type="button" onClick={async () => {
           try { setFolder(await chooseDirectory()); } catch { setFolder(undefined); }
@@ -120,10 +126,7 @@ function VersionList({ featureId, document, open, labels, requestRemoval }: {
             <bdi dir="ltr" className="technical">{(version.sizeBytes / 1024).toFixed(1)} KiB</bdi>
           </div>
           <div className="office-inline-actions">
-            {!version.originalFilename.toLowerCase().endsWith(".xlsx")
-              && <button className="ui-button secondary" type="button" onClick={() => open(version)}>{labels.preview}</button>}
-            {version.ticketId && <Link className="ui-button secondary" href={"/workspace/work?ticket=" + version.ticketId}>
-              {locale === "ar" ? "تذكرة العمل" : "Work ticket"}</Link>}
+            <button className="ui-button secondary" type="button" onClick={() => open(version)}>{labels.preview}</button>
             <a href={path + "/download"} className="ui-button secondary" download><Icon name="download" />{labels.download}</a>
             {requestRemoval && <button className="ui-button secondary" type="button" onClick={() => requestRemoval(version)}>
               {locale === "ar" ? "طلب إزالة الإصدار" : "Request version removal"}</button>}
@@ -196,11 +199,7 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
               <span>{labels.version} <bdi dir="ltr">{doc.versionNo}</bdi> · {dateLabel(doc.uploadedAt, locale)}</span>
             </div></div>
             <div className="office-inline-actions">
-              {!doc.originalFilename.toLowerCase().endsWith(".xlsx")
-                && <button className="ui-button secondary" type="button" onClick={() => setPreview(doc)}>{labels.preview}</button>}
-              {doc.ticketId && <a className="ui-button secondary" download
-                href={`/api/v1/tickets/${doc.ticketId}/sources/${doc.documentId}/versions/${doc.versionNo}/zip`}>
-                {locale === "ar" ? "تنزيل ZIP مرتّب" : "Download structured ZIP"}</a>}
+              <button className="ui-button secondary" type="button" onClick={() => setPreview(doc)}>{labels.preview}</button>
               <Link className="ui-button secondary" href={{ pathname: "/workspace/messages",
                 query: { featureId, documentId: doc.documentId, versionNo: doc.versionNo } }}>
                 {locale === "ar" ? "مشاركة في الرسائل" : "Share in messages"}</Link>
@@ -224,7 +223,7 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
     {upload && <UploadDialog
       path={upload.previous ? filesPath(featureId, upload.previous) : filesPath(featureId)}
       previous={upload.previous} close={() => setUpload(null)} saved={saved} />}
-    {preview && previewPath && <FilePreview title={preview.title} source={previewPath + "/preview"} type={preview.contentType}
+    {preview && previewPath && <FilePreview title={preview.title} source={previewPath + "/preview"} inspectPath={previewPath + "/inspect"} type={preview.contentType}
       name={preview.originalFilename} download={previewPath + "/download"} onClose={() => setPreview(null)} />}
   </section>;
 }

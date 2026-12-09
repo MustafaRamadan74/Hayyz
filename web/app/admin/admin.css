@@ -1,15 +1,107 @@
+.admin-console {
+  max-inline-size: 1200px;
+  margin-inline: auto;
+  display: grid;
+  gap: 14px;
+}
 
-.admin-section { border-block-start: 1px solid var(--line); padding-block: .7rem; margin-block: .55rem; }
+.admin-console-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-console-header h1 {
+  font-size: clamp(1.35rem, 2.2vw, 1.8rem);
+}
+
+.admin-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.admin-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.admin-accounts-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.admin-account-card {
+  width: 100%;
+  text-align: start;
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--ink);
+  transition: border-color .14s ease, background-color .14s ease;
+}
+
+.admin-account-card:hover {
+  background: var(--surface-hover);
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
+}
+
+.admin-account-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.admin-account-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-account-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: .78rem;
+  color: var(--muted);
+}
+
+.admin-modal-body {
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.admin-modal-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-section { border-block-start: 1px solid var(--line); padding-block: .7rem; margin-block: .35rem; }
 .admin-section > summary { cursor: pointer; font-weight: 650; }
 .admin-section > summary + form { margin-block-start: .65rem; }
 .admin-actions { display: flex; gap: .55rem; flex-wrap: wrap; align-items: center; }
-.admin-account { color: var(--accent); background: unset; border: 0; text-align: start; padding: .32rem 0; font-weight: 670; }
-.admin-account[aria-pressed="true"] { text-decoration: underline; text-underline-offset: .25em; }
 .admin-form { max-inline-size: 30rem; }
 .admin-form button { justify-self: start; }
 .admin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem,100%),1fr)); gap: .55rem; margin-block: .5rem; }
 .admin-options { display: flex; flex-wrap: wrap; gap: .55rem 1rem; align-items: center; border: 1px solid var(--line);
-  border-radius: 7px; min-inline-size: 0; padding: .55rem; margin-block: .65rem; }
+  border-radius: 7px; min-inline-size: 0; padding: .65rem; margin-block: .45rem; }
 .admin-options label { display: inline-flex; align-items: center; gap: .35rem; min-block-size: 32px; flex-wrap: wrap; }
 .admin-options legend { padding-inline: .3rem; font-weight: 650; }
 .admin-options p { flex-basis: 100%; }

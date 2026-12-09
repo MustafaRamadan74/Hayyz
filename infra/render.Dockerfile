@@ -46,6 +46,7 @@ COPY --from=libredwg-build /usr/local/bin/dwg2dxf /usr/local/bin/dwg2dxf
 COPY --from=api-build /out /app/api
 COPY --from=web-build /source/.next/standalone /app/web
 COPY --from=web-build /source/.next/static /app/web/.next/static
+COPY --from=web-build /source/public /app/web/public
 COPY infra/pdf/render.py /app/pdf/render.py
 COPY infra/shapefile/reader.py infra/shapefile/cad.py /app/shapes/
 COPY infra/run-render.py /app/run-render.py

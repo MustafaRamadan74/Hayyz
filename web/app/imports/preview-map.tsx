@@ -54,7 +54,7 @@ export default function PreviewMap({ rows, focused }: { rows: Row[]; focused: nu
       controls: [new ScaleLine({ units: "metric" })],
       view: new View({
         projection,
-        center: [650000, 750000],
+        center: [686330, 811360],
         resolution: 10,
         maxResolution: 100000,
         minResolution: 0.025,

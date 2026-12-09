@@ -10,7 +10,6 @@ import AdminWorkbench from "../../admin/workbench";
 import ImportWorkbench from "../../imports/workbench";
 import RemovalQueue from "../../removal-queue";
 import StorageWorkbench from "../../storage-workbench";
-import TaskAssignment from "../../task-assignment";
 import DocumentRemovals from "../../document-removals";
 import { UUID } from "../../review/model";
 import type { Layer, LayerExtent, WorkspaceMapCatalog } from "../../office/types";
@@ -37,14 +36,14 @@ export default async function RoleWorkspace({ params, searchParams }: {
   }
   if (requested === "removals") {
     const { roles, profile } = await requireWorkspace();
-    const canRemove = profile.grants.some(grant => grant.action === "DecideRemoval");
-    const canManageStorage = profile.grants.some(grant => grant.action === "ManageUsers");
+    const canRemove = profile.grants.some(grant => grant.action === "DecideRemoval") || roles.includes("admin");
+    const canManageStorage = profile.grants.some(grant => grant.action === "ManageUsers") || roles.includes("admin");
     if (!canRemove && !canManageStorage)
       redirect("/workspace");
     return <WorkspaceShell roles={roles} profile={profile}>
       <>
         {canRemove && <><RemovalQueue /><DocumentRemovals /></>}
-        {canManageStorage && <><TaskAssignment /><StorageWorkbench /></>}
+        {canManageStorage && <StorageWorkbench />}
       </>
     </WorkspaceShell>;
   }
@@ -66,7 +65,7 @@ export default async function RoleWorkspace({ params, searchParams }: {
   if (role === "review") return shell(<ReviewWorkbench profile={profile} initialShare={initialShare} initialRequest={readId(query.request)} />);
   if (role === "editor") {
     const [catalog, samples] = await Promise.all([readCatalog(), sessionRead<{ items: ParcelMapFeature[] }>(
-      "layers/cp_parcel/features?bbox=649850,749850,651200,751200&limit=150")]);
+      "layers/cp_parcel/features?bbox=685500,810700,687200,812000&limit=150")]);
     return shell(<EditorWorkbench catalog={catalog} profile={profile} initialRequest={readId(query.draft)}
       ticketId={readId(query.ticket)} initialFeature={readId(query.feature)} sampleFeatures={samples?.items ?? []} initialShare={initialShare} />);
   }

@@ -29,7 +29,7 @@ import { readOffice } from "./data";
 import type { Bounds, FeatureDetails, LayerExtent, MapResponse, WorkspaceMapCatalog } from "./types";
 import type { overviewLayer } from "./overview-tiles";
 
-const home: Bounds = [649945, 749945, 650165, 750095];
+const home: Bounds = [685950, 811150, 686700, 811580];
 const palette = ["#ef4444", "#94a3b8", "#f59e0b", "#cbd5e1", "#f97316"];
 const lightPalette = ["#dc2626", "#334155", "#d97706", "#475569", "#b91c1c"];
 const overviewResolution = 2;
@@ -94,7 +94,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
       [item.layerId, new VectorLayer({ source: new VectorSource<Feature<Geometry>>() })]));
     const focus = new VectorLayer({ source: new VectorSource<Feature<Geometry>>() });
     const measurements = new VectorLayer({ source: new VectorSource<Feature<Geometry>>() });
-    const view = new View({ projection, center: [650030, 750020], resolution: 2,
+    const view = new View({ projection, center: [686330, 811360], resolution: 2,
       minResolution: .025, maxResolution: 100000, enableRotation: false });
     const map = new OlMap({ target, view, layers: [tileLayer, ...layers.values(), focus, measurements],
       controls: [new ScaleLine({ units: "metric" })] });

@@ -4,6 +4,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { ApiProblem, sessionUpload, sessionWrite } from "../lib/session-client";
 import { managedFields, textDirection, workspaceRoles, type Profile } from "../lib/workspace";
 import { useOfficeRead } from "../office/data";
@@ -71,13 +72,15 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
     setError("");
     try { await action(); }
     catch (problem) {
-      setError(problem instanceof Error ? problem.message : labels.error);
+      const msg = problem instanceof Error ? problem.message : labels.error;
+      setError(msg);
+      toast.error(msg);
       if (problem instanceof ApiProblem && problem.status === 409) { setRecord(undefined); saved.retry(); }
     } finally { active.current = false; setBusy(false); }
   }
 
-  async function decode(target: Staging, srid?: number, encoding?: string) {
-    return sessionWrite<Staging>(jobPath(target.jobId) + "/decode", { revision: target.revision, sourceSrid: srid, encoding });
+  async function decode(target: Staging, srid?: number, encoding?: string, layerName?: string) {
+    return sessionWrite<Staging>(jobPath(target.jobId) + "/decode", { revision: target.revision, sourceSrid: srid, encoding, layerName });
   }
 
   function upload(form: FormData, key: string) {
@@ -91,7 +94,14 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
       choose(uploaded.jobId);
       setRecord(uploaded);
       jobs.retry();
-      if (uploaded.status === "queued" && !uploaded.total) update(await decode(uploaded));
+      if (uploaded.status === "queued" && !uploaded.total) {
+        const decoded = await decode(uploaded);
+        update(decoded);
+        if (decoded.status === "preview_ready") toast.success(labels.preview_ready);
+        else if (decoded.errors?.length) toast.error(decoded.errors[0]);
+      } else {
+        toast.success(labels.committed);
+      }
     });
   }
 
@@ -138,11 +148,16 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
             open={!job.sourceCrs || !job.encoding ? true : undefined}>
             <summary>{labels.metadata}</summary>
             <MetadataForm key={job.jobId + job.revision} job={job} labels={labels} busy={busy}
-              submit={(srid, encoding) => void run(async () => update(await decode(job, srid, encoding)))} />
+              submit={(srid, encoding, gdbLayer) => void run(async () => {
+                const decoded = await decode(job, srid, encoding, gdbLayer);
+                update(decoded);
+                if (decoded.status === "preview_ready") toast.success(labels.preview_ready);
+                else if (decoded.errors?.length) toast.error(decoded.errors[0]);
+              })} />
           </details>}
           {job.total !== null && <dl className="import-counts" aria-label={labels.totals}>
             <div><dt>{labels.all}</dt><dd>{job.total}</dd></div>
-            <div><dt>{labels.ready}</dt><dd>{job.accepted}</dd></div>
+            <div><dt>{labels.ready}</dt><dd>{job.accepted}{job.replacing ? ` (${labels.replacing}: ${job.replacing})` : ""}</dd></div>
             <div><dt>{labels.rejected}</dt><dd>{job.rejected}</dd></div>
             <div><dt>{labels.duplicate}</dt><dd>{job.duplicate}</dd></div>
           </dl>}
@@ -153,6 +168,7 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
                   revision: job.revision, mapping, keyField, labelField,
                 }, "PUT");
                 update(next);
+                toast.success(labels.saveMapping);
               })} /> : <p role="status">{copy.loading}</p>)}
           {preview.error && <p role="alert">{copy.unavailable}</p>}
           {preview.pending && <p role="status">{copy.loading}</p>}
@@ -167,7 +183,7 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
                     aria-pressed={focused === row.sourceRow} onClick={() => setFocused(focused === row.sourceRow ? null : row.sourceRow)}>
                     <bdi dir="ltr">{row.sourceRow}</bdi></button> : <bdi dir="ltr">{row.sourceRow}</bdi>}
                 </th>
-                <td>{labels[row.status]}{row.errors.map(error => <p key={error} className="import-muted">{error}</p>)}</td>
+                <td>{labels[row.status]}{row.matchedFeatureId ? ` (${labels.replacing})` : ""}{row.errors.map(error => <p key={error} className="import-muted">{error}</p>)}</td>
                 <td><details><summary>{labels.view}</summary>
                   <dl className="data-list">{Object.entries(row.mapped ?? row.source).map(([key, value]) => <div key={key}>
                     <dt><OfficeValue value={key} /></dt><dd><OfficeValue value={value} /></dd>
@@ -180,8 +196,12 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
           </section>}
           {canEdit && job.status === "preview_ready" && job.configured && job.accepted > 0 && <div className="import-submit">
             <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />{labels.verify}</label>
-            <button type="button" className="ui-button primary" disabled={busy || !confirmed} onClick={() => void run(async () =>
-              update(await sessionWrite<Staging>(jobPath(job.jobId) + "/submit", { revision: job.revision })))}>
+            <button type="button" className="ui-button primary" disabled={busy || !confirmed} onClick={() => void run(async () => {
+              const submitted = await sessionWrite<Staging>(jobPath(job.jobId) + "/submit", { revision: job.revision });
+              update(submitted);
+              toast.success(labels.submitted);
+              window.dispatchEvent(new Event("acud:work-updated"));
+            })}>
               {labels.submit}
             </button>
           </div>}
@@ -210,7 +230,8 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
   layers: Layer[]; profile: Profile; labels: ImportCopy; busy: boolean; upload: (form: FormData, key: string) => void;
 }) {
   const available = layers.filter(layer => profile.grants.some(grant => grant.layerId === layer.layerId && grant.action === "ProposeEdit"));
-  const [newLayer, setNewLayer] = useState(false);
+  const [mode, setMode] = useState<"append" | "replace" | "new">("append");
+  const newLayer = mode === "new";
   const [name, setName] = useState("");
   const [layer, setLayer] = useState(available.find(layer => layer.layerId === "cp_parcel")?.layerId ?? available[0]?.layerId ?? "");
   const [scope, setScope] = useState("");
@@ -220,14 +241,18 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (!newLayer) form.set("targetLayerId", layer);
+    if (mode === "replace") form.set("replaceMatching", "true");
+    else form.delete("replaceMatching");
     key.current ??= crypto.randomUUID();
     upload(form, key.current);
   }
   return <form className="import-form" onSubmit={submit} onChange={() => { key.current = null; }}>
     <fieldset disabled={busy}>
       <div className="import-fields">
-        <label>{labels.mode}<select value={newLayer ? "new" : "append"} onChange={event => setNewLayer(event.target.value === "new")}>
-          <option value="append">{labels.append}</option><option value="new">{labels.create}</option>
+        <label>{labels.mode}<select value={mode} onChange={event => setMode(event.target.value as "append" | "replace" | "new")}>
+          <option value="append">{labels.append}</option>
+          <option value="replace">{labels.replace}</option>
+          <option value="new">{labels.create}</option>
         </select></label>
         <label>{newLayer ? labels.authority : labels.target}<select name="authorityLayerId" value={layer}
           onChange={event => setLayer(event.target.value)}>
@@ -255,13 +280,14 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
 }
 
 function MetadataForm({ job, labels, busy, submit }: {
-  job: Staging; labels: ImportCopy; busy: boolean; submit: (srid?: number, encoding?: string) => void;
+  job: Staging; labels: ImportCopy; busy: boolean; submit: (srid?: number, encoding?: string, layerName?: string) => void;
 }) {
   const [srid, setSrid] = useState(job.sourceCrs ?? "");
   const [encoding, setEncoding] = useState(job.encoding ?? "");
+  const [gdbLayer, setGdbLayer] = useState("");
   return <form className="import-form" onSubmit={event => {
     event.preventDefault();
-    submit(srid ? Number(srid) : undefined, encoding || undefined);
+    submit(srid ? Number(srid) : undefined, encoding || undefined, gdbLayer.trim() || undefined);
   }}>
     <p className="import-muted">{labels.metadataHelp}</p>
     <div className="import-fields">
@@ -271,6 +297,8 @@ function MetadataForm({ job, labels, busy, submit }: {
         <option value="">{labels.auto}</option>
         {["UTF-8", "CP1256", "CP1252", "ISO-8859-6", "CP437"].map(option => <option key={option}>{option}</option>)}
       </select></label>
+      <label>{labels.gdbLayer}<input type="text" value={gdbLayer} maxLength={100} dir="ltr"
+        onChange={event => setGdbLayer(event.target.value)} /></label>
     </div>
     <button className="ui-button secondary" disabled={busy}>{labels.decode}</button>
   </form>;

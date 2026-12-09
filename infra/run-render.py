@@ -14,7 +14,8 @@ def run():
     api_settings = {
         name: value
         for name, value in os.environ.items()
-        if name == "ConnectionStrings__ACUD" or name.startswith("ACUD__Storage__")
+        if name in ("ConnectionStrings__ACUD", "ACUD_MIGRATION_CONNECTION", "ACUD_ALLOW_HOSTED_PROVISION")
+        or name.startswith(("ACUD__Storage__", "ACUD__Assistant__"))
     }
     api_settings.update(
         DOTNET_ROOT="/usr/share/dotnet",
@@ -24,7 +25,7 @@ def run():
         ACUD__KeyDirectory="/app/keys",
         ACUD__PdfOrigin="http://127.0.0.1:8090",
         ACUD__ShapefileOrigin="http://127.0.0.1:8091",
-        ACUD__AttachmentMaxBytes=os.environ.get("ACUD__AttachmentMaxBytes", "2097152"),
+        ACUD__AttachmentMaxBytes=os.environ.get("ACUD__AttachmentMaxBytes", "52428800"),
     )
     services = [
         ("pdf", ["python3", "render.py"], {"ACUD_WORKER_HOST": "127.0.0.1", "ACUD_PDF_SLOTS": "1"}),

@@ -2,6 +2,8 @@
 
 import { HttpTransportType, HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { Icon } from "../../icons";
 import { usePreferences } from "../../preferences";
 import { readOffice } from "../../office/data";
 import { sessionUpload, sessionWrite } from "../../lib/session-client";
@@ -17,20 +19,22 @@ export type FeatureLink = { featureId: string; documentId: string; versionNo: nu
 const en = {
   people: "Find an employee", inbox: "Inbox", search: "Search employees", more: "More employees", none: "No conversations yet.",
   select: "Choose a conversation or find an employee.", empty: "No messages in this conversation.", send: "Send message",
-  text: "Message", attachments: "Attachments", rules: "Up to four PDF, JPEG or PNG files, 25 MiB combined.",
+  text: "Message", attachments: "Attachments", rules: "Up to four supported files, 50 MiB combined.",
   reply: "Reply", cancel: "Cancel reply", attached: "Linked parcel document", unlink: "Remove document link",
   history: "Load earlier messages", unnamed: "Attachment", unread: "unread", live: "Connected",
   previous: "Previous employees", reconnect: "Reconnecting", error: "Messages are unavailable. Try again.", sendError: "Could not send. Retry to keep the same message ID.",
   inactive: "This employee’s account is inactive.", nobody: "No matching employees.", draft: "New conversation",
+  backToInbox: "People & Inbox",
 };
 const ar: typeof en = {
   people: "ابحث عن موظف", inbox: "صندوق الرسائل", search: "ابحث في الموظفين", more: "موظفون آخرون", none: "لا توجد محادثات بعد.",
   select: "اختر محادثة أو ابحث عن موظف.", empty: "لا توجد رسائل في هذه المحادثة.", send: "إرسال الرسالة",
-  text: "الرسالة", attachments: "المرفقات", rules: "حتى أربعة ملفات PDF أو JPEG أو PNG، بإجمالي ٢٥ MiB.",
+  text: "الرسالة", attachments: "المرفقات", rules: "حتى أربعة ملفات مدعومة بإجمالي ٥٠ MiB.",
   reply: "رد", cancel: "إلغاء الرد", attached: "مستند قطعة مرتبط", unlink: "إزالة رابط المستند",
   history: "تحميل رسائل أقدم", unnamed: "مرفق", unread: "غير مقروءة", live: "متصل",
   previous: "الموظفون السابقون", reconnect: "جارٍ إعادة الاتصال", error: "تعذّر تحميل الرسائل. حاول مرة أخرى.", sendError: "تعذّر الإرسال. أعد المحاولة بنفس معرّف الرسالة.",
   inactive: "حساب هذا الموظف غير نشط.", nobody: "لا يوجد موظفون مطابقون.", draft: "محادثة جديدة",
+  backToInbox: "المحادثات والموظفون",
 };
 
 export default function Inbox({ actor, initialLink }: { actor: string; initialLink?: FeatureLink }) {
@@ -51,6 +55,8 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [mobileShowThread, setMobileShowThread] = useState(false);
   const key = useRef<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const latest = useRef(0);
@@ -154,12 +160,15 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
   }, [conversationId, refresh, labels.error]);
 
   function choose(person: Person) {
+    setDirectoryOpen(false);
+    setMobileShowThread(true);
     if (person.userId === selectedId || busy) return;
     latest.current = 0;
     marked.current = 0;
     setMessages([]);
     setOlder(false);
     setRecipient(person);
+    setThreads(prev => prev.map(t => t.userId === person.userId ? { ...t, unread: 0 } : t));
     setReply(undefined);
     setBody("");
     setFiles([]);
@@ -197,7 +206,9 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
       const result = await sessionUpload("chat/messages", form, key.current);
       if (!result.ok) {
         const problem = await result.json().catch(() => null);
-        setError(problem?.title ?? labels.sendError);
+        const msg = problem?.title ?? labels.sendError;
+        setError(msg);
+        toast.error(msg);
         return;
       }
       await result.json();
@@ -208,30 +219,43 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
       if (input.current) input.current.value = "";
       key.current = null;
       signal();
-    } catch { setError(labels.sendError); }
+      window.dispatchEvent(new Event("acud:chat-updated"));
+    } catch {
+      setError(labels.sendError);
+      toast.error(labels.sendError);
+    }
     finally { setBusy(false); }
   }
 
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   return <section className="panel-page chat-page">
     <header className="chat-header"><h1>{copy.messages}</h1><span role="status">{connected ? labels.live : labels.reconnect}</span></header>
-    <div className="chat-layout">
+    <div className={"chat-layout" + (mobileShowThread && recipient ? " thread-focused" : "")}>
       <aside className="chat-sidebar" aria-label={labels.inbox}>
         <h2>{labels.inbox}</h2>
         {threads.length ? <ul>{threads.map(thread => <li key={thread.conversationId}>
           <button type="button" className="chat-person" aria-pressed={selectedId === thread.userId} disabled={busy}
             onClick={() => choose(thread)}>
-            <bdi dir="auto">{thread.userName}</bdi>{thread.unread > 0 && <span>{thread.unread} {labels.unread}</span>}
+            <span className="chat-person-main">
+              <bdi dir="auto">{thread.userName}</bdi>
+              {thread.unread > 0 && <span className="chat-unread-pill">{thread.unread} {labels.unread}</span>}
+            </span>
+            <Icon name="chevronRight" size={15} />
           </button>
           {thread.latest && <time dateTime={thread.latest}>{date.format(new Date(thread.latest))}</time>}
         </li>)}</ul> : <p>{labels.none}</p>}
-        <details className="chat-directory">
+        <details
+          className="chat-directory"
+          open={directoryOpen}
+          onToggle={event => setDirectoryOpen(event.currentTarget.open)}
+        >
           <summary>{labels.people}</summary>
           <label>{labels.search}<input type="search" value={query} maxLength={80}
             onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
           {people.length ? <ul>{people.map(person => <li key={person.userId}>
             <button className="chat-person" type="button" disabled={busy} onClick={() => choose(person)}>
-              <bdi dir="auto">{person.userName}</bdi>
+              <span className="chat-person-main"><bdi dir="auto">{person.userName}</bdi></span>
+              <Icon name="chevronRight" size={15} />
             </button>
           </li>)}</ul> : <p>{labels.nobody}</p>}
           {page > 1 && <button type="button" className="ui-button secondary" onClick={() => setPage(page-1)}>{labels.previous}</button>}
@@ -241,7 +265,16 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
       </aside>
       <section className="chat-thread" aria-label={recipient?.userName ?? labels.draft}>
         {!recipient ? <p>{labels.select}</p> : <>
-          <h2><bdi dir="auto">{recipient.userName}</bdi></h2>
+          <div className="chat-thread-top">
+            <button
+              type="button"
+              className="ui-button secondary chat-back-btn"
+              onClick={() => setMobileShowThread(false)}
+            >
+              {labels.backToInbox}
+            </button>
+            <h2><bdi dir="auto">{recipient.userName}</bdi></h2>
+          </div>
           {older && <button type="button" disabled={busy} onClick={() => void olderMessages()}
             className="ui-button secondary">{labels.history}</button>}
           {messages.length ? <ol className="chat-history" aria-live="polite">{messages.map(message => <li key={message.messageId}
@@ -265,7 +298,7 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
               <button type="button" disabled={busy} onClick={() => { setLinked(undefined); key.current = null; }}>{labels.unlink}</button></div>}
             <label>{labels.text}<textarea dir="auto" rows={3} maxLength={4000} value={body} disabled={busy}
               onChange={event => { setBody(event.target.value); key.current = null; }} /></label>
-            <label>{labels.attachments}<input ref={input} type="file" multiple accept=".pdf,.jpg,.jpeg,.png" disabled={busy}
+            <label>{labels.attachments}<input ref={input} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.xlsx,.xls,.csv,.docx,.doc,.pptx,.ppt,.txt,.dwg,.dxf,.zip" disabled={busy}
               onChange={event => { setFiles(Array.from(event.target.files ?? [])); key.current = null; }} /></label>
             <small>{labels.rules}</small>
             <button className="ui-button primary" type="submit" disabled={busy || !(body.trim() || files.length || linked)}>{labels.send}</button>

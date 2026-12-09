@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 import { Icon } from "../icons";
-import { managedFields } from "../lib/workspace";
+import { managedFields, textDirection } from "../lib/workspace";
+import { sessionPost } from "../lib/session-client";
 import { usePreferences } from "../preferences";
 import { officeCopy } from "./copy";
 import { useOfficeRead } from "./data";
-import { FilePreview } from "./dialog";
+import { FilePreview, OfficeDialog } from "./dialog";
 import Documents from "./documents";
 import { dateLabel, OfficePager, OfficeValue, ReadNotice } from "./presentation";
-import type { ApprovedVersion, Dictionary, DocumentVersion, FeatureDetails, SheetRow } from "./types";
+import type { ApprovedVersion, Dictionary, DocumentVersion, FeatureDetails } from "./types";
 
-const allTabs = ["attributes", "documents", "sheets", "history"] as const;
+const allTabs = ["attributes", "documents", "history"] as const;
 export type FileTab = typeof allTabs[number];
 
 function Exports({ featureId }: { featureId: string }) {
@@ -71,15 +73,80 @@ function Exports({ featureId }: { featureId: string }) {
   );
 }
 
-function Attributes({
-  parcel,
-  sheetsData,
-  onOpenSheets,
-}: {
-  parcel: FeatureDetails;
-  sheetsData?: SheetRow[];
-  onOpenSheets: () => void;
+function RemovalRequestModal({ parcel, onClose, onSubmitted }: {
+  parcel: FeatureDetails; onClose: () => void; onSubmitted: () => void;
 }) {
+  const { locale } = usePreferences();
+  const labels = officeCopy(locale);
+  const ar = locale === "ar";
+  const [reason, setReason] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reason.trim() || pending) return;
+    setPending(true);
+    setError("");
+    try {
+      const response = await sessionPost("admin/removals/request", {
+        featureId: parcel.featureId,
+        reason: reason.trim(),
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.title ?? labels.loadError);
+      }
+      toast.success(ar ? "تم إرسال طلب حذف القطعة لمسؤول النظام." : "Parcel removal request sent for admin approval.");
+      window.dispatchEvent(new Event("acud:work-updated"));
+      onSubmitted();
+      onClose();
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : (ar ? "تعذّر إرسال طلب الحذف." : "Could not submit removal request.");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <OfficeDialog title={labels.removeFeature} locked={pending} onClose={onClose}>
+      <form className="ui-form office-upload" onSubmit={submit} aria-busy={pending}>
+        <p className="office-note" style={{ paddingBlock: 0 }}>
+          {ar ? "سيتم إرسال طلب حذف وأرشفة القطعة التالية لاعتماد مسؤول النظام فقط:" : "Submit a deletion & archive request for System Administrator review:"}
+        </p>
+        <div className="office-attr-card">
+          <dt>{ar ? "القطعة" : "Parcel"}</dt>
+          <dd><strong dir="ltr">{parcel.label}</strong> {parcel.district ? `· ${parcel.district}` : ""}</dd>
+        </div>
+        <label htmlFor="removal-reason">{ar ? "سبب طلب الحذف" : "Removal Reason"}</label>
+        <textarea
+          id="removal-reason"
+          required
+          maxLength={2000}
+          rows={3}
+          dir={textDirection(reason)}
+          placeholder={ar ? "اكتب مبرر حذف القطعة…" : "Explain why this parcel should be removed / archived…"}
+          value={reason}
+          onChange={e => setReason(e.target.value)}
+        />
+        {error && <p className="inline-status" role="alert">{error}</p>}
+        <div className="office-dialog-actions">
+          <button type="button" className="ui-button secondary" disabled={pending} onClick={onClose}>
+            {labels.cancel}
+          </button>
+          <button type="submit" className="ui-button danger-outline" disabled={pending || !reason.trim()}>
+            <Icon name="trash" size={15} />
+            {pending ? (ar ? "جارٍ الإرسال…" : "Submitting…") : (ar ? "إرسال طلب الحذف" : "Submit Removal Request")}
+          </button>
+        </div>
+      </form>
+    </OfficeDialog>
+  );
+}
+
+function Attributes({ parcel }: { parcel: FeatureDetails }) {
   const { copy, locale } = usePreferences();
   const labels = officeCopy(locale);
   const [hideEmpty, setHideEmpty] = useState(false);
@@ -162,62 +229,7 @@ function Attributes({
           );
         })}
       </dl>
-
-      {/* Compact Linked Sheets summary card directly below Attributes */}
-      <section className="office-linked-summary" aria-label={labels.linkedSheetsSummary}>
-        <div className="office-linked-summary-head">
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <Icon name="link" size={16} />
-            <h4>{labels.linkedSheetsSummary}</h4>
-            <span className="record-state active-state" dir="ltr">{sheetsData?.length ?? 0}</span>
-          </div>
-          <button type="button" className="ui-button secondary" style={{ minBlockSize: "32px", fontSize: "0.78rem" }} onClick={onOpenSheets}>
-            {labels.openSheetsTab}
-          </button>
-        </div>
-        {!sheetsData ? (
-          <p className="office-note">{labels.loading}</p>
-        ) : sheetsData.length === 0 ? (
-          <p className="office-note">{labels.noSheets}</p>
-        ) : (
-          <ul className="office-linked-chips">
-            {sheetsData.slice(0, 6).map(row => (
-              <li key={row.sheetId + "/" + row.sourceRowKey} className="office-linked-chip">
-                <strong><OfficeValue value={row.sheetName} /></strong>
-                <span className="technical">{labels.row} <OfficeValue value={row.sourceRowKey} /></span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
     </div>
-  );
-}
-
-function Sheets({ featureId }: { featureId: string }) {
-  const { locale } = usePreferences();
-  const labels = officeCopy(locale);
-  const [page, setPage] = useState(1);
-  const rows = useOfficeRead<SheetRow[]>("features/" + featureId + "/sheets?page=" + page);
-  if (!rows.data) return <ReadNotice {...rows} labels={labels} />;
-  return (
-    <>
-      {!rows.data.length && <p className="office-note" role="status">{labels.noSheets}</p>}
-      <ul className="office-linked-rows">
-        {rows.data.map(row => (
-          <li key={row.sheetId + "/" + row.sourceRowKey}>
-            <strong><OfficeValue value={row.sheetName} /></strong>
-            <span className="list-detail">{labels.row} <OfficeValue value={row.sourceRowKey} /></span>
-            <dl className="data-list">
-              {Object.entries(row.values).map(([key, value]) => (
-                <div key={key}><dt><OfficeValue value={key} /></dt><dd><OfficeValue value={value} /></dd></div>
-              ))}
-            </dl>
-          </li>
-        ))}
-      </ul>
-      <OfficePager labels={labels} page={page} canNext={rows.data.length === 25} change={setPage} />
-    </>
   );
 }
 
@@ -263,17 +275,32 @@ function History({ featureId }: { featureId: string }) {
   );
 }
 
-export default function ParcelFile({ parcel, canExport, canUpload, canOpenDocuments, tab, onTab }: {
-  parcel: FeatureDetails; canExport: boolean; canUpload: boolean; canOpenDocuments: boolean;
-  tab: FileTab; onTab: (next: FileTab) => void;
+export default function ParcelFile({
+  parcel,
+  canExport,
+  canUpload,
+  canOpenDocuments,
+  canRequestRemoval = true,
+  onRemovalRequested,
+  tab,
+  onTab,
+}: {
+  parcel: FeatureDetails;
+  canExport: boolean;
+  canUpload: boolean;
+  canOpenDocuments: boolean;
+  canRequestRemoval?: boolean;
+  onRemovalRequested?: () => void;
+  tab: FileTab;
+  onTab: (next: FileTab) => void;
 }) {
   const { locale } = usePreferences();
   const labels = officeCopy(locale);
   const id = useId();
   const tabList = useRef<HTMLDivElement>(null);
+  const [showRemoveModal, setShowRemoveModal] = useState(false);
   const tabs: readonly FileTab[] = canOpenDocuments ? allTabs : allTabs.filter(key => key !== "documents");
 
-  const sheetsSummary = useOfficeRead<SheetRow[]>("features/" + parcel.featureId + "/sheets?page=1");
   const docsSummary = useOfficeRead<DocumentVersion[]>(
     canOpenDocuments ? "features/" + parcel.featureId + "/documents?page=1" : null,
   );
@@ -281,7 +308,6 @@ export default function ParcelFile({ parcel, canExport, canUpload, canOpenDocume
 
   const tabCounts: Partial<Record<FileTab, number | undefined>> = {
     documents: docsSummary.data?.length,
-    sheets: sheetsSummary.data?.length,
     history: historySummary.data?.length,
   };
 
@@ -298,9 +324,8 @@ export default function ParcelFile({ parcel, canExport, canUpload, canOpenDocume
   }
 
   const panels: Record<FileTab, ReactNode> = {
-    attributes: <Attributes parcel={parcel} sheetsData={sheetsSummary.data} onOpenSheets={() => onTab("sheets")} />,
+    attributes: <Attributes parcel={parcel} />,
     documents: <Documents featureId={parcel.featureId} canUpload={canUpload} />,
-    sheets: <Sheets featureId={parcel.featureId} />,
     history: <History featureId={parcel.featureId} />,
   };
 
@@ -311,11 +336,35 @@ export default function ParcelFile({ parcel, canExport, canUpload, canOpenDocume
           <h3 id={id + "-title"}><bdi dir="ltr">{parcel.label}</bdi></h3>
           <p><OfficeValue value={parcel.district ?? parcel.project} /></p>
         </div>
-        <div style={{ display: "grid", justifyItems: "end", gap: "4px" }}>
-          <span className="record-state active-state">v{parcel.version}</span>
+        <div style={{ display: "grid", justifyItems: "end", gap: "6px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <span className="record-state active-state">v{parcel.version}</span>
+            {canRequestRemoval && !parcel.pendingRemoval && (
+              <button
+                type="button"
+                className="ui-button danger-outline"
+                onClick={() => setShowRemoveModal(true)}
+              >
+                <Icon name="trash" size={14} />
+                {labels.removeFeature}
+              </button>
+            )}
+          </div>
           <bdi className="technical" dir="ltr">EPSG:{parcel.srid}</bdi>
         </div>
       </header>
+
+      {parcel.pendingRemoval && (
+        <div className="pending-removal-banner" role="status">
+          <div className="pending-removal-head">
+            <Icon name="alert" size={16} />
+            <strong>{labels.pendingRemovalApproval}</strong>
+            <span className="technical" dir="ltr">· {parcel.pendingRemoval.requestedBy}</span>
+          </div>
+          <p dir="auto">{parcel.pendingRemoval.reason}</p>
+        </div>
+      )}
+
       {canExport && <Exports featureId={parcel.featureId} />}
       <div className="office-tabs" role="tablist" aria-label={labels.parcels} ref={tabList}>
         {tabs.map(key => {
@@ -353,6 +402,14 @@ export default function ParcelFile({ parcel, canExport, canUpload, canOpenDocume
           {tab === key && panels[key]}
         </div>
       ))}
+
+      {showRemoveModal && (
+        <RemovalRequestModal
+          parcel={parcel}
+          onClose={() => setShowRemoveModal(false)}
+          onSubmitted={() => { onRemovalRequested?.(); }}
+        />
+      )}
     </section>
   );
 }

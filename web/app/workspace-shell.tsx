@@ -21,9 +21,16 @@ import { GlobalSearch } from "./global-search";
 import { LiveNotificationsProvider, useLiveNotifications, type NotificationEntry } from "./live-notifications";
 
 export function Brand({ href = "/" }: { href?: string }) {
+  const { theme } = usePreferences();
   return (
-    <Link href={href} className="ui-brand">
-      <span className="ui-mark"><Icon name="logo" size={18} /></span>
+    <Link href={href} className="ui-brand" aria-label="ACUD">
+      <img
+        className="ui-brand-logo"
+        src={theme === "dark" ? "/acud-mark-dark.png" : "/acud-mark-light.png"}
+        alt=""
+        width={28}
+        height={26}
+      />
       <span dir="ltr">ACUD</span>
     </Link>
   );
@@ -48,18 +55,26 @@ function NotificationBell({ roles }: { roles: WorkspaceRole[] }) {
   async function openEntry(entry: NotificationEntry) {
     setOpen(false);
     await markRead(entry);
+    const path = entry.targetPath && !entry.targetPath.startsWith("/workspace/work") ? entry.targetPath : null;
+    if (path && /^\/workspace\/(review|editor|imports|removals|messages|dashboard|assistant)/.test(path)) {
+      router.push(path);
+      return;
+    }
     if (entry.featureId) {
       const targetRole = primaryParcelRole(roles);
-      const targetUrl = rolePath(targetRole) + "?feature=" + entry.featureId;
+      const tabMatch = path?.match(/[?&]tab=([^&]+)/);
+      const tab = tabMatch ? decodeURIComponent(tabMatch[1]) : undefined;
+      const targetUrl = rolePath(targetRole) + "?feature=" + encodeURIComponent(entry.featureId)
+        + (tab ? "&tab=" + encodeURIComponent(tab) : "");
       if (pathname.startsWith(rolePath(targetRole))) {
-        window.dispatchEvent(new CustomEvent("acud:select-parcel", { detail: { featureId: entry.featureId } }));
+        window.dispatchEvent(new CustomEvent("acud:select-parcel", { detail: { featureId: entry.featureId, tab } }));
       } else {
         router.push(targetUrl);
       }
       return;
     }
-    if (entry.targetPath && !entry.targetPath.startsWith("/workspace/work")) {
-      router.push(entry.targetPath);
+    if (path) {
+      router.push(path);
     }
   }
 
@@ -146,13 +161,19 @@ function ShellInner({ profile, roles, children }: {
   const { unreadMessages } = useLiveNotifications();
   const drawer = useRef<HTMLDialogElement>(null);
   const menu = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState(false);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [pathname]);
+
   const role = roles.find(item => pathname === rolePath(item));
   const imports = importCopy(locale).archiveScope;
-  const removals = locale === "ar" ? "الأرشيف والتخزين" : "Archive and storage";
+  const removals = locale === "ar" ? "الأرشيف وطلبات الحذف" : "Archive & removals";
   const title = role
     ? copy[role]
     : pathname === "/workspace/dashboard"
@@ -230,7 +251,19 @@ function ShellInner({ profile, roles, children }: {
           <span className="nav-label">{imports}</span>
         </Link>
       )}
-      {canUseAssistant(roles) && (
+      {roles.includes("admin") && (
+        <Link
+          href="/workspace/removals"
+          aria-current={pathname === "/workspace/removals" ? "page" : undefined}
+          aria-label={removals}
+          title={removals}
+          onClick={closeMobile(mobile)}
+        >
+          <Icon name="archive" size={19} />
+          <span className="nav-label">{removals}</span>
+        </Link>
+      )}
+      {canUseAssistant(roles, profile) && (
         <Link
           href="/workspace/assistant"
           aria-current={pathname === "/workspace/assistant" ? "page" : undefined}
@@ -293,7 +326,7 @@ function ShellInner({ profile, roles, children }: {
           <span className="workbar-location">{title}</span>
         </div>
 
-        <GlobalSearch roles={roles} />
+        {roles.some(r => r !== "admin") ? <GlobalSearch roles={roles} /> : <div aria-hidden="true" />}
 
         <div className="workbar-end">
           <NotificationBell roles={roles} />
@@ -321,7 +354,7 @@ function ShellInner({ profile, roles, children }: {
         </div>
       </header>
       <aside className="workspace-rail">{navigation(false)}</aside>
-      <main id="workspace-content" className="workspace-content" tabIndex={-1}>
+      <main ref={mainRef} id="workspace-content" className="workspace-content" tabIndex={-1}>
         {failure && !menuOpen && <p className="inline-status" role="alert">{copy.signOutError}</p>}
         {children}
       </main>
@@ -334,24 +367,29 @@ function ShellInner({ profile, roles, children }: {
           setMenuOpen(false);
           menu.current?.focus();
         }}
+        onClick={e => {
+          if (e.target === e.currentTarget) drawer.current?.close();
+        }}
       >
-        <div className="drawer-heading">
-          <Brand href="/workspace" />
-          <button
-            className="icon-button"
-            type="button"
-            aria-label={copy.close}
-            onClick={() => drawer.current?.close()}
-            autoFocus
-          >
-            <Icon name="close" size={18} />
+        <div className="dialog-surface" onClick={e => e.stopPropagation()}>
+          <div className="drawer-heading">
+            <Brand href="/workspace" />
+            <button
+              className="icon-button"
+              type="button"
+              aria-label={copy.close}
+              onClick={() => drawer.current?.close()}
+              autoFocus
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+          {navigation(true)}
+          <button className="ui-button secondary" type="button" onClick={signOut} disabled={pending}>
+            <Icon name="logout" size={18} />{copy.signOut}
           </button>
+          {failure && menuOpen && <p className="inline-status" role="alert">{copy.signOutError}</p>}
         </div>
-        {navigation(true)}
-        <button className="ui-button secondary" type="button" onClick={signOut} disabled={pending}>
-          <Icon name="logout" size={18} />{copy.signOut}
-        </button>
-        {failure && menuOpen && <p className="inline-status" role="alert">{copy.signOutError}</p>}
       </dialog>
     </div>
   );

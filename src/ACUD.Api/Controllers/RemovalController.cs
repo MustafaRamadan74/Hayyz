@@ -3,6 +3,7 @@ using ACUD.Api.Security;
 using ACUD.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace ACUD.Api.Controllers;
 
@@ -10,16 +11,30 @@ public sealed record RemovalSummary(Guid RequestId, string RequestedBy, DateTime
     bool TechnicalApproved, string? Decision, string? DecisionReason, bool Archived, bool Restored);
 public sealed record RemovalDecision([Required] bool? Approve, [Required, StringLength(2000)] string Reason);
 public sealed record RemovalRestore([Required, StringLength(2000)] string Reason);
+public sealed record RequestFeatureRemoval([Required] Guid? FeatureId, [Required, StringLength(2000)] string Reason);
+public sealed record FeatureRemovalSummary(
+    Guid RemovalId,
+    Guid FeatureId,
+    string ParcelLabel,
+    string LayerId,
+    Guid? ScopeId,
+    string RequestedBy,
+    Guid RequestedById,
+    DateTime RequestedAt,
+    string Reason,
+    string Status,
+    string? DecisionReason,
+    DateTime? DecidedAt);
 
 [ApiController]
 [Route("api/v1/admin/removals")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class RemovalController(ACUDDbContext database) : ControllerBase
+public sealed class RemovalController(ACUDDbContext database, AccessCatalog access, WorkSignals signals) : ControllerBase
 {
     private Guid Actor => SessionAuthentication.UserId(User);
 
     [HttpGet]
-    public Task<List<RemovalSummary>> List([FromQuery, Range(1,10000)] int page = 1, CancellationToken token = default) =>
+    public Task<List<RemovalSummary>> List([FromQuery, Range(1, 10000)] int page = 1, CancellationToken token = default) =>
         database.Database.SqlQuery<RemovalSummary>($"""
             SELECT r.request_id AS "RequestId",u."UserName" AS "RequestedBy",r.requested_at AS "RequestedAt",
                 (r.technical_by IS NOT NULL) AS "TechnicalApproved",r.decision AS "Decision",r.decision_reason AS "DecisionReason",
@@ -50,8 +65,102 @@ public sealed class RemovalController(ACUDDbContext database) : ControllerBase
             : Problem(statusCode: 409, title: "Restoration conflicts with the current version or requires a GIS correction.");
     }
 
+    [HttpPost("request")]
+    public async Task<IActionResult> RequestDirect(RequestFeatureRemoval input, CancellationToken token)
+    {
+        if (input.FeatureId is not Guid featureId || featureId == Guid.Empty || string.IsNullOrWhiteSpace(input.Reason))
+            return BadRequest();
+        try
+        {
+            var removalId = await database.Database.SqlQuery<Guid?>($"""
+                SELECT operations.request_direct_removal({featureId}, {Actor}, {input.Reason.Trim()}) AS "Value"
+                """).SingleAsync(token);
+            if (removalId is not Guid createdId) return NotFound();
+
+            var label = await database.Database.SqlQuery<string?>($"""
+                SELECT coalesce(nullif(label, ''), "OBJECTID"::text) AS "Value"
+                FROM catalog.feature_read WHERE feature_id = {featureId}
+                """).SingleOrDefaultAsync(token) ?? featureId.ToString("N")[..8];
+
+            await signals.NotifyActivityAsync(new(Actor, "removal_requested",
+                $"Removal approval requested for parcel {label}",
+                $"طلب موافقة حذف للقطعة {label}",
+                "/workspace/removals", null, null, null, null, nameof(AccessAction.DecideRemoval)));
+
+            return StatusCode(StatusCodes.Status201Created, new { removalId = createdId, featureId, status = "pending" });
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+        {
+            return Forbid();
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.UniqueViolation)
+        {
+            return Problem(statusCode: 409, title: "A removal request is already pending for this parcel.");
+        }
+    }
+
+    [HttpGet("feature-requests")]
+    public async Task<ActionResult<List<FeatureRemovalSummary>>> ListDirect(
+        [FromQuery, Range(1, 10000)] int page = 1,
+        CancellationToken token = default)
+    {
+        var grants = await access.ListAsync(Actor, token);
+        var isAdminDecider = grants.Any(g => g.Action == nameof(AccessAction.DecideRemoval));
+        return await database.Database.SqlQuery<FeatureRemovalSummary>($"""
+            SELECT fr.removal_id AS "RemovalId", fr.feature_id AS "FeatureId",
+                coalesce(nullif(cr.label, ''), r.object_id::text) AS "ParcelLabel",
+                fr.layer_id AS "LayerId", fr.scope_id AS "ScopeId",
+                u."UserName" AS "RequestedBy", fr.requested_by AS "RequestedById",
+                fr.requested_at AS "RequestedAt", fr.reason AS "Reason", fr.status AS "Status",
+                fr.decision_reason AS "DecisionReason", fr.decided_at AS "DecidedAt"
+            FROM operations.feature_removal_requests fr
+            JOIN auth.users u ON u."Id" = fr.requested_by
+            JOIN gis.feature_registry r USING (feature_id)
+            LEFT JOIN catalog.feature_read cr USING (feature_id)
+            WHERE {isAdminDecider} OR fr.requested_by = {Actor}
+            ORDER BY CASE WHEN fr.status = 'pending' THEN 0 ELSE 1 END, fr.requested_at DESC
+            LIMIT 30 OFFSET {(page - 1) * 30}
+            """).ToListAsync(token);
+    }
+
+    [HttpPost("feature-requests/{id:guid}/decision")]
+    public async Task<IActionResult> DecideDirect(Guid id, RemovalDecision input, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(input.Reason)) return BadRequest();
+        var grants = await access.ListAsync(Actor, token);
+        if (!grants.Any(g => g.Action == nameof(AccessAction.DecideRemoval)))
+            return Forbid();
+
+        var existing = await database.Database.SqlQuery<FeatureRemovalMeta?>($"""
+            SELECT fr.feature_id AS "FeatureId", fr.requested_by AS "RequestedBy",
+                   coalesce(nullif(cr.label, ''), r.object_id::text) AS "Label"
+            FROM operations.feature_removal_requests fr
+            JOIN gis.feature_registry r USING (feature_id)
+            LEFT JOIN catalog.feature_read cr USING (feature_id)
+            WHERE fr.removal_id = {id}
+            """).SingleOrDefaultAsync(token);
+        if (existing is null) return NotFound();
+
+        var approved = input.Approve == true;
+        var applied = await database.Database.SqlQuery<bool>($"""
+            SELECT operations.decide_direct_removal({id}, {Actor}, {approved}, {input.Reason.Trim()}) AS "Value"
+            """).SingleAsync(token);
+        if (!applied)
+            return Problem(statusCode: 409, title: "This removal request was already decided or the parcel version changed.");
+
+        await signals.NotifyActivityAsync(new(Actor, approved ? "removal_approved" : "removal_rejected",
+            approved ? $"Parcel removal approved: {existing.Label}" : $"Parcel removal rejected: {existing.Label}",
+            approved ? $"تمت الموافقة على حذف وأرشفة القطعة: {existing.Label}" : $"تم رفض طلب حذف القطعة: {existing.Label}",
+            approved ? "/workspace" : $"/workspace?feature={existing.FeatureId}",
+            null, null, approved ? null : existing.FeatureId, existing.RequestedBy));
+
+        return NoContent();
+    }
+
     private Task<bool> VisibleAsync(Guid id, CancellationToken token) =>
         database.Database.SqlQuery<bool>($"""
             SELECT operations.can_administer_removal({id},{Actor}) AS "Value"
             """).SingleAsync(token);
+
+    private sealed record FeatureRemovalMeta(Guid FeatureId, Guid RequestedBy, string Label);
 }

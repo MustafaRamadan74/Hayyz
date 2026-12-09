@@ -26,6 +26,9 @@ export type DashboardParcelItem = {
   label: string;
   district: string | null;
   project: string | null;
+  developer?: string | null;
+  statusId?: number | null;
+  licenseStatus?: number | null;
   category: string;
   areaSqM: number;
   useLabel: string | null;
@@ -84,7 +87,7 @@ export default function DashboardMap({
 
     const view = new View({
       projection,
-      center: [650400, 750400],
+      center: [686330, 811360],
       zoom: 16,
       minZoom: 11,
       maxZoom: 22,
@@ -255,6 +258,14 @@ export default function DashboardMap({
             <bdi dir="ltr">{activeItem.areaSqM.toLocaleString(locale)} m²</bdi>
           </span>
           {activeItem.district && <span>{activeItem.district}</span>}
+          {activeItem.developer && <span>{activeItem.developer}</span>}
+          {activeItem.licenseStatus != null && (
+            <span style={{ color: "var(--muted)" }}>
+              {locale === "ar"
+                ? (activeItem.licenseStatus === 1 ? "مرخصة" : activeItem.licenseStatus === 2 ? "قيد الترخيص" : "بدون ترخيص")
+                : (activeItem.licenseStatus === 1 ? "Licensed" : activeItem.licenseStatus === 2 ? "In Licensing" : "Unlicensed")}
+            </span>
+          )}
           <Link
             href={rolePath(inspectRole) + "?feature=" + activeItem.featureId}
             className="ui-button primary"

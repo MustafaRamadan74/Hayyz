@@ -7,14 +7,19 @@ using ACUD.Data;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
+const long maxUploadRequestBytes = 110L * 1024 * 1024;
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maxUploadRequestBytes);
+builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maxUploadRequestBytes);
 var connection = builder.Configuration.GetConnectionString("ACUD")
     ?? throw new InvalidOperationException("Configure ConnectionStrings__ACUD before starting the API.");
 builder.Services.AddDbContext<ACUDDbContext>(options =>
@@ -60,15 +65,15 @@ builder.Services.AddSignalR();
 builder.Services.AddScoped<FeatureDocumentUploadAccess>();
 var attachmentBytes = builder.Configuration.GetValue("ACUD:AttachmentMaxBytes", AttachmentLimits.DefaultFileBytes);
 if (attachmentBytes is < 1 or > AttachmentLimits.DefaultFileBytes)
-    throw new InvalidOperationException("ACUD:AttachmentMaxBytes must be between 1 and 26214400.");
+    throw new InvalidOperationException($"ACUD:AttachmentMaxBytes must be between 1 and {AttachmentLimits.DefaultFileBytes}.");
 builder.Services.AddSingleton(new AttachmentLimits(attachmentBytes));
 builder.Services.AddScoped<SheetStaging>();
 builder.Services.AddScoped<ShapefileImports>();
-builder.Services.AddHttpClient("shapefile-reader",client =>
+builder.Services.AddHttpClient("shapefile-reader", client =>
 {
     if (builder.Configuration["ACUD:ShapefileOrigin"] is { Length: > 0 } origin)
-        client.BaseAddress = new Uri(origin,UriKind.Absolute);
-    client.Timeout = TimeSpan.FromSeconds(55);
+        client.BaseAddress = new Uri(origin, UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(180);
 });
 builder.Services.AddHttpClient("parcel-pdf", client =>
 {
@@ -141,4 +146,67 @@ app.MapHub<WorkHub>("/api/v1/work/live", options =>
     options.LongPolling.PollTimeout = TimeSpan.FromSeconds(20);
 });
 app.MapControllers();
+await ApplyPendingMigrationsAsync(app);
 app.Run();
+
+static async Task ApplyPendingMigrationsAsync(WebApplication app)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("StartupMigrations");
+    var migrationConnection = app.Configuration["ACUD_MIGRATION_CONNECTION"];
+    ACUDDbContext? dedicatedContext = null;
+    try
+    {
+        var db = !string.IsNullOrWhiteSpace(migrationConnection)
+            ? dedicatedContext = new ACUDDbContext(new DbContextOptionsBuilder<ACUDDbContext>()
+                .UseNpgsql(migrationConnection, p => p.UseNetTopologySuite()).Options)
+            : scope.ServiceProvider.GetRequiredService<ACUDDbContext>();
+
+        var pending = (await db.Database.GetPendingMigrationsAsync()).ToArray();
+        if (pending.Length == 0)
+            return;
+
+        logger.LogInformation("Applying {Count} pending EF Core migration(s): {Migrations}", pending.Length, string.Join(", ", pending));
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open)
+            await conn.OpenAsync();
+
+        await using (var lockCmd = conn.CreateCommand())
+        {
+            lockCmd.CommandText = "SELECT pg_advisory_lock(22992, 9001)";
+            await lockCmd.ExecuteNonQueryAsync();
+        }
+        try
+        {
+            await db.Database.MigrateAsync();
+            logger.LogInformation("Pending migrations applied successfully.");
+        }
+        finally
+        {
+            try
+            {
+                await using var unlockCmd = conn.CreateCommand();
+                unlockCmd.CommandText = "SELECT pg_advisory_unlock(22992, 9001)";
+                await unlockCmd.ExecuteNonQueryAsync();
+            }
+            catch (Exception unlockEx)
+            {
+                logger.LogWarning(unlockEx, "Could not release startup migration advisory lock cleanly.");
+            }
+        }
+    }
+    catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+    {
+        logger.LogWarning(ex, "Runtime database role lacks DDL privilege for automatic migrations; configure ACUD_MIGRATION_CONNECTION or apply migrations externally.");
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "Startup migration check failed.");
+        throw;
+    }
+    finally
+    {
+        if (dedicatedContext is not null)
+            await dedicatedContext.DisposeAsync();
+    }
+}

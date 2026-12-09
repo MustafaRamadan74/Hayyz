@@ -28,7 +28,11 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
   const [search, setSearch] = useState({ query: "", page: 1 });
   const [selected, setSelected] = useState<string | null>(initialFeature ?? null);
   const [mapRevision, setMapRevision] = useState("");
-  const [tab, setTab] = useState<FileTab>("attributes");
+  const [tab, setTab] = useState<FileTab>(() => {
+    if (typeof window === "undefined") return "attributes";
+    const t = new URLSearchParams(window.location.search).get("tab");
+    return t === "documents" || t === "history" ? t : "attributes";
+  });
   const queryPath = search.query ? "features/search?" + new URLSearchParams({
     q: search.query, page: String(search.page), pageSize: "15",
   }) : null;
@@ -37,13 +41,17 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
   const can = (action: string) =>
     profile.grants.some(grant => grant.layerId === parcel.data?.layerId && grant.action === action);
 
-  const select = useCallback((featureId: string) => {
+  const select = useCallback((featureId: string, nextTab?: FileTab) => {
     setSelected(prev => {
       if (featureId !== prev) {
-        setTab("attributes");
+        setTab(nextTab ?? "attributes");
         const url = new URL(location.href);
         url.searchParams.set("feature", featureId);
+        if (nextTab) url.searchParams.set("tab", nextTab);
+        else url.searchParams.delete("tab");
         history.replaceState(null, "", url);
+      } else if (nextTab) {
+        setTab(nextTab);
       }
       return featureId;
     });
@@ -55,8 +63,12 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
 
   useEffect(() => {
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ featureId?: string }>).detail;
-      if (detail?.featureId) select(detail.featureId);
+      const detail = (event as CustomEvent<{ featureId?: string; tab?: string }>).detail;
+      if (detail?.featureId) {
+        const nextTab = detail.tab === "documents" || detail.tab === "history" || detail.tab === "attributes"
+          ? detail.tab : undefined;
+        select(detail.featureId, nextTab);
+      }
     };
     window.addEventListener("acud:select-parcel", handler);
     return () => window.removeEventListener("acud:select-parcel", handler);
@@ -141,6 +153,8 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
             canExport={can("Export")}
             canUpload={role === "office" && can("UploadDocument")}
             canOpenDocuments={can("ReadSource") || can("View")}
+            canRequestRemoval={true}
+            onRemovalRequested={() => parcel.retry()}
             tab={tab}
             onTab={setTab}
           />

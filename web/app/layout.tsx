@@ -8,8 +8,15 @@ import "./office/office.css";
 import { PreferencesProvider } from "./preferences";
 
 export const metadata: Metadata = {
-  title: "ACUD · Spatial workspace",
-  description: "Local land and asset workspace."
+  title: "ACUD · New Administrative Capital GIS",
+  description: "Administrative Capital for Urban Development — Enterprise GIS & Land Governance",
+  icons: {
+    icon: [
+      { url: "/acud-mark-light.png", type: "image/png" },
+      { url: "/favicon.ico" },
+    ],
+    shortcut: "/favicon.ico",
+  },
 };
 
 export default async function Layout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -50,11 +50,11 @@ export default function StorageWorkbench() {
     } finally { setBusy(false); }
   }
 
-  return <section className="office-panel">
+  return <section className="import-panel" style={{ display: "grid", gap: "10px", alignItems: "start" }}>
     <h2>{ar ? "نسخ التخزين" : "Storage copies"}</h2>
-    <p role="status">{status}</p>
-    <button type="button" className="ui-button secondary" onClick={issues.retry}>{ar ? "تحديث" : "Refresh"}</button>
-    {!issues.data?.length && <p>{ar ? "لا توجد أعطال نسخ معروضة." : "No copy issues are listed."}</p>}
+    {status && <p role="status">{status}</p>}
+    <div><button type="button" className="ui-button secondary" onClick={issues.retry}>{ar ? "تحديث" : "Refresh"}</button></div>
+    {!issues.data?.length && <p className="import-muted">{ar ? "لا توجد أعطال نسخ معروضة." : "No copy issues are listed."}</p>}
     <ul className="office-versions">{issues.data?.map(row => <li key={row.documentId + row.versionNo + row.rootId}>
       <strong><bdi>{row.rootId} · {row.relativePath}</bdi></strong>
       <p><bdi>{row.status} · {row.attempts} · {row.lastError}</bdi></p>
@@ -63,11 +63,13 @@ export default function StorageWorkbench() {
         <button className="ui-button secondary" disabled={busy}>{ar ? "إعادة المحاولة" : "Retry"}</button>
       </form>
     </li>)}</ul>
-    <h2>{ar ? "نسخ المستندات القديمة" : "Legacy document copy"}</h2>
-    <label>{ar ? "معرّف الوجهة" : "Destination ID"} <input value={root} maxLength={63}
-      onChange={event => { setRoot(event.target.value); setEstimate(undefined); }} /></label>
-    <button type="button" className="ui-button secondary" disabled={busy} onClick={() => void legacy(false)}>
-      {ar ? "احسب عدد الإصدارات وحجمها" : "Estimate versions and size"}</button>
+    <h2 style={{ marginTop: "8px" }}>{ar ? "نسخ المستندات القديمة" : "Legacy document copy"}</h2>
+    <div className="ui-form" style={{ maxInlineSize: "380px" }}>
+      <label>{ar ? "معرّف الوجهة" : "Destination ID"} <input value={root} maxLength={63}
+        onChange={event => { setRoot(event.target.value); setEstimate(undefined); }} /></label>
+      <div><button type="button" className="ui-button secondary" disabled={busy} onClick={() => void legacy(false)}>
+        {ar ? "احسب عدد الإصدارات وحجمها" : "Estimate versions and size"}</button></div>
+    </div>
     {estimate && <>
       <p><bdi>{estimate.versions}</bdi> {ar ? "إصدار" : "versions"} · <bdi>{estimate.bytes}</bdi> {ar ? "بايت" : "bytes"}</p>
       <button type="button" className="ui-button primary" disabled={busy || estimate.versions===0} onClick={() => void legacy(true)}>

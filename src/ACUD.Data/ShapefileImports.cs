@@ -8,19 +8,19 @@ using Npgsql;
 namespace ACUD.Data;
 
 public sealed record ImportTarget(Guid ScopeId, string AuthorityLayerId, string? TargetLayerId, string? LayerKey,
-    string? LayerName, string? Stroke, bool InheritReaders);
+    string? LayerName, string? Stroke, bool InheritReaders, bool ReplaceMatching = false);
 public sealed record ShapefileField(string Name, string Type);
 public sealed record ShapefileSourceRow(int RowNo, JsonElement Values, string? Geometry, string? Issue);
 public sealed record DecodedShapefile(int? SourceSrid, string? Encoding, string GeometryType, bool DroppedDimensions,
     int Total, ShapefileField[] Fields, ShapefileSourceRow[] Rows);
 public sealed record ImportSummary(Guid JobId, string Filename, Guid RequestedBy, Guid ScopeId,
     string AuthorityLayerId, string? TargetLayerId, string? LayerKey, string? LayerName, string? Stroke,
-    bool InheritReaders, string Status, string? SourceCrs, string? Encoding, string? GeometryType,
+    bool InheritReaders, bool ReplaceMatching, string Status, string? SourceCrs, string? Encoding, string? GeometryType,
     bool DroppedDimensions, int? Total, int Revision, bool Configured, JsonElement Fields, JsonElement Mapping,
     string? KeyField, string? LabelField, JsonElement? Errors, Guid? ReviewId, string? PublishedLayerId,
-    int Accepted, int Rejected, int Duplicate);
+    int Accepted, int Rejected, int Duplicate, int Replacing);
 public sealed record ImportPreviewRow(long SourceRow, JsonElement Source, JsonElement? Mapped, JsonElement? Geometry,
-    string Status, JsonElement Errors);
+    string Status, JsonElement Errors, Guid? MatchedFeatureId);
 public sealed record ImportSource(byte[] Content, int Revision);
 public sealed record ImportMapping(int Revision, Dictionary<string, string> Mapping, string? KeyField, string? LabelField);
 
@@ -33,16 +33,18 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
         j.job_id AS "JobId",j.original_filename AS "Filename",j.requested_by AS "RequestedBy",j.scope_id AS "ScopeId",
         j.authority_layer_id AS "AuthorityLayerId",j.target_layer_id AS "TargetLayerId",j.layer_key AS "LayerKey",
         j.requested_layer_name AS "LayerName",j.stroke AS "Stroke",j.inherit_readers AS "InheritReaders",
+        j.replace_matching AS "ReplaceMatching",
         j.status AS "Status",j.source_crs AS "SourceCrs",j.source_encoding AS "Encoding",j.geometry_type AS "GeometryType",
         j.dropped_dimensions AS "DroppedDimensions",j.source_total AS "Total",j.preview_revision AS "Revision",
         j.configured AS "Configured",j.source_fields AS "Fields",j.field_mapping AS "Mapping",j.key_field AS "KeyField",
         j.label_field AS "LabelField",j.error_details AS "Errors",j.publish_request_id AS "ReviewId",j.published_layer_id AS "PublishedLayerId",
-        counts.accepted AS "Accepted",counts.rejected AS "Rejected",counts.duplicate AS "Duplicate"
+        counts.accepted AS "Accepted",counts.rejected AS "Rejected",counts.duplicate AS "Duplicate",counts.replacing AS "Replacing"
         """;
     private const string CountRows = """
         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE s.status='ready')::int AS accepted,
             count(*) FILTER (WHERE s.status='rejected')::int AS rejected,
-            count(*) FILTER (WHERE s.status='duplicate')::int AS duplicate
+            count(*) FILTER (WHERE s.status='duplicate')::int AS duplicate,
+            count(*) FILTER (WHERE s.status='ready' AND s.matched_feature_id IS NOT NULL)::int AS replacing
             FROM imports.staged_features s WHERE s.job_id=j.job_id) counts
         """;
 
@@ -64,7 +66,8 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
     public Task<List<ImportPreviewRow>> RowsAsync(Guid actor, Guid job, int page, int size, CancellationToken token) =>
         db.Database.SqlQuery<ImportPreviewRow>($"""
             SELECT s.source_row AS "SourceRow",s.source_values AS "Source",s.mapped_values AS "Mapped",
-                ST_AsGeoJSON(s.shape,12)::jsonb AS "Geometry",s.status AS "Status",s.errors AS "Errors"
+                ST_AsGeoJSON(s.shape,12)::jsonb AS "Geometry",s.status AS "Status",s.errors AS "Errors",
+                s.matched_feature_id AS "MatchedFeatureId"
             FROM imports.staged_features s JOIN imports.jobs j USING (job_id)
             WHERE s.job_id={job} AND j.scope_id IS NOT NULL AND
                 (imports.can_propose({actor},j) OR review.request_access(j.publish_request_id,{actor}))
@@ -85,6 +88,8 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
             throw Invalid("Select a layer and scope.");
         if (target.TargetLayerId is { } existing && (existing!=target.AuthorityLayerId || target.LayerKey is not null || target.LayerName is not null))
             throw Invalid("Select either an existing layer or a new layer.");
+        if (target.TargetLayerId is null && target.ReplaceMatching)
+            throw Invalid("Selective replacement requires choosing an existing target layer.");
         if (target.TargetLayerId is null && (target.LayerKey is not { Length: <=32 } key || !SafeName(key)
             || string.IsNullOrWhiteSpace(target.LayerName) || target.LayerName.Length>100 ||
             target.Stroke is not { } stroke || !Color().IsMatch(stroke)))
@@ -93,9 +98,9 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
         var id = Guid.NewGuid();
         var inserted = await db.Database.ExecuteSqlAsync($"""
             INSERT INTO imports.jobs(job_id,requested_by,client_job_id,original_filename,source_content,scope_id,
-                authority_layer_id,target_layer_id,requested_layer_name,layer_key,stroke,inherit_readers)
+                authority_layer_id,target_layer_id,requested_layer_name,layer_key,stroke,inherit_readers,replace_matching)
             SELECT {id},{actor},{clientId},{filename},{bytes},{target.ScopeId},{target.AuthorityLayerId},
-                {target.TargetLayerId},{target.LayerName},{target.LayerKey},{target.Stroke},{target.InheritReaders}
+                {target.TargetLayerId},{target.LayerName},{target.LayerKey},{target.Stroke},{target.InheritReaders},{target.ReplaceMatching}
             WHERE review.can_use({actor},{target.ScopeId},{target.AuthorityLayerId},NULL,'ProposeEdit')
             ON CONFLICT (requested_by,client_job_id) DO NOTHING
             """,token);
@@ -159,10 +164,12 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
         if (plan.RequestedBy!=actor) throw Forbidden("Only the uploader can edit this preview.");
         if (plan.Status!="preview_ready" || plan.Revision!=input.Revision || plan.GeometryType is null)
             throw Conflict("Reload the decoded preview before mapping fields.");
-        if (input.Mapping is null || input.Mapping.Count>48 ||
+        if (input.Mapping is null || input.Mapping.Count>64 ||
             input.KeyField is { } key && !input.Mapping.ContainsKey(key) ||
             input.LabelField is { } label && !input.Mapping.ContainsKey(label))
             throw Invalid("Select mapped source fields for the feature key and label.");
+        if (plan.ReplaceMatching && string.IsNullOrWhiteSpace(input.KeyField))
+            throw Invalid("Select a key field (e.g. parcel_number or id) to match existing features for replacement.");
 
         var fields = plan.Fields.Deserialize<ShapefileField[]>(Json)!.ToDictionary(f=>f.Name,StringComparer.Ordinal);
         var layer = plan.TargetLayerId;
@@ -203,13 +210,13 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
                     AS f(ordinal integer,name text,type text)
                 """,token);
         }
-        await ClassifyAsync(job,layer,plan.ScopeId,declared,mapping,input.KeyField,token);
+        await ClassifyAsync(job,layer,plan.ScopeId,declared,mapping,input.KeyField,plan.ReplaceMatching,token);
         await transaction.CommitAsync(token);
     }
 
     // Only classified accepted rows enter a review request. Original rows and counts remain available.
     private Task<int> ClassifyAsync(Guid job, string? layer, Guid scope, string declared, string mapping,
-        string? keyField, CancellationToken token) =>
+        string? keyField, bool replaceMatching, CancellationToken token) =>
         db.Database.ExecuteSqlAsync($"""
             WITH prepared AS MATERIALIZED (
                 SELECT s.source_row,p.shape,v.values_json,
@@ -222,16 +229,35 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
                 ) picked CROSS JOIN LATERAL imports.try_values({layer},picked.values_json) v
                 CROSS JOIN LATERAL imports.try_shape(ST_AsText(s.source_shape,17),22992,{declared}) p
                 WHERE s.job_id={job}
+            ), matched AS (
+                SELECT p.*,
+                    CASE WHEN {replaceMatching} AND {layer}::text IS NOT NULL AND p.key IS NOT NULL THEN (
+                        SELECT fr.feature_id
+                        FROM catalog.feature_read fr
+                        JOIN gis.feature_registry r USING (feature_id)
+                        JOIN auth.feature_scopes fs USING (feature_id)
+                        WHERE fr.layer_id = {layer} AND fs.scope_id = {scope} AND NOT r.archived
+                          AND (
+                              lower(btrim(fr.attributes->>({keyField}::text))) = p.key
+                              OR fr.feature_id::text = p.key
+                              OR fr."OBJECTID"::text = p.key
+                          )
+                        ORDER BY r.object_id ASC
+                        LIMIT 1
+                    ) ELSE NULL END AS matched_id
+                FROM prepared p
             ), eligible AS (
-                SELECT p.source_row, row_number() OVER (PARTITION BY coalesce(p.key,encode(p.fingerprint,'hex'))
-                    ORDER BY p.source_row)>1 OR imports.row_exists({layer},{scope},{keyField},p.key,p.fingerprint) AS duplicate
-                FROM prepared p WHERE p.issue IS NULL AND ({keyField}::text IS NULL OR p.key IS NOT NULL)
+                SELECT m.source_row,
+                    row_number() OVER (PARTITION BY coalesce(m.key,encode(m.fingerprint,'hex')) ORDER BY m.source_row) > 1
+                        OR (NOT {replaceMatching} AND imports.row_exists({layer},{scope},{keyField},m.key,m.fingerprint)) AS duplicate
+                FROM matched m WHERE m.issue IS NULL AND ({keyField}::text IS NULL OR m.key IS NOT NULL)
             ), results AS (
-                SELECT p.*, e.duplicate, coalesce(p.issue,CASE WHEN {keyField}::text IS NOT NULL AND p.key IS NULL
+                SELECT m.*, e.duplicate, coalesce(m.issue,CASE WHEN {keyField}::text IS NOT NULL AND m.key IS NULL
                     THEN 'The matched key is blank.' END) AS rejection
-                FROM prepared p LEFT JOIN eligible e USING (source_row)
+                FROM matched m LEFT JOIN eligible e USING (source_row)
             )
             UPDATE imports.staged_features s SET shape=r.shape,mapped_values=r.values_json,source_key=r.key,row_fingerprint=r.fingerprint,
+                matched_feature_id=r.matched_id,
                 status=CASE WHEN r.rejection IS NOT NULL THEN 'rejected' WHEN r.duplicate THEN 'duplicate' ELSE 'ready' END,
                 errors=CASE WHEN r.rejection IS NOT NULL THEN jsonb_build_array(r.rejection)
                     WHEN r.duplicate THEN jsonb_build_array('Duplicate key or previously imported feature.') ELSE '[]'::jsonb END
@@ -279,9 +305,9 @@ public sealed partial class ShapefileImports(ACUDDbContext db, ParcelReads parce
         var id = Guid.NewGuid();
         var inserted = await db.Database.ExecuteSqlAsync($"""
             INSERT INTO imports.jobs(job_id,requested_by,client_job_id,original_filename,source_content,scope_id,authority_layer_id,
-                target_layer_id,requested_layer_name,layer_key,stroke,inherit_readers,replaces_job_id)
+                target_layer_id,requested_layer_name,layer_key,stroke,inherit_readers,replace_matching,replaces_job_id)
             SELECT {id},{actor},{clientId},original_filename,source_content,scope_id,authority_layer_id,
-                target_layer_id,requested_layer_name,layer_key,stroke,inherit_readers,job_id
+                target_layer_id,requested_layer_name,layer_key,stroke,inherit_readers,replace_matching,job_id
             FROM imports.jobs WHERE job_id={rejected} ON CONFLICT (requested_by,client_job_id) DO NOTHING
             """,token);
         if (inserted==0)

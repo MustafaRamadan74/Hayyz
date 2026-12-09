@@ -76,13 +76,13 @@ const quickPrompts = {
     { label: "Portfolio Land Summary", question: "Summarize all transacted, untransacted, and service utility parcels across districts with area totals and completion metrics." },
     { label: "Service Utilities & Kiosks", question: "Analyze service utility parcels including electrical kiosks and infrastructure allocations." },
     { label: "Untransacted Land Reserve", question: "Show available untransacted reserve land inventory by district and cite key parcels." },
-    { label: "Parcel CITY-A-01 Inspection", question: "Summarize parcel CITY-A-01 ownership, land use, documents, and area.", parcel: "CITY-A-01" },
+    { label: "Parcel NAC-A-01 Inspection", question: "Summarize parcel NAC-A-01 ownership, land use, documents, and area.", parcel: "NAC-A-01" },
   ],
   ar: [
     { label: "ملخص محفظة الأراضي", question: "اعرض ملخص الأراضي التي تم التصرف بها والأراضي المتاحة وأراضي الخدمات والمرافق حسب الأحياء مع المساحات ونسب الإنجاز." },
     { label: "أراضي الخدمات والمرافق", question: "حلل أراضي الخدمات والمرافق بما فيها أكشاك الكهرباء وتوزيعها على القطع." },
     { label: "مخزون الأراضي غير المتصرف بها", question: "اعرض الأراضي غير المتصرف بها والمتاحة للتخصيص مع أبرز القطع في النطاق." },
-    { label: "فحص القطعة CITY-A-01", question: "لخّص بيانات القطعة CITY-A-01 والاستخدام والمستندات والمساحة.", parcel: "CITY-A-01" },
+    { label: "فحص القطعة NAC-A-01", question: "لخّص بيانات القطعة NAC-A-01 والاستخدام والمستندات والمساحة.", parcel: "NAC-A-01" },
   ],
 };
 

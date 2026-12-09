@@ -9,8 +9,13 @@ public sealed record DomainValue(string Domain, int Code, string Label);
 public sealed record FeatureSummary(Guid FeatureId, string LayerId, string Label, string? District, string? Project,
     string? ScopeCode = null, string? BusinessId = null);
 public sealed record FeaturePage(long Total, FeatureSummary[] Items);
+public sealed record PendingRemovalInfo(Guid RemovalId, string RequestedBy, DateTime RequestedAt, string Reason);
 public sealed record FeatureCard(Guid FeatureId, string LayerId, string Label, string? District, string? Project,
-    int Srid, JsonElement Attributes, JsonElement? Geometry, string? EwkbHex, long Version);
+    int Srid, JsonElement Attributes, JsonElement? Geometry, string? EwkbHex, long Version)
+{
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public PendingRemovalInfo? PendingRemoval { get; init; }
+}
 public sealed record MapFeature(Guid FeatureId, JsonElement Geometry);
 public sealed record LinkedSheetRow(Guid SheetId, string SheetName, string SourceRowKey, JsonElement Values);
 public sealed record ApprovedFeatureVersion(long Version, string Operation, DateTimeOffset ApprovedAt,
@@ -135,8 +140,9 @@ public sealed class ParcelReads(ACUDDbContext db)
             FROM area
             """).SingleAsync(token);
 
-    public Task<FeatureCard?> CardAsync(Guid actor, Guid feature, bool export, CancellationToken token) =>
-        db.Database.SqlQuery<FeatureCard>($"""
+    public async Task<FeatureCard?> CardAsync(Guid actor, Guid feature, bool export, CancellationToken token)
+    {
+        var card = await db.Database.SqlQuery<FeatureCard>($"""
             SELECT f.feature_id AS "FeatureId",f.layer_id AS "LayerId",coalesce(nullif(f.label,''),f."OBJECTID"::text) AS "Label",
                    f.district AS "District", f.project AS "Project", l.srid AS "Srid", f.attributes AS "Attributes",
                    ST_AsGeoJSON(f.shape,17)::jsonb AS "Geometry",encode(ST_AsEWKB(f.shape),'hex') AS "EwkbHex",
@@ -146,6 +152,17 @@ public sealed class ParcelReads(ACUDDbContext db)
             WHERE f.feature_id={feature} AND NOT r.archived AND docs.feature_has_grant(f.feature_id,{actor},'View')
               AND (NOT {export} OR docs.feature_has_grant(f.feature_id,{actor},'Export'))
             """).SingleOrDefaultAsync(token);
+        if (card is null) return null;
+
+        var pendingRemoval = await db.Database.SqlQuery<PendingRemovalInfo>($"""
+            SELECT fr.removal_id AS "RemovalId", u."UserName" AS "RequestedBy", fr.requested_at AS "RequestedAt", fr.reason AS "Reason"
+            FROM operations.feature_removal_requests fr
+            JOIN auth.users u ON u."Id" = fr.requested_by
+            WHERE fr.feature_id = {feature} AND fr.status = 'pending'
+            LIMIT 1
+            """).SingleOrDefaultAsync(token);
+        return pendingRemoval is null ? card : card with { PendingRemoval = pendingRemoval };
+    }
 
     public Task<List<LinkedSheetRow>> LinkedSheetsAsync(Guid actor, Guid feature, int page, int size, CancellationToken token) =>
         db.Database.SqlQuery<LinkedSheetRow>($"""
@@ -174,7 +191,7 @@ public sealed class ParcelReads(ACUDDbContext db)
                 FROM review.published_creations c JOIN review.change_items i USING (item_id)
                 WHERE c.feature_id={feature}
                 UNION ALL
-                SELECT p.feature_id::text,j.publish_request_id,1::bigint,'create'::text
+                SELECT p.feature_id::text,j.publish_request_id,p.published_version,p.operation
                 FROM imports.published_features p JOIN imports.jobs j USING (job_id) WHERE p.feature_id={feature}
             ), combined AS (
                 SELECT p.entry_id,p.version,p.operation,r.decided_at AS approved_at,

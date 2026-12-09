@@ -298,3 +298,47 @@
   .ai-kpi-grid { grid-template-columns: minmax(0, 1fr); }
   .ai-composer { grid-template-columns: minmax(0, 1fr); }
 }
+
+@media print {
+  .workbar,
+  .workspace-rail,
+  .ai-sidebar,
+  .ai-composer,
+  .ai-topbar .ui-actions,
+  .bell-anchor,
+  [data-sonner-toaster],
+  .skip-link {
+    display: none !important;
+  }
+
+  .workspace-shell,
+  .workspace-content,
+  .ai-layout,
+  .ai-main,
+  .ai-thread {
+    display: block !important;
+    max-block-size: none !important;
+    block-size: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    background: #ffffff !important;
+    color: #0f0f12 !important;
+  }
+
+  .ai-msg-user,
+  .ai-msg-assistant,
+  .ai-kpi-card,
+  .ai-breakdown {
+    background: #ffffff !important;
+    color: #0f0f12 !important;
+    border-color: #d1d5db !important;
+    break-inside: avoid;
+  }
+
+  .ai-msg-meta,
+  .ai-kpi-card span {
+    color: #4b5563 !important;
+  }
+}

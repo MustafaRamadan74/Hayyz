@@ -68,7 +68,7 @@ export default function WorkspaceMap({ features, selected, sample }: {
       proposed.translate(4, -2);
     }
     const proposedExtent = proposed?.getExtent();
-    const cad = new LineString([[650000,750000],[650060,750000],[650060,750040],[650000,750040],[650000,750000]]);
+    const cad = new LineString([[686000,811200],[686060,811200],[686060,811240],[686000,811240],[686000,811200]]);
     const layers = {
       approved: new VectorLayer({ source: new VectorSource<Feature<Geometry>>({ features: approved }) }),
       cad: new VectorLayer({ source: new VectorSource<Feature<Geometry>>({ features: sample ? [new Feature(cad)] : [] }) }),
@@ -77,7 +77,7 @@ export default function WorkspaceMap({ features, selected, sample }: {
         ? [new Feature(new Point([proposedExtent[2], proposedExtent[3]]))] : [] }) }),
     };
     const approvedExtent = layers.approved.getSource()!.getExtent();
-    const view = new View({ projection, center: [650030,750020], zoom: 19, minZoom: 12, maxZoom: 24, enableRotation: false });
+    const view = new View({ projection, center: [686030,811220], zoom: 19, minZoom: 12, maxZoom: 24, enableRotation: false });
     const map = new OlMap({ target: container, view, layers: Object.values(layers),
       controls: [new ScaleLine({ units: "metric" })] });
     state.current = { map, layers, extent: approvedExtent };

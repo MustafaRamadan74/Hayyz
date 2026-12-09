@@ -9,8 +9,8 @@ WITH assignment(user_id, scope_code, actions) AS (VALUES
     ('a6000000-0000-4000-8000-000000000007','B',ARRAY['DecideRemoval']),
     ('a6000000-0000-4000-8000-000000000009','A',ARRAY['View','UploadPlanningSource','ReadSource','UseAssistant','ManageLayout']),
     ('a6000000-0000-4000-8000-000000000009','B',ARRAY['View','UploadPlanningSource','ReadSource','UseAssistant','ManageLayout']),
-    ('a6000000-0000-4000-8000-00000000000b','A',ARRAY['View','Export','UseAssistant']),
-    ('a6000000-0000-4000-8000-00000000000b','B',ARRAY['View','Export','UseAssistant'])
+    ('a6000000-0000-4000-8000-00000000000b','A',ARRAY['View','Export','ReadSource','UseAssistant']),
+    ('a6000000-0000-4000-8000-00000000000b','B',ARRAY['View','Export','ReadSource','UseAssistant'])
 )
 INSERT INTO auth.access_grants (user_id,layer_id,scope_id,action,granted_by)
 SELECT user_id, l.layer_id, s.scope_id, a.action, 'a6000000-0000-4000-8000-000000000007'

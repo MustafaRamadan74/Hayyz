@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import ParcelFile, { type FileTab } from "../office/parcel-file";
-import type { FeatureDetails, SearchPage, WorkspaceMapCatalog } from "../office/types";
+import type { Dictionary, FeatureDetails, SearchPage, WorkspaceMapCatalog } from "../office/types";
 import { readOffice, useOfficeRead } from "../office/data";
 import { usePreferences } from "../preferences";
 import { textDirection, type ParcelMapFeature, type Profile } from "../lib/workspace";
@@ -13,14 +13,12 @@ import { editorCopy } from "./copy";
 import type { SketchType } from "./edit-map";
 import { editOrder, operations, restore, scopesFor, write, type Draft, type DraftSummary, type Edit,
   type Operation, type Point, type Preview, type Snap, type SnapRules, type Snapshot } from "./model";
-import ToolForm, { numberField, segment, type Fields } from "./tool-form";
+import ToolForm, { createEdit, numberField, segment, type Fields } from "./tool-form";
 import Comparison from "./comparison";
-import SheetWorkbench from "./sheet-workbench";
 import { ApiProblem } from "../lib/session-client";
 import { reviewCopy } from "../review/copy";
 import { RequestHistory } from "../review/history";
-import ReviewComparison from "../review/comparison";
-import { idLabel, requestPath, type ReviewEvidence } from "../review/model";
+import { idLabel, requestPath } from "../review/model";
 import Link from "next/link";
 import { jobLink } from "../imports/model";
 import { importCopy } from "../imports/copy";
@@ -97,8 +95,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const [requestPage, setRequestPage] = useState(1);
   const requests = useOfficeRead<DraftSummary[]>("review/requests?own=true&pageSize=15&page=" + requestPage);
   const mine = requests.data?.filter(request => request.proposerId === profile.id) ?? [];
-  const sheetRequest = saved?.request.items.some(item => item.sheetLinksChanged) ? saved.request : undefined;
-  const sheetEvidence = useOfficeRead<ReviewEvidence>(sheetRequest ? requestPath(sheetRequest.requestId) + "/evidence" : null);
+  const dictQuery = useOfficeRead<Dictionary>(layerId ? "layers/" + layerId + "/dictionary" : null);
 
   useEffect(() => {
     if (!dirty) return;
@@ -269,13 +266,45 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     clearInputs();
   }
 
+  const clearSelection = useCallback(() => {
+    if (lockedSelection || formDirty) { setError(labels.sourceChanged); return; }
+    setSelected(noSelection);
+    setError("");
+  }, [lockedSelection, formDirty, labels.sourceChanged]);
+
   const onSketch = useCallback((value: string) => {
     if (!drawing) return;
     const usesLine = operation === "split" || operation === "reshape" || operation === "shared";
-    setFields(previous => ({ ...previous, [usesLine ? "toolWkt" : "geometryWkt"]: value }));
-    setFormDirty(true);
+    const key = usesLine ? "toolWkt" : "geometryWkt";
+    const nextFields = { ...fields, [key]: value };
+    setFields(nextFields);
     setDrawing(null);
-  }, [drawing, operation]);
+    const currentlyBlocked = !scope
+      || (operation === "merge" && selected.length < 2)
+      || (operation === "shared" && selected.length !== 2)
+      || (operation !== "merge" && operation !== "shared" && operation !== "draw" && selected.length !== 1);
+    if (!currentlyBlocked && layer) {
+      try {
+        const edit = createEdit(operation, selected, layer, scope, nextFields, dictQuery.data, current, snap, Number(tolerance));
+        void run(async () => {
+          const outcome = "boundary" in edit
+            ? await write<Preview>("spatial/shared-preview", edit.boundary)
+            : await write<Preview>("spatial/preview", edit.command);
+          const snapshot = { preview: outcome, sources: selected, edit };
+          setJournal(previous => {
+            const entries = [...previous.entries.slice(0, previous.at + 1), snapshot].slice(-50);
+            return { entries, at: entries.length - 1 };
+          });
+          setFormDirty(false);
+          setTrace(null);
+        });
+        return;
+      } catch {
+        // Fall through so user can finish any extra tool fields manually before previewing
+      }
+    }
+    setFormDirty(true);
+  }, [drawing, operation, fields, scope, selected, layer, dictQuery.data, current, snap, tolerance, run]);
 
   const onTrace = useCallback((value: string) => {
     setFields(previous => ({ ...previous, [operation === "reshape" ? "toolWkt" : "geometryWkt"]: value }));
@@ -315,11 +344,18 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     const index = journal.at + offset;
     if (formDirty && !window.confirm(labels.discard)) return;
     setJournal({ ...journal, at: index });
-    const edit = journal.entries[index]?.edit;
+    const entry = journal.entries[index];
+    const edit = entry?.edit;
     if (edit) setOperation("boundary" in edit ? "shared" : edit.command.operation);
     setError("");
     setStatus("");
     clearInputs();
+    if (edit && "command" in edit) {
+      const restoredFields: Fields = {};
+      if (edit.command.geometryWkt) restoredFields.geometryWkt = edit.command.geometryWkt;
+      if (edit.command.toolWkt) restoredFields.toolWkt = edit.command.toolWkt;
+      if (Object.keys(restoredFields).length) setFields(restoredFields);
+    }
   }
 
   function confirmNeighbors(confirmed: boolean) {
@@ -376,6 +412,39 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     });
   }
 
+  function saveAndSubmit() {
+    if (canSubmit && !dirty) {
+      submit();
+      return;
+    }
+    if (!canSave || !dirty || !current?.edit) return;
+    const { edit } = current;
+    void run(async () => {
+      const isBoundary = "boundary" in edit;
+      const path = isBoundary ? "spatial/shared-drafts" : "spatial/drafts";
+      const ticketQuery = sourceTicket ? new URLSearchParams({ ticketId: sourceTicket }) : null;
+      if (ticketQuery && cad?.source) {
+        ticketQuery.set("sourceDocument", cad.source.documentId);
+        ticketQuery.set("sourceVersion", String(cad.source.versionNo));
+      }
+      const payload = { ...(isBoundary ? edit.boundary : edit.command),
+        cadAlignment: cad?.alignment ?? savedAlignment, supersedesRequestId: correction?.requestId };
+      const savedDraft = saved
+        ? await write<Draft>(path + "/" + saved.request.requestId,
+          { ...(isBoundary ? { boundary: payload } : { command: payload }), revision: saved.request.revision }, "PUT")
+        : await write<Draft>(ticketQuery ? path + "?" + ticketQuery : path, payload);
+      setSaved({ request: savedDraft, snapshot: current });
+      setCorrection(undefined);
+      setRequestUrl(savedDraft.requestId);
+      const submitted = await write<Draft>(requestPath(savedDraft.requestId) + "/submit", { revision: savedDraft.revision });
+      setSaved({ request: submitted, snapshot: current });
+      requests.retry();
+      setStatus(labels.sent);
+      toast.success(labels.sent);
+      window.dispatchEvent(new Event("acud:work-updated"));
+    });
+  }
+
   function snapCoordinates() {
     void run(async () => {
       const result = await write<Snap | null>("spatial/snap-layers", { scopeId: scope, srid: layer?.srid,
@@ -411,45 +480,19 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     setTrace(null);
   }
 
-  const mapControls = <>
-    <button type="button" className="ui-button secondary" aria-pressed={!box && !drawing && !trace} disabled={busy || !mapAvailable}
-      onClick={() => { setBox(false); cancelMapEdit(); }}>{labels.select}</button>
-    <button type="button" className="ui-button secondary" aria-pressed={box} disabled={busy || lockedSelection || !mapAvailable}
-      onClick={() => { setBox(!box); cancelMapEdit(); }}>{labels.box}</button>
-    <label className="editor-tool-picker">{labels.selectTool}
-      <select value={operation} disabled={busy || !canEdit || topology} onChange={event => changeTool(event.target.value as Operation)}>
-        {operations.map(tool => <option key={tool} value={tool}>{labels[tool]}</option>)}
-      </select>
-    </label>
-    {(line || shape) && <button type="button" className="ui-button secondary" aria-pressed={Boolean(drawing)}
-      disabled={busy || !canEdit || Boolean(blocked) || !mapAvailable}
-      onClick={() => { setBox(false); setTrace(null); setDrawing(drawing ? null : sketchType); }}>{line ? labels.sketchLine : labels.sketchShape}</button>}
-    {cadReady && cadTool && <>
-      <button type="button" className="ui-button secondary" aria-pressed={Boolean(trace)}
-        disabled={busy || !canEdit || Boolean(blocked) || !activeSnap}
-        onClick={() => { setBox(false); setDrawing(null); setTrace(trace ? null : cadTool); }}>
-        {cadTool === "edge" ? cadLabels.traceEdge : cadLabels.traceRing}
-      </button>
-      {trace && cadTool === "edge" && <label className="cad-trace-check">
-        <input type="checkbox" checked={trace === "long-edge"}
-          onChange={event => setTrace(event.target.checked ? "long-edge" : "edge")} />{cadLabels.traceLong}
-      </label>}
-    </>}
-    <button type="button" className="ui-button secondary" onClick={() => { setStylePreview(true); cancelMapEdit(); }}>
-      {labels.stylePreview}
-    </button>
-  </>;
-
   return <WorkspaceLayout role="editor" initialShare={initialShare}
     map={stylePreview ? <div className="editor-style-preview">
       <button type="button" className="ui-button secondary" onClick={() => setStylePreview(false)}>{labels.returnMap}</button>
       <StyleMap features={sampleFeatures} selected={sampleFeatures[0]?.featureId} sample />
     </div> : <EditMap catalog={catalog} selected={selected} layerId={layerId} scope={scope} preview={current?.preview}
       rules={rules} tolerance={activeSnap ? Number(tolerance) : 0} drawing={drawing}
-      box={box} operation={operation} canEdit={Boolean(canEdit && !busy)} lockedSelection={lockedSelection || formDirty}
+      box={box} operation={operation} canEdit={Boolean(canEdit && !busy && mapAvailable)} lockedSelection={lockedSelection || formDirty}
+      selectedCount={selected.length}
       marker={marker} sketchWkt={formDirty ? liveSketch ?? "" : ""} onSelect={choose} onSketch={onSketch}
       onCancel={cancelMapEdit}
+      onClearSelection={clearSelection}
       onBoxToggle={() => { setBox(v => !v); cancelMapEdit(); }}
+      onStylePreview={() => { setStylePreview(true); cancelMapEdit(); }}
       onToolSelect={op => {
         if (op !== operation) changeTool(op);
         if (op === "draw" || op === "replace" || op === "multipart" || op === "holes") {
@@ -460,11 +503,27 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
           cancelMapEdit();
         }
       }}
-      controls={mapControls} cad={cad} trace={trace} onTrace={onTrace} />}
+      cadTraceControl={cadReady && cadTool ? {
+        active: Boolean(trace),
+        disabled: busy || !canEdit || Boolean(blocked) || !activeSnap,
+        label: cadTool === "edge" ? cadLabels.traceEdge : cadLabels.traceRing,
+        longEdge: trace === "long-edge",
+        showLongEdge: cadTool === "edge",
+        onToggle: () => { setBox(false); setDrawing(null); setTrace(trace ? null : cadTool); },
+        onLongEdgeChange: checked => setTrace(checked ? "long-edge" : "edge"),
+      } : null}
+      cad={cad} trace={trace} onTrace={onTrace} />}
     panel={<div className="pane-inner editor-panel">
       <header className="editor-panel-header">
         <h2>{copy.parcels}</h2>
-        <button type="button" className="ui-button secondary" disabled={busy} onClick={reset}>{labels.newDraft}</button>
+        <div className="editor-panel-header-actions">
+          {selected.length > 0 && (
+            <button type="button" className="ui-button secondary" disabled={busy || lockedSelection || formDirty} onClick={clearSelection}>
+              {labels.clearSelection}
+            </button>
+          )}
+          <button type="button" className="ui-button secondary" disabled={busy} onClick={reset}>{labels.newDraft}</button>
+        </div>
       </header>
       <fieldset className="editor-fieldset" disabled={busy}>
         <FeatureSearch onSelect={choose} disabled={lockedSelection || formDirty} />
@@ -509,7 +568,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
         <section className="editor-tool" aria-label={labels.editTools}>
           <h3>{labels[operation]}</h3>
           {stale ? <p role="alert">{labels.stale}</p> : canEdit && layer ? <ToolForm operation={operation} layer={layer}
-            scope={scope} sources={selected} fields={hydratedFields} snapshot={current} update={update} onPreview={preview}
+            scope={scope} sources={selected} fields={hydratedFields} snapshot={current} dictionaryData={dictQuery.data} update={update} onPreview={preview}
             onSegment={values => {
               try { const [start, end] = segment(values); update({ toolWkt: "LINESTRING(" + start.join(" ") + "," + end.join(" ") + ")" }); }
               catch (problem) { report(problem); }
@@ -519,8 +578,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
             }} snap={snap} snapTolerance={Number(tolerance)} snapEnabled={activeSnap && scanLayers.length > 0}
             blocked={blocked} onError={report} /> : isDraft && <p className="editor-note">{labels.storedOnly}</p>}
         </section>
-        {sheetRequest ? <ReviewComparison request={{ ...sheetRequest, spatialDecision: null }} evidence={sheetEvidence.data}
-          current={false} selected={null} /> : current && <Comparison snapshot={current} />}
+        {current && <Comparison snapshot={current} />}
         {current?.edit && "boundary" in current.edit && isDraft && <label className="editor-confirm">
           <input type="checkbox" checked={current.edit.boundary.confirmed} onChange={event => confirmNeighbors(event.target.checked)} />
           {labels.acknowledge}
@@ -542,7 +600,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
           </>}
           <button type="button" className="ui-button secondary" disabled={!canSave || !dirty}
             onClick={save}>{copy.saveDraft}</button>
-          <button type="button" className="ui-button primary" disabled={!canSubmit} onClick={submit}>{labels.submit}</button>
+          <button type="button" className="ui-button primary" disabled={busy || (!canSubmit && !(canSave && dirty))}
+            onClick={saveAndSubmit}>{labels.saveAndSubmit}</button>
         </div>
         {dirty && <p className="editor-note" role="status">{labels.dirty}{formDirty && current ? " · " + labels.saveFirst : ""}</p>}
         {busy && <p className="editor-note" role="status">{copy.loading}</p>}
@@ -566,10 +625,6 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
         {stale && <button type="button" className="ui-button secondary" onClick={() => revise(false)}>{workflow.reopen}</button>}
         {status && <p className="editor-status" role="status">{status}</p>}
         {error && <p className="inline-status" role="alert">{error}</p>}
-        <SheetWorkbench layers={catalog.layers} profile={profile} openDraft={id => {
-          requests.retry();
-          if (!dirty || window.confirm(labels.discard)) void loadRequest(id);
-        }} />
         {selected.length === 1 && (
           <details className="editor-details">
             <summary>{locale === "ar" ? "ملف القطعة الكامل" : "Parcel File"} — <bdi dir="ltr">{selected[0].label}</bdi></summary>

@@ -10,9 +10,18 @@ namespace ACUD.Api.Controllers;
 public sealed record DashboardSummary(
     int TotalParcels,
     double TotalAreaSqM,
+    double TotalAreaFeddan,
+    int PendingReviewCount,
+    int PendingRemovalCount,
+    int LicensedCount,
+    double LicensedPercent,
     DashboardCategory[] Categories,
     DashboardDistrict[] ByDistrict,
     DashboardLandUse[] ByLandUse,
+    DashboardLicenseStatus[] ByLicenseStatus,
+    DashboardDeveloper[] TopDevelopers,
+    string[] AllDistricts,
+    DashboardLandUseOption[] AllLandUses,
     DashboardParcel[] Parcels);
 
 /// <summary>Aggregated count, area, and percentage for one land category.</summary>
@@ -30,6 +39,15 @@ public sealed record DashboardDistrict(
 /// <summary>Aggregated count and area by primary land use.</summary>
 public sealed record DashboardLandUse(int Code, string Label, int Count, double AreaSqM);
 
+/// <summary>Aggregated count by licensing status.</summary>
+public sealed record DashboardLicenseStatus(int Status, string LabelEn, string LabelAr, int Count);
+
+/// <summary>Aggregated count and area for top developers.</summary>
+public sealed record DashboardDeveloper(string Developer, int Count, double AreaSqM);
+
+/// <summary>Filter option for land use codes.</summary>
+public sealed record DashboardLandUseOption(int Code, string Label);
+
 /// <summary>Parcel summary and geometry rendered on the executive dashboard map.</summary>
 public sealed record DashboardParcel(
     Guid FeatureId,
@@ -37,6 +55,9 @@ public sealed record DashboardParcel(
     string Label,
     string? District,
     string? Project,
+    string? Developer,
+    int? StatusId,
+    int LicenseStatus,
     string Category,
     double AreaSqM,
     string? UseLabel,
@@ -54,11 +75,14 @@ public sealed class DashboardController(ACUDDbContext database) : ControllerBase
     public async Task<ActionResult<DashboardSummary>> Summary(
         [FromQuery] string? category = null,
         [FromQuery] Guid? scopeId = null,
+        [FromQuery] string? district = null,
+        [FromQuery] int? landUse = null,
         CancellationToken token = default)
     {
         var filterCategory = category is "transacted" or "untransacted" or "utility" ? category : null;
+        var filterDistrict = string.IsNullOrWhiteSpace(district) ? null : district.Trim();
         var json = await database.Database.SqlQuery<string>($"""
-            SELECT gis.dashboard_summary({Actor}, {filterCategory}, {scopeId}) AS "Value"
+            SELECT gis.dashboard_summary({Actor}, {filterCategory}, {scopeId}, {filterDistrict}, {landUse}) AS "Value"
             """).SingleAsync(token);
 
         return JsonSerializer.Deserialize<DashboardSummary>(json)!;

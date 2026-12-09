@@ -112,21 +112,21 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
                     await signals.NotifyActivityAsync(new(Actor, "review_submitted",
                         "Review request submitted for review",
                         "تم إرسال طلب مراجعة جديد",
-                        "/workspace/review", layerId, request.ScopeId, featureId, null, nameof(AccessAction.Review)));
+                        $"/workspace/review?request={id}", layerId, request.ScopeId, featureId, null, nameof(AccessAction.Review)));
                 }
                 else if (notifyKind == "approve")
                 {
                     await signals.NotifyActivityAsync(new(Actor, "review_approved",
                         "Review request approved",
                         "تم اعتماد طلب المراجعة",
-                        "/workspace/editor", layerId, request.ScopeId, featureId, request.ProposerId));
+                        $"/workspace/editor?draft={id}", layerId, request.ScopeId, featureId, request.ProposerId));
                 }
                 else if (notifyKind == "reject")
                 {
                     await signals.NotifyActivityAsync(new(Actor, "review_rejected",
                         "Review request returned with comments",
                         "تم رفض أو إرجاع طلب المراجعة",
-                        "/workspace/editor", layerId, request.ScopeId, featureId, request.ProposerId));
+                        $"/workspace/editor?draft={id}", layerId, request.ScopeId, featureId, request.ProposerId));
                 }
             }
             return Ok(request);

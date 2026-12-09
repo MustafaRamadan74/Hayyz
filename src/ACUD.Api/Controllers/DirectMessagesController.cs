@@ -78,7 +78,7 @@ public sealed class DirectMessagesController(DirectMessages chat, AttachmentLimi
             await stream.ReadExactlyAsync(bytes, token);
             var type = name is null ? null : FeatureDocumentsController.ValidatedMediaType(name, bytes);
             if (name is null || type is null)
-                return Problem(statusCode: 415, title: "The filename and signature must agree on PDF, JPEG, or PNG.");
+                return Problem(statusCode: 415, title: "Unsupported attachment type. Use PDF, Images, Office documents, CAD, CSV, TXT, or ZIP.");
             uploads.Add(new DocumentUpload(Guid.NewGuid(), name, type, bytes));
         }
 

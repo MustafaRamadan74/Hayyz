@@ -24,14 +24,14 @@ WHERE NOT EXISTS (SELECT FROM demo.completed_bundles WHERE bundle_key='city50-v1
 ON CONFLICT DO NOTHING;
 
 WITH fixtures(fixture_id,fixture_key,business_id,parcel,district,project,developer,sheet,status_id,landuse_id,sec_use_id,shape) AS (VALUES
-    ('c5100000-0000-4000-8000-000000000001'::uuid,'parcel-a-20', 620, 'MU 20', 'Demo district A', 'District A قطعة MU 20', 'Demo Developer', 'DEMO-A', 1, 1, 105, ST_MakeEnvelope(650000,750000,650060,750040,22992)),
-    ('c5100000-0000-4000-8000-000000000002'::uuid,'parcel-a-21', 621, 'MU 21', 'Demo district A', 'قطعة MU 21', 'Demo Works', 'DEMO-A', 2, 3, 301, ST_MakeEnvelope(650060,750000,650120,750040,22992)),
-    ('c5100000-0000-4000-8000-000000000003'::uuid,'parcel-a-22', 622, 'MU 22', 'Demo district A', 'MU 22 West', NULL, NULL, 4, 41, NULL, ST_MakeEnvelope(650120,750000,650180,750040,22992)),
-    ('c5100000-0000-4000-8000-000000000004'::uuid,'parcel-b-20', 720, 'MU 20', 'Demo district B', 'MU 20 East', '', NULL, 2, 12, 1218, ST_MakeEnvelope(651000,751000,651060,751040,22992)),
-    ('c5100000-0000-4000-8000-000000000005'::uuid,'parcel-a-multi', 623, 'MU 23', 'Demo district A', 'Multipart sample', NULL, NULL, 3, 1, 101,
-        ST_Collect(ST_MakeEnvelope(650000,750150,650020,750170,22992),ST_MakeEnvelope(650030,750150,650050,750170,22992))),
-    ('c5100000-0000-4000-8000-000000000006'::uuid,'parcel-a-hole', 624, 'MU 24', 'Demo district A', 'Courtyard sample', NULL, NULL, 2, 5, 520,
-        ST_Difference(ST_MakeEnvelope(650080,750150,650140,750190,22992),ST_MakeEnvelope(650095,750160,650115,750180,22992)))
+    ('c5100000-0000-4000-8000-000000000001'::uuid,'parcel-a-20', 620, 'MU 20', 'حي المال والأعمال — CBD', 'برج المنطقة المركزية قطعة MU 20', 'شركة طلعت مصطفى القابضة — TMG', 'DEMO-A', 1, 1, 105, ST_MakeEnvelope(686000,811200,686060,811240,22992)),
+    ('c5100000-0000-4000-8000-000000000002'::uuid,'parcel-a-21', 621, 'MU 21', 'حي المال والأعمال — CBD', 'كمبوند الحي المركزي قطعة MU 21', 'بالم هيلز للتعمير — Palm Hills', 'DEMO-A', 2, 3, 301, ST_MakeEnvelope(686060,811200,686120,811240,22992)),
+    ('c5100000-0000-4000-8000-000000000003'::uuid,'parcel-a-22', 622, 'MU 22', 'الحي الحكومي — Ministries', 'طرح استثماري MU 22 West', NULL, NULL, 4, 41, NULL, ST_MakeEnvelope(686120,811200,686180,811240,22992)),
+    ('c5100000-0000-4000-8000-000000000004'::uuid,'parcel-b-20', 720, 'MU 20', 'الحي السكني السابع — R7', 'محطة مرافق MU 20 East', '', NULL, 2, 12, 1218, ST_MakeEnvelope(686340,811200,686400,811240,22992)),
+    ('c5100000-0000-4000-8000-000000000005'::uuid,'parcel-a-multi', 623, 'MU 23', 'الحي السكني الثامن — R8', 'مجمع متعدد الأجزاء MU 23', NULL, NULL, 3, 1, 101,
+        ST_Collect(ST_MakeEnvelope(686000,811350,686020,811370,22992),ST_MakeEnvelope(686030,811350,686050,811370,22992))),
+    ('c5100000-0000-4000-8000-000000000006'::uuid,'parcel-a-hole', 624, 'MU 24', 'محور بن زايد الشمالي — Bin Zayed', 'فناء معماري قطعة MU 24', NULL, NULL, 2, 5, 520,
+        ST_Difference(ST_MakeEnvelope(686080,811350,686140,811390,22992),ST_MakeEnvelope(686095,811360,686115,811380,22992)))
 ), parcels AS (
     INSERT INTO gis.cp_parcel (feature_id,id,parcel_number,district_name,project_name,developer_name,"ID_sheets",status_id,landuse_type_id,specific_landuse_id,total_area,"Shape")
     SELECT fixture_id,business_id,parcel,district,project,developer,sheet,status_id,landuse_id,sec_use_id,round(ST_Area(shape)::numeric,2)::double precision,ST_Multi(shape) FROM fixtures
@@ -41,7 +41,7 @@ WITH fixtures(fixture_id,fixture_key,business_id,parcel,district,project,develop
 INSERT INTO demo.feature_keys SELECT fixture_key, feature_id FROM fixtures JOIN parcels ON id=business_id
 ON CONFLICT DO NOTHING;
 
-WITH shape AS (SELECT ST_Multi(ST_MakeEnvelope(650250,750000,650290,750030,22992)) AS g),
+WITH shape AS (SELECT ST_Multi(ST_MakeEnvelope(686250,811200,686290,811230,22992)) AS g),
 setback AS (INSERT INTO gis.au_setback_area (id,parcel_number,"Shape") SELECT 601,'Demo setback',g FROM shape RETURNING feature_id),
 gross AS (INSERT INTO gis.au_gross_land_area (id,parcel_number,"Shape") SELECT 602,'Demo gross land',g FROM shape RETURNING feature_id),
 district AS (INSERT INTO gis.au_district_project (id,name,"Shape") SELECT 603,'Demo district project',g FROM shape RETURNING feature_id),

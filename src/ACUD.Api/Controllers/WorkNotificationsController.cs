@@ -42,8 +42,27 @@ public sealed class WorkNotificationsController(ACUDDbContext database) : Contro
             return await database.Database.SqlQuery<WorkNotification>($"""
                 SELECT e.event_id AS "EventId", 'ticket'::text AS "Kind", e.ticket_id AS "TicketId",
                     e.action AS "Action", e.actor_name AS "ActorName",
-                    e.action AS "TitleEn", e.action AS "TitleAr",
-                    NULL::text AS "TargetPath", NULL::uuid AS "FeatureId",
+                    CASE e.action
+                        WHEN 'SourceUploaded' THEN 'Official source document uploaded'
+                        WHEN 'Assigned' THEN 'Workflow task assigned'
+                        WHEN 'Claimed' THEN 'Workflow task claimed'
+                        WHEN 'Submitted' THEN 'Work package submitted for review'
+                        WHEN 'Approved' THEN 'Work package approved'
+                        WHEN 'Rejected' THEN 'Work package returned with comments'
+                        WHEN 'Discussion' THEN 'New clarification message posted'
+                        ELSE initcap(regexp_replace(e.action, '([a-z])([A-Z])', '\1 \2', 'g'))
+                    END AS "TitleEn",
+                    CASE e.action
+                        WHEN 'SourceUploaded' THEN 'تم رفع مستند رسمي جديد'
+                        WHEN 'Assigned' THEN 'تم إسناد مهمة عمل'
+                        WHEN 'Claimed' THEN 'تم استلام مهمة عمل'
+                        WHEN 'Submitted' THEN 'تم إرسال حزمة العمل للمراجعة'
+                        WHEN 'Approved' THEN 'تم اعتماد حزمة العمل'
+                        WHEN 'Rejected' THEN 'تم رفض أو إرجاع حزمة العمل'
+                        WHEN 'Discussion' THEN 'تم إضافة رسالة استفسار جديدة'
+                        ELSE 'تحديث في سير العمل'
+                    END AS "TitleAr",
+                    '/workspace'::text AS "TargetPath", NULL::uuid AS "FeatureId",
                     e.happened_at AS "HappenedAt", n.read_at AS "ReadAt"
                 FROM operations.notifications n JOIN operations.events e USING (event_id)
                 WHERE n.recipient_id={Actor} AND operations.can_open(e.ticket_id,{Actor})
@@ -55,8 +74,27 @@ public sealed class WorkNotificationsController(ACUDDbContext database) : Contro
             SELECT * FROM (
                 SELECT e.event_id AS "EventId", 'ticket'::text AS "Kind", e.ticket_id AS "TicketId",
                     e.action AS "Action", e.actor_name AS "ActorName",
-                    e.action AS "TitleEn", e.action AS "TitleAr",
-                    NULL::text AS "TargetPath", NULL::uuid AS "FeatureId",
+                    CASE e.action
+                        WHEN 'SourceUploaded' THEN 'Official source document uploaded'
+                        WHEN 'Assigned' THEN 'Workflow task assigned'
+                        WHEN 'Claimed' THEN 'Workflow task claimed'
+                        WHEN 'Submitted' THEN 'Work package submitted for review'
+                        WHEN 'Approved' THEN 'Work package approved'
+                        WHEN 'Rejected' THEN 'Work package returned with comments'
+                        WHEN 'Discussion' THEN 'New clarification message posted'
+                        ELSE initcap(regexp_replace(e.action, '([a-z])([A-Z])', '\1 \2', 'g'))
+                    END AS "TitleEn",
+                    CASE e.action
+                        WHEN 'SourceUploaded' THEN 'تم رفع مستند رسمي جديد'
+                        WHEN 'Assigned' THEN 'تم إسناد مهمة عمل'
+                        WHEN 'Claimed' THEN 'تم استلام مهمة عمل'
+                        WHEN 'Submitted' THEN 'تم إرسال حزمة العمل للمراجعة'
+                        WHEN 'Approved' THEN 'تم اعتماد حزمة العمل'
+                        WHEN 'Rejected' THEN 'تم رفض أو إرجاع حزمة العمل'
+                        WHEN 'Discussion' THEN 'تم إضافة رسالة استفسار جديدة'
+                        ELSE 'تحديث في سير العمل'
+                    END AS "TitleAr",
+                    '/workspace'::text AS "TargetPath", NULL::uuid AS "FeatureId",
                     e.happened_at AS "HappenedAt", n.read_at AS "ReadAt"
                 FROM operations.notifications n JOIN operations.events e USING (event_id)
                 WHERE n.recipient_id={Actor} AND operations.can_open(e.ticket_id,{Actor})
@@ -185,6 +223,15 @@ public sealed class WorkSignals(ACUDDbContext database, IHubContext<WorkHub> hub
                     FROM auth.effective_grants g
                     WHERE g.layer_id={input.LayerId} AND g.scope_id={sid} AND g.user_id<>{input.ActorId}
                       AND g.action = COALESCE({input.RequiredAction}::text, 'View')
+                    """).ToListAsync(token);
+            }
+            else if (!string.IsNullOrEmpty(input.RequiredAction))
+            {
+                recipients = await database.Database.SqlQuery<Guid>($"""
+                    SELECT DISTINCT g.user_id AS "Value"
+                    FROM auth.effective_grants g
+                    WHERE g.user_id<>{input.ActorId}
+                      AND g.action = {input.RequiredAction}
                     """).ToListAsync(token);
             }
 

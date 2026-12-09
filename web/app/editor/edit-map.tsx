@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import OlMap from "ol/Map";
 import View from "ol/View";
 import Feature from "ol/Feature";
@@ -38,7 +38,7 @@ import type { Operation, Point, Preview, SnapRules } from "./model";
 import { cadAnchor, isClosed, traceCad, type Anchor, type CadOverlay, type TraceMode } from "./cad";
 import { cadCopy } from "./cad-copy";
 
-const home: Bounds = [649945, 749945, 650165, 750095];
+const home: Bounds = [685950, 811150, 686700, 811580];
 const geojson = new GeoJSON();
 const wkt = new WKT();
 type Source = VectorSource<Feature<Geometry>>;
@@ -105,8 +105,11 @@ export default function EditMap({
   onSketch,
   onCancel,
   onBoxToggle,
+  onClearSelection,
   onToolSelect,
-  controls,
+  onStylePreview,
+  selectedCount,
+  cadTraceControl,
   cad,
   trace,
   onTrace,
@@ -125,12 +128,23 @@ export default function EditMap({
   operation: Operation;
   canEdit: boolean;
   lockedSelection: boolean;
+  selectedCount: number;
+  cadTraceControl?: {
+    active: boolean;
+    disabled: boolean;
+    label: string;
+    longEdge: boolean;
+    showLongEdge: boolean;
+    onToggle: () => void;
+    onLongEdgeChange: (v: boolean) => void;
+  } | null;
   onSelect: (ids: string[], toggle?: boolean) => void;
   onSketch: (value: string) => void;
   onCancel: () => void;
   onBoxToggle: () => void;
+  onClearSelection: () => void;
   onToolSelect: (op: Operation) => void;
-  controls: ReactNode;
+  onStylePreview: () => void;
   cad: CadOverlay | undefined;
   trace: TraceMode | null;
   onTrace: (wkt: string) => void;
@@ -171,7 +185,7 @@ export default function EditMap({
     const approved = vector(), proposed = vector(), sketch = vector(), markers = vector(), cad = vector(), anchors = vector(), snapIndicator = vector();
     const view = new View({
       projection,
-      center: [650030, 750020],
+      center: [686330, 811360],
       resolution: 2,
       minResolution: 0.025,
       maxResolution: 100000,
@@ -597,6 +611,13 @@ export default function EditMap({
       disabled: lockedSelection || raw || Boolean(pick),
       action: () => { onCancel(); if (!box) onBoxToggle(); },
     },
+    {
+      icon: "close",
+      label: labels.clearSelection,
+      active: false,
+      disabled: selectedCount === 0 || lockedSelection || raw,
+      action: onClearSelection,
+    },
     { op: "draw", icon: "polygon", label: labels.draw, active: operation === "draw", action: () => onToolSelect("draw") },
     { op: "split", icon: "split", label: labels.split, active: operation === "split", action: () => onToolSelect("split") },
     { op: "merge", icon: "merge", label: labels.merge, active: operation === "merge", action: () => onToolSelect("merge") },
@@ -612,7 +633,6 @@ export default function EditMap({
         <h2><Icon name="layers" size={17} />{raw ? cadLabels.cad : copy.map}</h2>
         <bdi className="technical" dir={raw ? "auto" : "ltr"}>{raw ? cadLabels.raw : "EPSG:22992"}</bdi>
       </div>
-      <div className="editor-map-options">{controls}</div>
 
       <div
         className="map-surface"
@@ -638,7 +658,7 @@ export default function EditMap({
           onPointerDownCapture={event => event.currentTarget.focus({ preventScroll: true })}
         />
 
-        {/* Vertical Left Editing Tool Rail */}
+        {/* Vertical Floating Editing Tool Rail */}
         <div className="editor-tool-rail" role="toolbar" aria-label={labels.editTools}>
           {railTools.map(item => (
             <button
@@ -654,9 +674,31 @@ export default function EditMap({
               <Icon name={item.icon} size={17} />
             </button>
           ))}
+          {cadTraceControl && (
+            <button
+              type="button"
+              className="editor-rail-btn"
+              title={cadTraceControl.label}
+              aria-label={cadTraceControl.label}
+              aria-pressed={cadTraceControl.active}
+              disabled={cadTraceControl.disabled}
+              onClick={cadTraceControl.onToggle}
+            >
+              <Icon name="link" size={17} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="editor-rail-btn"
+            title={labels.stylePreview}
+            aria-label={labels.stylePreview}
+            onClick={() => { onCancel(); onStylePreview(); }}
+          >
+            <Icon name="basemap" size={17} />
+          </button>
         </div>
 
-        {/* Floating Bottom Sketch Toolbar when drawing */}
+        {/* Floating Top-Center Sketch Toolbar when drawing or tracing */}
         {(drawing || trace) && (
           <div className="editor-sketch-bar" dir={locale === "ar" ? "rtl" : "ltr"}>
             {drawing && (
@@ -700,6 +742,16 @@ export default function EditMap({
                   </label>
                 )}
               </>
+            )}
+            {cadTraceControl?.active && cadTraceControl.showLongEdge && (
+              <label className="cad-trace-check">
+                <input
+                  type="checkbox"
+                  checked={cadTraceControl.longEdge}
+                  onChange={e => cadTraceControl.onLongEdgeChange(e.target.checked)}
+                />
+                {cadLabels.traceLong}
+              </label>
             )}
             <button type="button" className="ui-button secondary" onClick={onCancel}>
               <Icon name="close" size={15} />

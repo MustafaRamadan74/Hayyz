@@ -34,7 +34,7 @@ export default function DocumentRemovals() {
     }
   }
 
-  return <section className="office-panel">
+  return <section className="import-panel" style={{ display: "grid", gap: "10px", marginBottom: "18px" }}>
     <h2>{ar ? "إزالة المستندات ومصادر CAD" : "Document and CAD removal"}</h2>
     <p role="status">{notice}</p>
     {removals.data?.length === 0 && <p>{ar ? "لا توجد طلبات في نطاقك." : "There are no requests in your scope."}</p>}

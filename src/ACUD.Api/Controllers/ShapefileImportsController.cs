@@ -8,9 +8,9 @@ namespace ACUD.Api.Controllers;
 
 public sealed record UploadShapefile(IFormFile File,Guid ScopeId,[Required,StringLength(80)] string AuthorityLayerId,
     [StringLength(80)] string? TargetLayerId,[StringLength(32)] string? LayerKey,[StringLength(100)] string? LayerName,
-    [StringLength(7)] string? Stroke,bool InheritReaders);
+    [StringLength(7)] string? Stroke,bool InheritReaders,bool ReplaceMatching=false);
 public sealed record DecodeShapefile([Range(1,int.MaxValue)] int Revision,[Range(1,999999)] int? SourceSrid,
-    [StringLength(25)] string? Encoding);
+    [StringLength(25)] string? Encoding,[StringLength(100)] string? LayerName=null);
 public sealed record SubmitShapefile([Range(1,int.MaxValue)] int Revision);
 public sealed record RetryShapefile(Guid ClientJobId);
 
@@ -20,7 +20,7 @@ public sealed record RetryShapefile(Guid ClientJobId);
 public sealed class ShapefileImportsController(ShapefileImports staging,AccessCatalog access,IHttpClientFactory clients,
     WorkSignals signals) : ControllerBase
 {
-    private const int FileLimit = 16 * 1024 * 1024;
+    private const int FileLimit = 100 * 1024 * 1024;
     private const int RequestLimit = FileLimit + 64 * 1024;
     private Guid Actor => SessionAuthentication.UserId(User);
 
@@ -48,16 +48,16 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
     {
         var name = Path.GetFileName(input.File.FileName.Replace('\\','/'));
         if (input.File.Length is <=0 or >FileLimit || Request.Form.Files.Count!=1)
-            return Problem(statusCode:413,title:"Upload one ZIP file of at most 16 MiB.");
+            return Problem(statusCode:413,title:"Upload one ZIP file of at most 100 MiB.");
         if (name.Length is <5 or >240 || name.Any(char.IsControl) || !name.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))
-            return Problem(statusCode:400,title:"Supply a named .zip file.");
+            return Problem(statusCode:400,title:"Supply a named .zip archive.");
         if (!await access.AllowsLayerScopeAsync(Actor,input.AuthorityLayerId,input.ScopeId,AccessAction.View,token)
             || !await access.AllowsLayerScopeAsync(Actor,input.AuthorityLayerId,input.ScopeId,AccessAction.ProposeEdit,token))
             return Forbid();
         var bytes = new byte[(int)input.File.Length];
         await using (var file = input.File.OpenReadStream()) await file.ReadExactlyAsync(bytes,token);
         var target = new ImportTarget(input.ScopeId,input.AuthorityLayerId,input.TargetLayerId,
-            input.LayerKey,input.LayerName?.Trim(),input.Stroke,input.InheritReaders);
+            input.LayerKey,input.LayerName?.Trim(),input.Stroke,input.InheritReaders,input.ReplaceMatching);
         var id = await staging.StartAsync(Actor,key!.Value,name,bytes,target,token);
         return CreatedAtAction(nameof(Read),new { id },await staging.FindAsync(Actor,id,token));
     });
@@ -72,25 +72,26 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
             return Problem(statusCode:400,title:"The selected EPSG code is unavailable in PostGIS.");
 
         using var client = clients.CreateClient("shapefile-reader");
-        if (client.BaseAddress is null) return Problem(statusCode:503,title:"Shapefile reader is unavailable.");
-        var path = "decode?srid=" + input.SourceSrid + "&encoding=" + Uri.EscapeDataString(input.Encoding ?? "");
+        if (client.BaseAddress is null) return Problem(statusCode:503,title:"Spatial archive reader is unavailable.");
+        var path = "decode?srid=" + input.SourceSrid + "&encoding=" + Uri.EscapeDataString(input.Encoding ?? "")
+            + "&layer=" + Uri.EscapeDataString(input.LayerName ?? "");
         using var data = new ByteArrayContent(source.Content);
         using var response = await client.PostAsync(path,data,token);
-        if ((int)response.StatusCode>=500) return Problem(statusCode:503,title:"Shapefile reader is busy or unavailable.");
+        if ((int)response.StatusCode>=500) return Problem(statusCode:503,title:"Spatial archive reader is busy or unavailable.");
         DecodedShapefile? decoded = null;
         string? error = null;
         if (response.IsSuccessStatusCode)
         {
             decoded = await response.Content.ReadFromJsonAsync<DecodedShapefile>(cancellationToken:token);
-            if (decoded is null || decoded.Total is <1 or >1000 || (decoded.Rows.Length>0 && decoded.Rows.Length!=decoded.Total))
-                return Problem(statusCode:502,title:"Shapefile reader returned an incomplete result.");
+            if (decoded is null || decoded.Total is <1 or >10000 || (decoded.Rows.Length>0 && decoded.Rows.Length!=decoded.Total))
+                return Problem(statusCode:502,title:"Spatial archive reader returned an incomplete result.");
             if (decoded.SourceSrid is int srid && !await staging.HasProjectionAsync(srid,token))
                 decoded = decoded with { SourceSrid=null, Rows=[] };
         }
         else
         {
             var problem = await response.Content.ReadFromJsonAsync<ReaderProblem>(cancellationToken:token);
-            error = problem?.Message ?? "The ZIP could not be decoded.";
+            error = problem?.Message ?? "The ZIP archive could not be decoded.";
         }
         await staging.StoreDecodeAsync(Actor,id,input.Revision,decoded,error,token);
         return Ok(await staging.FindAsync(Actor,id,token));
@@ -112,9 +113,9 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
         if (summary is not null)
         {
             await signals.NotifyActivityAsync(new(Actor, "import_submitted",
-                $"Shapefile import ready for review: {summary.Filename}",
-                $"ملف استيراد Shapefile جاهز للمراجعة: {summary.Filename}",
-                "/workspace/imports", summary.AuthorityLayerId, summary.ScopeId, null, null, nameof(AccessAction.Review)));
+                $"Spatial import ready for review: {summary.Filename}",
+                $"ملف استيراد بيانات مكانية جاهز للمراجعة: {summary.Filename}",
+                $"/workspace/imports?job={id}", summary.AuthorityLayerId, summary.ScopeId, null, null, nameof(AccessAction.Review)));
         }
         return Ok(summary);
     });

@@ -115,18 +115,19 @@ export function polygonRing(shape: FeatureDetails["geometry"] | undefined, part:
   return [];
 }
 
-export default function ToolForm({ operation, layer, scope, sources, fields, snapshot, update, onPreview, onSegment,
+export default function ToolForm({ operation, layer, scope, sources, fields, snapshot, dictionaryData, update, onPreview, onSegment,
   onSnap, onVertex, snap, snapTolerance, snapEnabled, blocked, onError }: {
   operation: Operation; layer: Layer; sources: FeatureDetails[]; fields: Fields; snapshot: Snapshot | undefined;
-  scope: string; snap: Snap | null; snapTolerance: number; onError: (error: unknown) => void;
+  scope: string; dictionaryData?: Dictionary; snap: Snap | null; snapTolerance: number; onError: (error: unknown) => void;
   update: (patch: Fields) => void; onPreview: (edit: Edit) => void; onSegment: (fields: Fields) => void;
   onSnap: () => void; onVertex: (index: number, point: Point) => void; snapEnabled: boolean; blocked: string;
 }) {
   const uid = useId();
   const { locale, copy } = usePreferences();
   const labels = editorCopy(locale);
-  const dictionary = useOfficeRead<Dictionary>(blocked ? null : "layers/" + layer.layerId + "/dictionary");
-  const available = editableFields(dictionary.data);
+  const fetchedDict = useOfficeRead<Dictionary>(dictionaryData || blocked ? null : "layers/" + layer.layerId + "/dictionary");
+  const dict = dictionaryData ?? fetchedDict.data;
+  const available = editableFields(dict);
   const chosen = available.find(field => field.name === (fields.attribute ?? "project_name")) ?? available[0];
   const current = snapshot?.preview.results.find(result => result.featureId === sources[0]?.featureId);
   const isLine = operation === "split" || operation === "reshape" || operation === "shared";
@@ -150,7 +151,7 @@ export default function ToolForm({ operation, layer, scope, sources, fields, sna
     const key = "attr:" + field.name;
     const value = fields[key] ?? String(defaultValue ?? "");
     const title = field.name === "project_name" ? copy.project : field.label;
-    const domains = dictionary.data?.domains.filter(domain => domain.domain === field.domain);
+    const domains = dict?.domains.filter(domain => domain.domain === field.domain);
     return <label key={key}>{title}
       {domains?.length ? <select value={value} onChange={event => update({ [key]: event.target.value })}>
         {field.nullable && <option value="">—</option>}
@@ -164,16 +165,19 @@ export default function ToolForm({ operation, layer, scope, sources, fields, sna
   function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      onPreview(createEdit(operation, sources, layer, scope, fields, dictionary.data, snapshot, snap, snapTolerance));
+      onPreview(createEdit(operation, sources, layer, scope, fields, dict, snapshot, snap, snapTolerance));
     } catch (error) { onError(error); }
   }
 
   if (blocked) return <p className="editor-note">{blocked}</p>;
   return <form className="editor-tool-form" onSubmit={preview}>
-    {(isLine || isShape) && <label>{isLine ? labels.lineWkt : labels.shapeWkt}
-      <textarea dir="ltr" className="technical" rows={2} value={fields[isLine ? "toolWkt" : "geometryWkt"] ?? ""}
-        onChange={event => update({ [isLine ? "toolWkt" : "geometryWkt"]: event.target.value })} />
-    </label>}
+    {(isLine || isShape) && <details className="editor-details">
+      <summary>{locale === "ar" ? "إحداثيات WKT المتقدمة" : "Advanced WKT Geometry"}</summary>
+      <label>{isLine ? labels.lineWkt : labels.shapeWkt}
+        <textarea dir="ltr" className="technical" rows={2} value={fields[isLine ? "toolWkt" : "geometryWkt"] ?? ""}
+          onChange={event => update({ [isLine ? "toolWkt" : "geometryWkt"]: event.target.value })} />
+      </label>
+    </details>}
     {isLine && <details className="editor-details">
       <summary>{labels.bearing}</summary>
       <p className="editor-note">{labels.bearingHint}</p>
@@ -221,8 +225,8 @@ export default function ToolForm({ operation, layer, scope, sources, fields, sna
       <div className="editor-fields">{input("pivotX", labels.pivotX)}{input("pivotY", labels.pivotY)}{input("angle", labels.angle)}</div>
     </>}
     {(operation === "attributes" || operation === "draw") && <>
-      {dictionary.error && <p role="alert">{copy.unavailable}</p>}
-      {dictionary.pending && <p role="status">{copy.loading}</p>}
+      {!dict && fetchedDict.error && <p role="alert">{copy.unavailable}</p>}
+      {!dict && fetchedDict.pending && <p role="status">{copy.loading}</p>}
       {chosen && <>
         <label htmlFor={uid + "-attr"}>{labels.attributeField}</label>
         <select id={uid + "-attr"} value={chosen.name} onChange={event => update({ attribute: event.target.value })}>
@@ -249,6 +253,6 @@ export default function ToolForm({ operation, layer, scope, sources, fields, sna
       </label>)}
     </>}
     {operation === "archive" && <p className="editor-note">{labels.archiveHint}</p>}
-    <button type="submit" className="ui-button secondary" disabled={dictionary.pending}>{labels.ready}</button>
+    <button type="submit" className="ui-button secondary" disabled={!dict && fetchedDict.pending}>{labels.ready}</button>
   </form>;
 }
