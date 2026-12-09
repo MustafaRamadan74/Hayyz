@@ -19,11 +19,11 @@ COPY --from=web-build /build-trust.pem /etc/ssl/certs/build-trust.pem
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 update \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 install -y --no-install-recommends \
-        ca-certificates curl xz-utils gcc make libc6-dev \
+        ca-certificates curl xz-utils gcc make libc6-dev pkg-config \
     && curl -fsSL --retry 3 https://github.com/LibreDWG/libredwg/releases/download/0.15/libredwg-0.15.tar.xz -o /tmp/libredwg.tar.xz \
     && echo "fa24ad4798fcb68ac3432bc6658f037a58d094bde764fa2ca32d86a25266b48d  /tmp/libredwg.tar.xz" | sha256sum -c - \
-    && mkdir -p /src/libredwg && tar -xf /tmp/libredwg.tar.xz -C /src/libredwg --strip-components=1 \
-    && cd /src/libredwg && ./configure --disable-bindings --disable-shared --disable-write --disable-json --disable-werror --disable-Werror --prefix=/usr/local \
+    && mkdir -p /src/libredwg && tar -xf /tmp/libredwg.tar.xz -C /src/libredwg --strip-components=1
+RUN cd /src/libredwg && ./configure --disable-bindings --disable-python --disable-docs --disable-shared --disable-write --disable-json --disable-werror --disable-Werror --prefix=/usr/local \
         CFLAGS="-O1 -Wno-error=incompatible-pointer-types -Wno-error=calloc-transposed-args" \
     && make -C src -j1 && make -C programs dwg2dxf \
     && ./libtool --mode=install install -m 755 programs/dwg2dxf /usr/local/bin/ \
