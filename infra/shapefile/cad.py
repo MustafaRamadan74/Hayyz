@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -74,11 +75,13 @@ def read_shapes(geometry):
 
 
 def convert_dwg_to_dxf(source_dwg: Path, target_dxf: Path, directory: str) -> None:
+    search_path = os.defpath + ":/usr/local/bin"
+    converter = shutil.which("dwg2dxf", path=search_path) or "/usr/local/bin/dwg2dxf"
     try:
         completed = subprocess.run(
-            ["dwg2dxf", "-y", "-o", str(target_dxf), str(source_dwg)],
+            [converter, "-y", "-o", str(target_dxf), str(source_dwg)],
             cwd=directory,
-            env={"PATH": os.defpath, "HOME": directory},
+            env={"PATH": search_path, "HOME": directory},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             timeout=20,

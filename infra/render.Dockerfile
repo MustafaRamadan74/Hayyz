@@ -3,7 +3,7 @@ WORKDIR /source
 COPY global.json Directory.Build.props ./
 COPY src ./src
 RUN dotnet restore src/ACUD.Api/ACUD.Api.csproj --locked-mode \
-    && dotnet publish src/ACUD.Api/ACUD.Api.csproj -c Release --no-restore -o /out
+    && dotnet publish src/ACUD.Api/ACUD.Api.csproj -c Release --no-restore -m:1 /p:UseSharedCompilation=false -o /out
 
 FROM node:26.13.1-bookworm-slim AS web-build
 WORKDIR /source
@@ -19,13 +19,15 @@ COPY --from=web-build /build-trust.pem /etc/ssl/certs/build-trust.pem
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 update \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 install -y --no-install-recommends \
-        ca-certificates curl xz-utils gcc make libc6-dev libpcre2-dev \
-    && curl --cacert /etc/ssl/certs/build-trust.pem -fsSL https://github.com/LibreDWG/libredwg/releases/download/0.13.3/libredwg-0.13.3.tar.xz -o /tmp/libredwg.tar.xz \
+        ca-certificates curl xz-utils gcc make libc6-dev \
+    && curl -fsSL --retry 3 https://github.com/LibreDWG/libredwg/releases/download/0.15/libredwg-0.15.tar.xz -o /tmp/libredwg.tar.xz \
+    && echo "fa24ad4798fcb68ac3432bc6658f037a58d094bde764fa2ca32d86a25266b48d  /tmp/libredwg.tar.xz" | sha256sum -c - \
     && mkdir -p /src/libredwg && tar -xf /tmp/libredwg.tar.xz -C /src/libredwg --strip-components=1 \
-    && cd /src/libredwg && ./configure --disable-bindings --disable-shared --prefix=/usr/local CFLAGS="-O2" \
-    && make -C src -j4 && make -C programs dwg2dxf \
-    && ./libtool --mode=install install -m 755 programs/dwg2dxf /usr/local/bin/dwg2dxf \
-    && strip /usr/local/bin/dwg2dxf && test -x /usr/local/bin/dwg2dxf
+    && cd /src/libredwg && ./configure --disable-bindings --disable-shared --disable-write --disable-json --disable-werror --disable-Werror --prefix=/usr/local \
+        CFLAGS="-O1 -Wno-error=incompatible-pointer-types -Wno-error=calloc-transposed-args" \
+    && make -C src -j1 && make -C programs dwg2dxf \
+    && ./libtool --mode=install install -m 755 programs/dwg2dxf /usr/local/bin/ \
+    && strip /usr/local/bin/dwg2dxf && /usr/local/bin/dwg2dxf --version
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0.0 AS dotnet-runtime
 
@@ -33,7 +35,7 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 COPY --from=web-build /build-trust.pem /etc/ssl/certs/build-trust.pem
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 update \
-    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates chromium-headless-shell fonts-noto-core libicu76 libpcre2-8-0 libssl3t64 python3 python3-gdal tini tzdata \
+    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/build-trust.pem -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates chromium-headless-shell fonts-noto-core libicu76 libssl3t64 python3 python3-gdal tini tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && for account in api web pdf shapes; do useradd --system --user-group --no-create-home "acud-$account"; done \
     && install -d -o acud-api -g acud-api -m 700 /app/keys
