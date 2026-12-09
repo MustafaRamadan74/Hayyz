@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Icon } from "../../icons";
 import { usePreferences } from "../../preferences";
 import { readOffice } from "../../office/data";
+import { FilePreview } from "../../office/dialog";
 import { sessionUpload, sessionWrite } from "../../lib/session-client";
 import "./inbox.css";
 
@@ -37,7 +38,7 @@ const ar: typeof en = {
   backToInbox: "المحادثات والموظفون",
 };
 
-export default function Inbox({ actor, initialLink }: { actor: string; initialLink?: FeatureLink }) {
+export default function Inbox({ actor, initialLink, initialUser }: { actor: string; initialLink?: FeatureLink; initialUser?: string }) {
   const { locale, copy } = usePreferences();
   const labels = locale === "ar" ? ar : en;
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -57,14 +58,19 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
   const [refresh, setRefresh] = useState(0);
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; source: string; type: string; name: string } | null>(null);
+  const [openingDoc, setOpeningDoc] = useState(false);
   const key = useRef<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const latest = useRef(0);
   const marked = useRef(0);
+  const initialHandled = useRef(false);
   const selectedId = recipient?.userId;
   const current = threads.find(item => item.userId === selectedId);
   const conversationId = current?.conversationId;
   const signal = () => setRefresh(value => value + 1);
+
+  useEffect(() => () => { if (previewDoc?.source) URL.revokeObjectURL(previewDoc.source); }, [previewDoc]);
 
   useEffect(() => {
     let closed = false;
@@ -128,6 +134,16 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
   }, [refresh, labels.error]);
 
   useEffect(() => {
+    if (!initialUser || initialHandled.current || selectedId) return;
+    const match = threads.find(t => t.userId === initialUser) ?? people.find(p => p.userId === initialUser);
+    if (match) {
+      initialHandled.current = true;
+      setRecipient(match);
+      setMobileShowThread(true);
+    }
+  }, [initialUser, threads, people, selectedId]);
+
+  useEffect(() => {
     if (!conversationId) return;
     const id = conversationId;
     const abort = new AbortController();
@@ -176,6 +192,36 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
     if (selectedId) setLinked(undefined);
     setError("");
     key.current = null;
+  }
+
+  async function openDocument(url: string, fallbackTitle: string) {
+    if (openingDoc) return;
+    setOpeningDoc(true);
+    try {
+      const response = await fetch(url + (url.includes("?") ? "&" : "?") + "inline=1", {
+        cache: "no-store",
+        credentials: "include",
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        toast.error(problem?.title ?? (locale === "ar" ? "تعذّر فتح المستند المرفق." : "Could not open attached document."));
+        return;
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get("content-disposition") ?? "";
+      const starMatch = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+      const plainMatch = /filename="?([^";]+)"?/i.exec(disposition);
+      const filename = starMatch?.[1]
+        ? decodeURIComponent(starMatch[1])
+        : (plainMatch?.[1] || fallbackTitle);
+      const mime = response.headers.get("content-type")?.split(";")[0]?.trim() || blob.type || "application/octet-stream";
+      const blobUrl = URL.createObjectURL(new Blob([blob], { type: mime }));
+      setPreviewDoc({ title: filename, source: blobUrl, type: mime, name: filename });
+    } catch {
+      toast.error(locale === "ar" ? "تعذّر فتح المستند المرفق." : "Could not open attached document.");
+    } finally {
+      setOpeningDoc(false);
+    }
   }
 
   async function olderMessages() {
@@ -281,11 +327,13 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
             className={message.senderId === actor ? "chat-own" : undefined}>
             {message.replyToId && <blockquote dir="auto">{message.replyBody || labels.unnamed}</blockquote>}
             {message.body && <p dir="auto">{message.body}</p>}
-            {message.attachments.map(file => <a key={file.documentId}
-              href={"/api/v1/chat/messages/" + message.messageId + "/attachments/" + file.documentId}>
-              <bdi dir="auto">{file.name}</bdi></a>)}
-            {message.hasFeatureDocument && <a href={"/api/v1/chat/messages/" + message.messageId + "/feature-document"}>
-              {labels.attached}</a>}
+            {message.attachments.map(file => <button key={file.documentId} type="button" className="chat-file-btn"
+              disabled={openingDoc}
+              onClick={() => void openDocument("/api/v1/chat/messages/" + message.messageId + "/attachments/" + file.documentId, file.name)}>
+              <bdi dir="auto">{file.name}</bdi></button>)}
+            {message.hasFeatureDocument && <button type="button" className="chat-file-btn" disabled={openingDoc}
+              onClick={() => void openDocument("/api/v1/chat/messages/" + message.messageId + "/feature-document", labels.attached)}>
+              {labels.attached}</button>}
             <div className="chat-meta"><time dateTime={message.sentAt}>{date.format(new Date(message.sentAt))}</time>
               <button type="button" disabled={busy || current?.active === false} onClick={() => {
                 key.current = null; setReply(message);
@@ -307,6 +355,16 @@ export default function Inbox({ actor, initialLink }: { actor: string; initialLi
         {error && <p role="alert">{error}</p>}
       </section>
     </div>
+    {previewDoc && (
+      <FilePreview
+        title={previewDoc.title}
+        source={previewDoc.source}
+        type={previewDoc.type}
+        download={previewDoc.source}
+        name={previewDoc.name}
+        onClose={() => setPreviewDoc(null)}
+      />
+    )}
   </section>;
 }
 

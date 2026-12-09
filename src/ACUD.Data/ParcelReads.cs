@@ -113,7 +113,7 @@ public sealed class ParcelReads(ACUDDbContext db)
                     ) LIKE ('%' || q.key || '%'))
                   )
             ), result_page AS (
-                SELECT * FROM visible ORDER BY label ASC, feature_id ASC
+                SELECT * FROM visible ORDER BY length(label) ASC, label ASC, feature_id ASC
                 LIMIT {size} OFFSET {(page-1)*size}
             )
             SELECT jsonb_build_object(
@@ -123,7 +123,7 @@ public sealed class ParcelReads(ACUDDbContext db)
                     'Label',label,'District',district,'Project',project,
                     'ScopeCode',scope_code,'BusinessId',business_id,
                     'AreaSqM',area_sqm,'Developer',developer,'StatusId',status_id)
-                    ORDER BY label ASC, feature_id ASC)
+                    ORDER BY length(label) ASC, label ASC, feature_id ASC)
                     FROM result_page),'[]'::jsonb)
             )::text AS "Value"
             """).SingleAsync(token);

@@ -20,7 +20,7 @@ public sealed record ChatRead([Range(1, long.MaxValue)] long Position);
 [Route("api/v1/chat")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class DirectMessagesController(DirectMessages chat, AttachmentLimits limits, IHubContext<ChatHub> hub,
-    ILogger<DirectMessagesController> logger) : ControllerBase
+    WorkSignals signals, ILogger<DirectMessagesController> logger) : ControllerBase
 {
     private Guid Actor => SessionAuthentication.UserId(User);
 
@@ -95,22 +95,48 @@ public sealed class DirectMessagesController(DirectMessages chat, AttachmentLimi
                 await hub.Clients.Users([actor.ToString(), input.RecipientId.ToString()]).SendAsync("Changed", timeout.Token);
             }
             catch (Exception error) { logger.LogWarning(error, "Could not signal a committed chat update."); }
+
+            var senderName = await chat.SenderNameAsync(actor, token) ?? (User.Identity?.Name is { Length: > 0 } u ? u : "Colleague");
+            var rawPreview = body.Length > 0
+                ? body
+                : link is not null
+                    ? "Linked parcel document"
+                    : $"{files.Count} attachment(s)";
+            var shortPreview = rawPreview.Length > 72 ? rawPreview[..69] + "..." : rawPreview;
+            await signals.NotifyActivityAsync(new(
+                actor,
+                "direct_message",
+                $"New message from {senderName}: {shortPreview}",
+                $"رسالة جديدة من {senderName}: {shortPreview}",
+                $"/workspace/messages?user={actor}",
+                null,
+                null,
+                link?.FeatureId,
+                input.RecipientId));
         }
         return result.Created ? CreatedAtAction(nameof(History), new { id = result.ConversationId }, result) : Ok(result);
     }
 
     [HttpGet("messages/{messageId:guid}/attachments/{documentId:guid}")]
-    public async Task<IActionResult> Download(Guid messageId, Guid documentId, CancellationToken token) =>
-        Serve(await chat.DownloadAsync(messageId, documentId, Actor, token));
+    public async Task<IActionResult> Download(Guid messageId, Guid documentId, [FromQuery] int? inline = null, CancellationToken token = default) =>
+        Serve(await chat.DownloadAsync(messageId, documentId, Actor, token), inline == 1);
 
     [HttpGet("messages/{messageId:guid}/feature-document")]
-    public async Task<IActionResult> Original(Guid messageId, CancellationToken token) =>
-        Serve(await chat.DownloadOriginalAsync(messageId, Actor, token));
+    public async Task<IActionResult> Original(Guid messageId, [FromQuery] int? inline = null, CancellationToken token = default) =>
+        Serve(await chat.DownloadOriginalAsync(messageId, Actor, token), inline == 1);
 
-    private IActionResult Serve(DocumentContent? file)
+    private IActionResult Serve(DocumentContent? file, bool inline)
     {
         if (file is null) return NotFound();
+        var filename = FeatureDocumentsController.SafeFilename(file.OriginalFilename) ?? "document";
+        var mediaType = FeatureDocumentsController.ValidatedMediaType(filename, file.Content)
+            ?? (string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType);
         Response.Headers.XContentTypeOptions = "nosniff";
-        return File(file.Content, "application/octet-stream", FeatureDocumentsController.SafeFilename(file.OriginalFilename) ?? "document");
+        if (inline)
+        {
+            Response.Headers.ContentDisposition = "inline";
+            return File(file.Content, mediaType);
+        }
+        return File(file.Content, mediaType, filename);
     }
 }

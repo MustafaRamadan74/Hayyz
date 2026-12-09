@@ -29,7 +29,7 @@
 .chat-history .chat-own { justify-self: end; border-inline-end: 3px solid var(--accent); }
 .chat-history p, .chat-history blockquote, .chat-reference blockquote { margin: .2rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-history blockquote, .chat-reference blockquote { border-inline-start: 2px solid var(--accent); padding-inline-start: .5rem; color: var(--muted); }
-.chat-history a { display: block; text-decoration: underline; overflow-wrap: anywhere; }
+.chat-history a, .chat-history .chat-file-btn { display: block; text-decoration: underline; overflow-wrap: anywhere; color: var(--accent); background: transparent; border: 0; padding: 2px 0; font: inherit; cursor: pointer; text-align: start; }
 .chat-meta button, .chat-reference button { text-decoration: underline; min-height: 32px; }
 .chat-compose { display: grid; gap: .38rem; margin-block-start: .9rem; border-block-start: 1px solid var(--line); padding-block-start: .8rem; }
 .chat-compose button[type="submit"] { justify-self: start; }

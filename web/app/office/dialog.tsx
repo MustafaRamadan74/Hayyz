@@ -186,12 +186,22 @@ export function FilePreview({ title, source, type, download, inspectPath, name, 
           </div>
         ) : type.startsWith("image/") ? (
           <img src={source} alt={title} />
-        ) : (
+        ) : type === "application/pdf" || type.startsWith("text/") ? (
           <iframe title={title} src={source} />
+        ) : (
+          <div className="viewer-card">
+            <Icon name="file" size={34} />
+            <h3><bdi dir="ltr">{name || title}</bdi></h3>
+            <p className="office-note">
+              {locale === "ar"
+                ? "المعاينة التفاعلية غير مدعومة مباشرة لهذه الصيغة؛ يمكنك تنزيل الملف لفتحه."
+                : "Direct browser preview is unavailable for this format. Download the file to open it locally."}
+            </p>
+          </div>
         )}
       </div>
       <footer className="office-dialog-actions">
-        {(!payload || payload.kind === "embed") && (
+        {((!payload && (type.startsWith("image/") || type === "application/pdf" || type.startsWith("text/"))) || payload?.kind === "embed") && (
           <a className="ui-button secondary" href={source} target="_blank" rel="noopener">{labels.openTab}</a>
         )}
         <a className="ui-button primary" href={download} download={name ?? true}><Icon name="download" />{labels.download}</a>

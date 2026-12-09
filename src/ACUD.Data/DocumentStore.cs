@@ -128,10 +128,25 @@ public sealed class DocumentStore(ACUDDbContext database)
             SELECT {{VersionMetadata}}
             FROM docs.feature_document_versions v JOIN docs.documents d ON d.document_id=v.document_id
             JOIN gis.feature_registry f ON f.feature_id=v.feature_id
-            WHERE v.feature_id={0} AND NOT f.archived AND docs.can_open_feature_version(f.feature_id,v.document_id,v.version_no,{1})
-                AND NOT EXISTS (SELECT FROM docs.feature_document_versions newer
-                    WHERE newer.document_id=v.document_id AND newer.version_no>v.version_no
-                      AND docs.can_open_feature_version(f.feature_id,newer.document_id,newer.version_no,{1}))
+            WHERE v.feature_id={0} AND NOT f.archived
+                AND docs.feature_has_grant(f.feature_id,{1},'View')
+                AND EXISTS (
+                    SELECT 1 FROM docs.document_versions dv
+                    WHERE dv.document_id=v.document_id AND dv.version_no=v.version_no AND dv.content IS NOT NULL
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM operations.document_archive_entries ae
+                    WHERE ae.document_id=v.document_id AND ae.version_no=v.version_no AND ae.restored_at IS NULL
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM docs.feature_document_versions newer
+                    JOIN docs.document_versions ndv ON ndv.document_id=newer.document_id AND ndv.version_no=newer.version_no
+                    WHERE newer.document_id=v.document_id AND newer.version_no>v.version_no AND ndv.content IS NOT NULL
+                        AND NOT EXISTS (
+                            SELECT 1 FROM operations.document_archive_entries ae
+                            WHERE ae.document_id=newer.document_id AND ae.version_no=newer.version_no AND ae.restored_at IS NULL
+                        )
+                )
             ORDER BY v.linked_at DESC, v.document_id DESC
             LIMIT {2} OFFSET {3}
             """, featureId, actor, size, (page - 1) * size).ToListAsync(token);
@@ -142,7 +157,15 @@ public sealed class DocumentStore(ACUDDbContext database)
             SELECT {{VersionMetadata}}
             FROM docs.feature_document_versions v JOIN gis.feature_registry f ON f.feature_id=v.feature_id
             WHERE v.feature_id={0} AND v.document_id={1}
-                AND NOT f.archived AND docs.can_open_feature_version(f.feature_id,v.document_id,v.version_no,{2})
+                AND NOT f.archived AND docs.feature_has_grant(f.feature_id,{2},'View')
+                AND EXISTS (
+                    SELECT 1 FROM docs.document_versions dv
+                    WHERE dv.document_id=v.document_id AND dv.version_no=v.version_no AND dv.content IS NOT NULL
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM operations.document_archive_entries ae
+                    WHERE ae.document_id=v.document_id AND ae.version_no=v.version_no AND ae.restored_at IS NULL
+                )
             ORDER BY v.version_no DESC LIMIT {3} OFFSET {4}
             """, featureId, documentId, actor, size, (page - 1) * size).ToListAsync(token);
 
@@ -152,7 +175,15 @@ public sealed class DocumentStore(ACUDDbContext database)
             SELECT {{VersionMetadata}}
             FROM docs.feature_document_versions v JOIN gis.feature_registry f ON f.feature_id=v.feature_id
             WHERE v.feature_id={0} AND v.document_id={1} AND v.version_no={2}
-                AND NOT f.archived AND docs.can_open_feature_version(f.feature_id,v.document_id,v.version_no,{3})
+                AND NOT f.archived AND docs.feature_has_grant(f.feature_id,{3},'View')
+                AND EXISTS (
+                    SELECT 1 FROM docs.document_versions dv
+                    WHERE dv.document_id=v.document_id AND dv.version_no=v.version_no AND dv.content IS NOT NULL
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM operations.document_archive_entries ae
+                    WHERE ae.document_id=v.document_id AND ae.version_no=v.version_no AND ae.restored_at IS NULL
+                )
             """, featureId, documentId, version, actor).SingleOrDefaultAsync(token);
 
     public Task<DocumentContent?> ReadVersionContentAsync(Guid featureId, Guid documentId, int version, Guid actor,
@@ -162,7 +193,12 @@ public sealed class DocumentStore(ACUDDbContext database)
             FROM docs.document_versions v JOIN docs.feature_documents link USING (document_id)
             JOIN gis.feature_registry f USING (feature_id)
             WHERE f.feature_id={featureId} AND v.document_id={documentId} AND v.version_no={version}
-                AND NOT f.archived AND docs.can_open_feature_version(f.feature_id,v.document_id,v.version_no,{actor})
+                AND NOT f.archived AND v.content IS NOT NULL
+                AND docs.feature_has_grant(f.feature_id,{actor},'View')
+                AND NOT EXISTS (
+                    SELECT 1 FROM operations.document_archive_entries ae
+                    WHERE ae.document_id=v.document_id AND ae.version_no=v.version_no AND ae.restored_at IS NULL
+                )
             """).SingleOrDefaultAsync(token);
 
     public Task<DocumentContent?> ReadReviewVersionAsync(Guid requestId, Guid featureId, Guid documentId, int version,
@@ -173,8 +209,13 @@ public sealed class DocumentStore(ACUDDbContext database)
             JOIN review.change_items i ON i.feature_id=link.feature_id
             WHERE i.request_id={requestId} AND link.feature_id={featureId}
                 AND v.document_id={documentId} AND v.version_no={version}
+                AND v.content IS NOT NULL
                 AND review.request_access(i.request_id,{actor})
-                AND docs.can_open_feature_version(link.feature_id,v.document_id,v.version_no,{actor})
+                AND docs.feature_has_grant(link.feature_id,{actor},'View')
+                AND NOT EXISTS (
+                    SELECT 1 FROM operations.document_archive_entries ae
+                    WHERE ae.document_id=v.document_id AND ae.version_no=v.version_no AND ae.restored_at IS NULL
+                )
             """).SingleOrDefaultAsync(token);
 
     public Task<List<DocumentVersionInfo>> ListFeatureVersionsAsync(Guid featureId, Guid actor,
@@ -184,7 +225,15 @@ public sealed class DocumentStore(ACUDDbContext database)
                    uploaded_at AS "UploadedAt", original_filename AS "OriginalFilename", content_type AS "ContentType",
                    document_date AS "DocumentDate", size_bytes AS "SizeBytes", sha256_hex AS "Sha256Hex"
             FROM docs.feature_document_versions v
-            WHERE v.feature_id={featureId} AND docs.can_open_feature_version({featureId},v.document_id,v.version_no,{actor})
+            WHERE v.feature_id={featureId} AND docs.feature_has_grant({featureId}, {actor}, 'View')
+                AND EXISTS (
+                    SELECT 1 FROM docs.document_versions dv
+                    WHERE dv.document_id=v.document_id AND dv.version_no=v.version_no AND dv.content IS NOT NULL
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM operations.document_archive_entries ae
+                    WHERE ae.document_id=v.document_id AND ae.version_no=v.version_no AND ae.restored_at IS NULL
+                )
             ORDER BY linked_at DESC, document_id DESC, version_no DESC
             """).ToListAsync(token);
 

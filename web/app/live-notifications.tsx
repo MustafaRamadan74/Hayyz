@@ -23,6 +23,7 @@ export type NotificationEntry = {
 
 type ThreadUnread = {
   conversationId: string;
+  userId: string;
   userName: string;
   unread: number;
   latest: string | null;
@@ -66,6 +67,8 @@ export function useLiveNotifications() {
 export function LiveNotificationsProvider({ children, actorId }: { children: ReactNode; actorId: string }) {
   const { locale } = usePreferences();
   const [notifications, setNotifications] = useState<NotificationEntry[]>([]);
+  const [unreadThreads, setUnreadThreads] = useState<ThreadUnread[]>([]);
+  const [dismissedThreads, setDismissedThreads] = useState<Set<string>>(() => new Set());
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [tick, setTick] = useState(0);
   const lastUnreadRef = useRef<number | null>(null);
@@ -92,9 +95,11 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
     void readOffice<ThreadUnread[]>("chat/inbox", abort.signal)
       .then(rows => {
         if (abort.signal.aborted) return;
-        const total = rows.reduce((sum, item) => sum + (item.unread || 0), 0);
+        const activeUnread = rows.filter(r => (r.unread || 0) > 0);
+        setUnreadThreads(activeUnread);
+        const total = activeUnread.reduce((sum, item) => sum + (item.unread || 0), 0);
         if (lastUnreadRef.current !== null && total > lastUnreadRef.current && !location.pathname.startsWith("/workspace/messages")) {
-          const sender = rows.find(r => r.unread > 0)?.userName;
+          const sender = activeUnread[0]?.userName;
           toast.info(
             localeRef.current === "ar"
               ? `رسالة جديدة غير مقروءة${sender ? ` من ${sender}` : ""}`
@@ -202,6 +207,10 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
 
   const markRead = useCallback(async (entry: NotificationEntry) => {
     if (entry.readAt) return;
+    if (entry.eventId < 0) {
+      setDismissedThreads(prev => new Set(prev).add(entry.targetPath ?? String(entry.eventId)));
+      return;
+    }
     setNotifications(prev =>
       prev.map(item =>
         item.eventId === entry.eventId && item.kind === entry.kind
@@ -215,14 +224,40 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
   const markAllRead = useCallback(async () => {
     const now = new Date().toISOString();
     setNotifications(prev => prev.map(item => ({ ...item, readAt: item.readAt ?? now })));
+    setDismissedThreads(prev => {
+      const next = new Set(prev);
+      unreadThreads.forEach(t => next.add(`/workspace/messages?user=${t.userId}`));
+      return next;
+    });
     await sessionPost("work/notifications/read-all");
-  }, []);
+  }, [unreadThreads]);
 
-  const unreadNotifications = notifications.filter(item => !item.readAt).length;
+  const syntheticChatEntries: NotificationEntry[] = unreadThreads
+    .filter(thread => !notifications.some(n =>
+      !n.readAt && n.action === "direct_message" && (n.targetPath?.includes(thread.userId) || n.actorName === thread.userName)))
+    .map((thread, idx) => {
+      const targetPath = `/workspace/messages?user=${thread.userId}`;
+      return {
+        eventId: -(idx + 1),
+        kind: "activity",
+        ticketId: null,
+        action: "direct_message",
+        actorName: thread.userName,
+        titleEn: `New message from ${thread.userName} (${thread.unread} unread)`,
+        titleAr: `رسالة جديدة غير مقروءة من ${thread.userName} (${thread.unread})`,
+        targetPath,
+        featureId: null,
+        happenedAt: thread.latest ?? new Date().toISOString(),
+        readAt: dismissedThreads.has(targetPath) ? new Date().toISOString() : null,
+      };
+    });
+
+  const mergedNotifications = [...syntheticChatEntries, ...notifications];
+  const unreadNotifications = mergedNotifications.filter(item => !item.readAt).length;
 
   return (
     <NotificationsContext.Provider
-      value={{ notifications, unreadNotifications, unreadMessages, markRead, markAllRead, refreshAll }}
+      value={{ notifications: mergedNotifications, unreadNotifications, unreadMessages, markRead, markAllRead, refreshAll }}
     >
       {children}
     </NotificationsContext.Provider>

@@ -43,11 +43,7 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
   if (search.query) consoleParams.set("q", search.query);
   if (scopeFilter) consoleParams.set("scopeId", scopeFilter);
 
-  const queryPath = isConsole
-    ? "features?" + consoleParams.toString()
-    : search.query
-      ? "features/search?" + new URLSearchParams({ q: search.query, page: String(search.page), pageSize: "15" })
-      : null;
+  const queryPath = "features?" + consoleParams.toString();
   const results = useOfficeRead<SearchPage>(queryPath, String(liveRefresh) + ":" + mapRevision);
   const parcel = useOfficeRead<FeatureDetails>(selected ? "features/" + selected : null, mapRevision + ":" + liveRefresh);
   const can = (action: string) =>
@@ -118,7 +114,11 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
               placeholder={labels.searchHint}
               dir={textDirection(input)}
               value={input}
-              onChange={event => setInput(event.target.value)}
+              onChange={event => {
+                const val = event.target.value;
+                setInput(val);
+                if (!val.trim() && search.query) setSearch({ query: "", page: 1 });
+              }}
             />
             <button
               type="submit"
@@ -130,14 +130,11 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
             </button>
           </div>
         </form>
-        {search.query && (
-          <h2 className="search-results-heading">
-            {labels.results}
-            {results.data && <span className="technical"><bdi dir="ltr">{results.data.total}</bdi></span>}
-          </h2>
-        )}
+        <h2 className="search-results-heading">
+          {search.query ? labels.results : labels.parcels}
+          {results.data && <span className="technical"><bdi dir="ltr">{results.data.total}</bdi></span>}
+        </h2>
         <ReadNotice {...results} labels={labels} />
-        {!search.query && <p className="office-note">{labels.searchStart}</p>}
         {results.data && (
           <div aria-live="polite">
             {!results.data.total && <p className="office-note">{labels.noResults}</p>}
@@ -175,7 +172,7 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
             canExport={can("Export")}
             canUpload={role === "office" && can("UploadDocument")}
             canOpenDocuments={can("ReadSource") || can("View")}
-            canRequestRemoval={true}
+            canRequestRemoval={role !== "office"}
             onRemovalRequested={() => parcel.retry()}
             tab={tab}
             onTab={setTab}
@@ -304,7 +301,7 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
                 canExport={can("Export")}
                 canUpload={can("UploadDocument")}
                 canOpenDocuments={can("ReadSource") || can("View")}
-                canRequestRemoval={true}
+                canRequestRemoval={role !== "office"}
                 onRemovalRequested={() => parcel.retry()}
                 tab={tab}
                 onTab={setTab}

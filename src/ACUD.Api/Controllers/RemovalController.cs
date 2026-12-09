@@ -71,6 +71,14 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
     {
         if (input.FeatureId is not Guid featureId || featureId == Guid.Empty || string.IsNullOrWhiteSpace(input.Reason))
             return BadRequest();
+        var roleNames = await database.Database.SqlQuery<string>($"""
+            SELECT r."Name" AS "Value"
+            FROM auth.user_roles ur
+            JOIN auth.roles r ON r."Id" = ur."RoleId"
+            WHERE ur."UserId" = {Actor}
+            """).ToListAsync(token);
+        if (roleNames.Any(r => r == "Administrative Officer") && roleNames.All(r => r == "Administrative Officer"))
+            return Forbid();
         try
         {
             var removalId = await database.Database.SqlQuery<Guid?>($"""
@@ -98,6 +106,11 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
         {
             return Problem(statusCode: 409, title: "A removal request is already pending for this parcel.");
         }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn)
+        {
+            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Direct removal request workflow is pending database migration.");
+        }
     }
 
     [HttpGet("feature-requests")]
@@ -107,21 +120,28 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
     {
         var grants = await access.ListAsync(Actor, token);
         var isAdminDecider = grants.Any(g => g.Action == nameof(AccessAction.DecideRemoval));
-        return await database.Database.SqlQuery<FeatureRemovalSummary>($"""
-            SELECT fr.removal_id AS "RemovalId", fr.feature_id AS "FeatureId",
-                coalesce(nullif(cr.label, ''), r.object_id::text) AS "ParcelLabel",
-                fr.layer_id AS "LayerId", fr.scope_id AS "ScopeId",
-                u."UserName" AS "RequestedBy", fr.requested_by AS "RequestedById",
-                fr.requested_at AS "RequestedAt", fr.reason AS "Reason", fr.status AS "Status",
-                fr.decision_reason AS "DecisionReason", fr.decided_at AS "DecidedAt"
-            FROM operations.feature_removal_requests fr
-            JOIN auth.users u ON u."Id" = fr.requested_by
-            JOIN gis.feature_registry r USING (feature_id)
-            LEFT JOIN catalog.feature_read cr USING (feature_id)
-            WHERE {isAdminDecider} OR fr.requested_by = {Actor}
-            ORDER BY CASE WHEN fr.status = 'pending' THEN 0 ELSE 1 END, fr.requested_at DESC
-            LIMIT 30 OFFSET {(page - 1) * 30}
-            """).ToListAsync(token);
+        try
+        {
+            return await database.Database.SqlQuery<FeatureRemovalSummary>($"""
+                SELECT fr.removal_id AS "RemovalId", fr.feature_id AS "FeatureId",
+                    coalesce(nullif(cr.label, ''), r.object_id::text) AS "ParcelLabel",
+                    fr.layer_id AS "LayerId", fr.scope_id AS "ScopeId",
+                    u."UserName" AS "RequestedBy", fr.requested_by AS "RequestedById",
+                    fr.requested_at AS "RequestedAt", fr.reason AS "Reason", fr.status AS "Status",
+                    fr.decision_reason AS "DecisionReason", fr.decided_at AS "DecidedAt"
+                FROM operations.feature_removal_requests fr
+                JOIN auth.users u ON u."Id" = fr.requested_by
+                JOIN gis.feature_registry r USING (feature_id)
+                LEFT JOIN catalog.feature_read cr USING (feature_id)
+                WHERE {isAdminDecider} OR fr.requested_by = {Actor}
+                ORDER BY CASE WHEN fr.status = 'pending' THEN 0 ELSE 1 END, fr.requested_at DESC
+                LIMIT 30 OFFSET {(page - 1) * 30}
+                """).ToListAsync(token);
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn)
+        {
+            return new List<FeatureRemovalSummary>();
+        }
     }
 
     [HttpPost("feature-requests/{id:guid}/decision")]

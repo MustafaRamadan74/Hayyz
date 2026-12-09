@@ -731,8 +731,13 @@ function FeatureSearch({ onSelect, disabled }: { onSelect: (ids: string[], toggl
   const labels = editorCopy(locale);
   const [input, setInput] = useState("");
   const [search, setSearch] = useState({ query: "", page: 1 });
-  const results = useOfficeRead<SearchPage>(search.query
-    ? "features/search?q=" + encodeURIComponent(search.query) + "&page=" + search.page + "&pageSize=12" : null);
+  const results = useOfficeRead<SearchPage>(
+    "features?" + new URLSearchParams({
+      ...(search.query ? { q: search.query } : {}),
+      page: String(search.page),
+      pageSize: "12",
+    }).toString(),
+  );
   function find(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSearch({ query: input.trim(), page: 1 });
@@ -743,8 +748,12 @@ function FeatureSearch({ onSelect, disabled }: { onSelect: (ids: string[], toggl
       <label htmlFor="editor-search">{labels.search}</label>
       <div className="office-search-input">
         <input id="editor-search" value={input} maxLength={100} dir={textDirection(input)} type="search"
-          onChange={event => setInput(event.target.value)} />
-        <button className="ui-button secondary" type="submit" disabled={!input.trim()}>{labels.searchButton}</button>
+          onChange={event => {
+            const val = event.target.value;
+            setInput(val);
+            if (!val.trim() && search.query) setSearch({ query: "", page: 1 });
+          }} />
+        <button className="ui-button secondary" type="submit">{labels.searchButton}</button>
       </div>
     </form>
     {results.data && !results.data.total && <p className="editor-note">{labels.emptySearch}</p>}

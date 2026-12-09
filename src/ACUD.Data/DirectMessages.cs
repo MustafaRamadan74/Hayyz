@@ -139,15 +139,28 @@ public sealed class DirectMessages(ACUDDbContext db, DocumentStore documents)
                 AND {actor} IN (p.first_user,p.second_user)
             """).SingleOrDefaultAsync(token);
 
-    public async Task<DocumentContent?> DownloadOriginalAsync(Guid message, Guid actor, CancellationToken token)
-    {
-        var link = await db.Database.SqlQuery<ChatFeatureLink>($"""
-            SELECT f.feature_id AS "FeatureId",f.document_id AS "DocumentId",f.version_no AS "VersionNo"
-            FROM chat.feature_links f JOIN chat.messages m USING (message_id) JOIN chat.direct_pairs p USING (conversation_id)
-            WHERE f.message_id={message} AND {actor} IN (p.first_user,p.second_user)
+    public Task<string?> SenderNameAsync(Guid actor, CancellationToken token) =>
+        db.Database.SqlQuery<string?>($"""
+            SELECT "UserName" AS "Value" FROM auth.users WHERE "Id" = {actor}
             """).SingleOrDefaultAsync(token);
-        return link is null ? null : await documents.ReadVersionContentAsync(link.FeatureId, link.DocumentId, link.VersionNo, actor, token);
-    }
+
+    public async Task<DocumentContent?> DownloadOriginalAsync(Guid message, Guid actor, CancellationToken token) =>
+        await db.Database.SqlQuery<DocumentContent>($"""
+            SELECT v.original_filename AS "OriginalFilename", v.content_type AS "ContentType", v.content AS "Content"
+            FROM chat.feature_links f
+            JOIN chat.messages m USING (message_id)
+            JOIN chat.direct_pairs p USING (conversation_id)
+            JOIN docs.document_versions v ON v.document_id = f.document_id AND v.version_no = f.version_no
+            JOIN gis.feature_registry fr ON fr.feature_id = f.feature_id
+            WHERE f.message_id = {message}
+              AND {actor} IN (p.first_user, p.second_user)
+              AND v.content IS NOT NULL
+              AND NOT fr.archived
+              AND NOT EXISTS (
+                  SELECT 1 FROM operations.document_archive_entries ae
+                  WHERE ae.document_id = f.document_id AND ae.version_no = f.version_no AND ae.restored_at IS NULL
+              )
+            """).SingleOrDefaultAsync(token);
 
     private Task LockAsync(string key, CancellationToken token) =>
         db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key},0))", token);
