@@ -11,6 +11,9 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace ACUD.Api.Controllers;
 
 public sealed record LoginInput([Required, StringLength(256)] string UserName, [Required, StringLength(128)] string Password);
+public sealed record ChangePasswordInput(
+    [Required, StringLength(128, MinimumLength = 1)] string CurrentPassword,
+    [Required, StringLength(128, MinimumLength = 12)] string NewPassword);
 public sealed record SessionProfile(Guid Id, string UserName, IReadOnlyList<string> Roles, IReadOnlyList<AccessGrant> Grants);
 
 [ApiController]
@@ -75,9 +78,38 @@ public sealed class AuthController(UserManager<ACUDUser> users, SignInManager<AC
     }
 
     [HttpPost("auth/password")]
-    public IActionResult ChangePassword() =>
-        Problem(statusCode: StatusCodes.Status403Forbidden,
-            title: "Password changes are managed exclusively by the System Administrator.");
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ChangePassword(ChangePasswordInput input, CancellationToken token)
+    {
+        var account = await users.GetUserAsync(User);
+        if (account is not { IsActive: true }) return Unauthorized();
+
+        var result = await users.ChangePasswordAsync(account, input.CurrentPassword, input.NewPassword);
+        if (!result.Succeeded)
+        {
+            var mismatch = result.Errors.Any(e => string.Equals(e.Code, "PasswordMismatch", StringComparison.Ordinal));
+            var detail = string.Join(" ", result.Errors.Select(e => e.Description));
+            return BadRequest(new
+            {
+                code = mismatch ? "PasswordMismatch" : "InvalidPassword",
+                title = mismatch ? "Current password is incorrect." : "The new password does not satisfy the security policy.",
+                detail,
+                errors = result.Errors.Select(e => new { e.Code, e.Description })
+            });
+        }
+
+        // Refresh active cookie with updated SecurityStamp while older sessions expire cleanly.
+        var expires = DateTime.UtcNow.AddHours(8);
+        var (value, digest) = SessionAuthentication.Generate();
+        if (SessionAuthentication.Digest(Request.Cookies[SessionAuthentication.Cookie]) is { } previous)
+            await sessions.RemoveAsync(previous, token);
+        await sessions.AddAsync(digest, account, expires, token);
+        var cookie = CookieSettings();
+        cookie.Expires = expires;
+        Response.Cookies.Append(SessionAuthentication.Cookie, value, cookie);
+        return NoContent();
+    }
 
     private CookieOptions CookieSettings() => new()
     {

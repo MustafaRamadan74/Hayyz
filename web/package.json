@@ -19,6 +19,7 @@
     "lucide-react": "^1.89.0",
     "next": "16.4.6",
     "ol": "^10",
+    "pdfjs-dist": "^6.5.438",
     "proj4": "^2.23.0",
     "react": "^19",
     "react-dom": "^19",

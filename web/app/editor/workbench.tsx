@@ -26,6 +26,7 @@ import CadReference from "./cad-reference";
 import type { CadOverlay, TraceMode } from "./cad";
 import { cadCopy } from "./cad-copy";
 import "./editor.css";
+import "../office/office.css";
 import "../review/review.css";
 
 const EditMap = dynamic(() => import("./edit-map"), { ssr: false });
@@ -50,7 +51,16 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const workflow = reviewCopy(locale);
   const [stylePreview, setStylePreview] = useState(false);
   const [selected, setSelected] = useState<FeatureDetails[]>(noSelection);
-  const [parcelFileTab, setParcelFileTab] = useState<FileTab>("attributes");
+  const [detailsTab, setDetailsTab] = useState<"edit" | "file">(() => {
+    if (typeof window === "undefined") return "edit";
+    const t = new URLSearchParams(window.location.search).get("tab");
+    return t === "documents" || t === "attributes" || t === "history" ? "file" : "edit";
+  });
+  const [parcelFileTab, setParcelFileTab] = useState<FileTab>(() => {
+    if (typeof window === "undefined") return "attributes";
+    const t = new URLSearchParams(window.location.search).get("tab");
+    return t === "documents" || t === "history" ? t : "attributes";
+  });
   const [layerId, setLayerId] = useState(catalog.primaryLayer ?? "");
   const [scopeId, setScopeId] = useState("");
   const [operation, setOperation] = useState<Operation>("attributes");
@@ -226,12 +236,16 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
 
   useEffect(() => {
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ featureId?: string }>).detail;
+      const detail = (event as CustomEvent<{ featureId?: string; tab?: string }>).detail;
       if (detail?.featureId) {
         void run(async () => {
           const item = await readOffice<FeatureDetails>("features/" + detail.featureId);
           setLayerId(item.layerId);
           setSelected([item]);
+          if (detail.tab === "documents" || detail.tab === "history" || detail.tab === "attributes") {
+            setDetailsTab("file");
+            setParcelFileTab(detail.tab);
+          }
         });
       }
     };
@@ -588,7 +602,48 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
         </div>
       </header>
       <fieldset className="editor-fieldset" disabled={busy}>
-        <FeatureSearch onSelect={choose} disabled={lockedSelection || formDirty} />
+        <FeatureSearch
+          onSelect={choose}
+          selectedIds={selected.map(item => item.featureId)}
+          disabled={lockedSelection || formDirty}
+        />
+        {selected.length === 1 && (
+          <div className="office-tabs" role="tablist" aria-label={copy.details}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={detailsTab === "edit"}
+              onClick={() => setDetailsTab("edit")}
+            >
+              {locale === "ar" ? "التعديل والرسم" : "Edit & Geometry"}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={detailsTab === "file"}
+              onClick={() => setDetailsTab("file")}
+            >
+              {locale === "ar" ? "ملف القطعة والمستندات" : "Parcel File & Documents"}
+            </button>
+          </div>
+        )}
+        {selected.length === 1 && detailsTab === "file" ? (
+          <ParcelFile
+            key={selected[0].featureId}
+            parcel={selected[0]}
+            canExport={profile.grants.some(g => g.layerId === selected[0].layerId && g.action === "Export")}
+            canUpload={profile.grants.some(g => g.layerId === selected[0].layerId && g.action === "UploadDocument")}
+            canOpenDocuments={true}
+            canRequestRemoval={true}
+            onRemovalRequested={() => void run(async () => {
+              const refreshed = await readOffice<FeatureDetails>("features/" + selected[0].featureId);
+              setSelected([refreshed]);
+            })}
+            tab={parcelFileTab}
+            onTab={setParcelFileTab}
+          />
+        ) : (
+        <>
         <div className="editor-fields">
           <label>{labels.layer}<select value={layerId} disabled={lockedSelection || selected.length > 0 || formDirty}
             onChange={event => setLayerId(event.target.value)}>
@@ -687,20 +742,6 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
         {stale && <button type="button" className="ui-button secondary" onClick={() => revise(false)}>{workflow.reopen}</button>}
         {status && <p className="editor-status" role="status">{status}</p>}
         {error && <p className="inline-status" role="alert">{error}</p>}
-        {selected.length === 1 && (
-          <details className="editor-details">
-            <summary>{locale === "ar" ? "ملف القطعة الكامل" : "Parcel File"} — <bdi dir="ltr">{selected[0].label}</bdi></summary>
-            <ParcelFile
-              key={selected[0].featureId}
-              parcel={selected[0]}
-              canExport={profile.grants.some(g => g.layerId === selected[0].layerId && g.action === "Export")}
-              canUpload={false}
-              canOpenDocuments={true}
-              tab={parcelFileTab}
-              onTab={setParcelFileTab}
-            />
-          </details>
-        )}
         <details className="editor-details">
           <summary>{labels.drafts}</summary>
           {requests.error && <p role="alert">{copy.unavailable}</p>}
@@ -722,11 +763,21 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
               onClick={() => setRequestPage(requestPage + 1)}>{workflow.next}</button>
           </div>}
         </details>
+        </>
+        )}
       </fieldset>
     </div>} />;
 }
 
-function FeatureSearch({ onSelect, disabled }: { onSelect: (ids: string[], toggle?: boolean) => void; disabled: boolean }) {
+function FeatureSearch({
+  onSelect,
+  selectedIds,
+  disabled,
+}: {
+  onSelect: (ids: string[], toggle?: boolean) => void;
+  selectedIds: string[];
+  disabled: boolean;
+}) {
   const { locale } = usePreferences();
   const labels = editorCopy(locale);
   const [input, setInput] = useState("");
@@ -756,13 +807,28 @@ function FeatureSearch({ onSelect, disabled }: { onSelect: (ids: string[], toggl
         <button className="ui-button secondary" type="submit">{labels.searchButton}</button>
       </div>
     </form>
+    {results.data && (
+      <div className="search-results-heading" style={{ marginBlock: "10px 6px" }}>
+        <span>{search.query ? (locale === "ar" ? "نتائج البحث" : "Results") : (locale === "ar" ? "القطع المتاحة" : "Available parcels")}</span>
+        <span className="technical"><bdi dir="ltr">{results.data.total}</bdi></span>
+      </div>
+    )}
     {results.data && !results.data.total && <p className="editor-note">{labels.emptySearch}</p>}
     {results.data && results.data.total > 0 && <>
       <ul className="editor-results">
-        {results.data.items.map(item => <li key={item.featureId}>
-          <button type="button" className="ui-button secondary" disabled={disabled}
-            onClick={() => onSelect([item.featureId], true)}><bdi dir="auto">{item.label}</bdi></button>
-        </li>)}
+        {results.data.items.map(item => (
+          <li key={item.featureId}>
+            <button
+              type="button"
+              className="ui-button secondary"
+              aria-pressed={selectedIds.includes(item.featureId)}
+              disabled={disabled}
+              onClick={() => onSelect([item.featureId], true)}
+            >
+              <bdi dir="auto">{item.label}</bdi>
+            </button>
+          </li>
+        ))}
       </ul>
       {results.data.total > 12 && <div className="editor-pages">
         <button type="button" className="ui-button secondary" aria-label={locale === "ar" ? "السابق" : "Previous"}

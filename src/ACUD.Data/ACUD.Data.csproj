@@ -21,6 +21,7 @@
     <EmbeddedResource Include="Schema/round3-publish-search.sql" />
     <EmbeddedResource Include="Schema/round4-fixes.sql" />
     <EmbeddedResource Include="Schema/nac-relocate-fix.sql" />
+    <EmbeddedResource Include="Schema/round5-fixes.sql" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.0" />
     <ProjectReference Include="../ACUD.Application/ACUD.Application.csproj" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL.NetTopologySuite" Version="11.0.0" />

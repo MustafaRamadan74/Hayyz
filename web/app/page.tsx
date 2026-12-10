@@ -1,9 +1,13 @@
-import { readReference } from "./lib/api";
-import { PublicReference } from "./public-workspace";
+import { redirect } from "next/navigation";
+import { readProfile } from "./lib/session";
+import { permittedRoles } from "./lib/workspace";
 
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const apiOrigin = process.env.ACUD_PUBLIC_API_ORIGIN ?? "http://127.0.0.1:5080";
-  return <PublicReference reference={await readReference()} apiOrigin={apiOrigin} />;
+  const profile = await readProfile();
+  if (profile && permittedRoles(profile).length > 0) {
+    redirect("/workspace");
+  }
+  redirect("/sign-in");
 }

@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 export default async function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
   const settings = await cookies();
   const locale = settings.get("acud_locale")?.value === "ar" ? "ar" : "en";
-  const theme = settings.get("acud_theme")?.value === "light" ? "light" : "dark";
+  const theme = settings.get("acud_theme")?.value === "dark" ? "dark" : "light";
   return <html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"} data-theme={theme}>
     <body><PreferencesProvider initialLocale={locale} initialTheme={theme}>{children}</PreferencesProvider></body>
   </html>;

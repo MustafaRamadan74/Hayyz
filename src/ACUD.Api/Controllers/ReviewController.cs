@@ -35,6 +35,14 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
         CancellationToken token = default) => status is null or "draft" or "submitted" or "approved" or "rejected"
             ? await workflow.ListAsync(Actor, page, pageSize, token, status, own) : BadRequest();
 
+    [HttpGet("pending-count")]
+    public async Task<ActionResult<object>> PendingCount(CancellationToken token = default) =>
+        Ok(new { count = await workflow.PendingCountAsync(Actor, token) });
+
+    [HttpGet("pending-features")]
+    public Task<List<PendingReviewFeature>> PendingFeatures(CancellationToken token = default) =>
+        workflow.PendingFeaturesAsync(Actor, token);
+
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<ReviewRequestDetail>> Read(Guid id, CancellationToken token) =>
         await workflow.ReadAsync(id, Actor, token) is { } request ? request : NotFound();

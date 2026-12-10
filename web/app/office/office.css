@@ -24,7 +24,29 @@
 .office-file-heading h3 { font-size:clamp(1.45rem,2.8vw,2.1rem); }
 .office-file-heading p { color:var(--muted); font-size:.88rem; overflow-wrap:anywhere; }
 .office-file-heading .technical { color:var(--muted); padding-block:5px; }
-.office-exports,.office-inline-actions,.office-actions,.office-dialog-actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px; }
+.office-exports,.office-inline-actions,.office-actions,.office-dialog-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.office-exports,.office-inline-actions { inline-size:100%; }
+.office-exports > .ui-button,
+.office-exports > .export-options,
+.office-inline-actions > :is(button, a) {
+  flex: 1 1 140px;
+  min-block-size: 40px;
+  padding: 8px 14px;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  white-space: normal;
+  word-break: break-word;
+  text-align: center;
+}
+.office-exports > .export-options > summary {
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: 8px 14px;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  white-space: normal;
+  word-break: break-word;
+}
 .office-exports { margin-block:13px; }
 .export-options { position:relative; }
 .export-options summary { cursor:pointer; list-style:none; }
@@ -106,6 +128,16 @@
 .office-dialog-actions { border-block-start:1px solid var(--line); padding:11px 16px; justify-content:end; }
 .office-preview { min-block-size:200px; background:var(--field); }
 .office-preview iframe { border:0; display:block; inline-size:100%; block-size:min(68dvh,650px); }
+.office-preview-mobile-pdf { padding: 18px 14px; display: grid; gap: 12px; justify-items: center; text-align: center; }
+.office-preview-mobile-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; width: 100%; }
+.office-preview-mobile-actions > :is(button, a) {
+  flex: 1 1 150px; min-block-size: 42px; padding: 8px 14px; white-space: normal; word-break: break-word;
+}
+.office-pdf-canvas-list {
+  width: 100%; max-block-size: min(58dvh, 520px); overflow: auto; display: grid; gap: 10px;
+  padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.office-pdf-canvas-list canvas { width: 100%; height: auto; display: block; border-radius: 4px; background: #fff; }
 .office-preview img { display:block; object-fit:contain; max-inline-size:100%; max-block-size:65dvh; margin-inline:auto; }
 .office-upload { padding:16px; }
 .office-upload fieldset { display:grid; gap:7px; }
@@ -156,10 +188,20 @@
   margin: 0; padding: 18px; max-block-size: min(65dvh, 600px); overflow: auto;
   font-family: "IBM Plex Mono", monospace; font-size: .82rem; white-space: pre-wrap; word-break: break-word; background: var(--surface);
 }
-@container (max-width: 550px) {
-  .office-panel { grid-template-columns:minmax(0,1fr); }
+@media (max-width: 780px) {
+  .office-panel { grid-template-columns:minmax(0,1fr); inline-size:100%; }
+  .office-detail { padding: 14px; inline-size: 100%; }
   .office-search { border-inline-end:0; border-block-end:1px solid var(--line); }
   .office-results { max-block-size:220px; overflow:auto; }
+  .office-file-heading h3 { font-size: clamp(1.25rem, 5vw, 1.65rem); }
+}
+@media (max-width: 480px) {
+  .office-attributes-grid { grid-template-columns: 1fr; }
+  .office-exports > .ui-button,
+  .office-exports > .export-options,
+  .office-inline-actions > :is(button, a) {
+    flex: 1 1 135px;
+  }
 }
 
 .office-console { display:grid; gap:14px; padding:18px clamp(12px,2.2vw,26px) 26px; min-inline-size:0; }

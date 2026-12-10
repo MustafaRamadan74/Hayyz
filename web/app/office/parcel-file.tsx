@@ -34,9 +34,15 @@ function Exports({ featureId }: { featureId: string }) {
     setError(false);
     setPending(true);
     try {
-      const response = await fetch(pdfPath, { cache: "no-store", signal: controller.signal });
-      if (!response.ok || !response.headers.get("content-type")?.includes("application/pdf")) throw new Error();
-      const content = await response.blob();
+      const response = await fetch(pdfPath + "&inline=1", {
+        cache: "no-store",
+        credentials: "include",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error();
+      const buffer = await response.arrayBuffer();
+      if (buffer.byteLength === 0) throw new Error();
+      const content = new Blob([buffer], { type: "application/pdf" });
       if (!controller.signal.aborted) setUrl(URL.createObjectURL(content));
     } catch {
       if (!controller.signal.aborted) setError(true);

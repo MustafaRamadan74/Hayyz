@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ACUD.Api.Security;
@@ -41,6 +43,16 @@ public sealed record AssistantSource(
     double AreaSqM,
     string Category,
     string Path);
+
+public sealed record AssistantPdfRequest(
+    [Required, StringLength(500)] string Title,
+    [Required, StringLength(20000)] string Answer,
+    [StringLength(8)] string? Lang = null,
+    [StringLength(64)] string? Provider = null,
+    AssistantKpi[]? Kpis = null,
+    AssistantBreakdown[]? Breakdown = null,
+    Dictionary<string, string>? Facts = null,
+    AssistantSource[]? Sources = null);
 
 [ApiController]
 [Route("api/v1/assistant")]
@@ -103,8 +115,14 @@ public sealed partial class AssistantController(
             }
             if (visible.Count == 1)
                 return await BuildParcelResponseAsync(actor, visible[0].FeatureId, question, token);
-            if (visible.Count > 1 && explicitParcel.Length > 0)
-                return Ok(new { status = "ChooseParcel", matches = visible });
+            if (visible.Count > 1)
+            {
+                var exact = visible.Where(v => string.Equals(v.Label, detectedToken, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (exact.Count == 1)
+                    return await BuildParcelResponseAsync(actor, exact[0].FeatureId, question, token);
+                if (explicitParcel.Length > 0)
+                    return Ok(new { status = "ChooseParcel", matches = visible });
+            }
         }
 
         return await BuildPortfolioResponseAsync(actor, question, token);
@@ -329,12 +347,109 @@ public sealed partial class AssistantController(
         }
     }
 
+    [HttpPost("export-pdf")]
+    public async Task<IActionResult> ExportPdf(AssistantPdfRequest input, CancellationToken token)
+    {
+        var actor = SessionAuthentication.UserId(User);
+        var grants = await access.ListAsync(actor, token);
+        if (!grants.Any(g => g.Action == nameof(AccessAction.UseAssistant)))
+            return Forbid();
+
+        var printer = clients.CreateClient("parcel-pdf");
+        if (printer.BaseAddress is null) return StatusCode(503);
+
+        var arabic = string.Equals(input.Lang, "ar", StringComparison.OrdinalIgnoreCase);
+        var enc = HtmlEncoder.Default;
+        var sb = new StringBuilder();
+        sb.Append($$"""
+            <!doctype html><html lang="{{(arabic ? "ar" : "en")}}" dir="{{(arabic ? "rtl" : "ltr")}}"><head><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+            <style>
+            @page { size: A4; margin: 16mm; }
+            body { margin:0; color:#111215; font: 10.5pt/1.55 'Noto Sans','Noto Sans Arabic',sans-serif; }
+            header { border-bottom:3px solid #dc1f26; padding-bottom:10px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:flex-end; }
+            .brand { font-size:13pt; font-weight:800; color:#dc1f26; letter-spacing:-0.02em; }
+            .meta { font-size:8.5pt; color:#64748b; }
+            h1 { font-size:15pt; margin:4px 0 0; }
+            .summary { background:#f8f9fb; border:1px solid #e2e6ee; border-radius:8px; padding:12px 14px; margin-bottom:14px; white-space:pre-wrap; }
+            .kpis { display:table; width:100%; table-layout:fixed; border-spacing:8px 0; margin:0 -8px 14px; }
+            .kpi { display:table-cell; border:1px solid #e2e6ee; border-top:3px solid #dc1f26; border-radius:6px; padding:9px 10px; vertical-align:top; }
+            .kpi-label { font-size:8pt; color:#64748b; }
+            .kpi-val { font-size:12pt; font-weight:800; margin:3px 0; }
+            .kpi-sub { font-size:8pt; color:#64748b; }
+            h2 { font-size:10.5pt; color:#dc1f26; margin:14px 0 6px; border-bottom:1px solid #e2e6ee; padding-bottom:3px; }
+            table { width:100%; border-collapse:collapse; margin-bottom:12px; font-size:9.2pt; }
+            th, td { border-bottom:1px solid #e2e6ee; padding:6px 8px; text-align:start; }
+            th { color:#475569; font-weight:700; width:34%; }
+            </style></head><body>
+            <header><div><div class="brand">ACUD — {{enc.Encode(arabic ? "التقرير التنفيذي للمساعد الذكي" : "AI Executive GIS Report")}}</div><h1>{{enc.Encode(input.Title)}}</h1></div>
+            <div class="meta" dir="ltr">{{DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm")}} UTC{{(string.IsNullOrWhiteSpace(input.Provider) ? "" : " · " + enc.Encode(input.Provider))}}</div></header>
+            <div class="summary">{{enc.Encode(input.Answer.Replace("**", ""))}}</div>
+            """);
+
+        if (input.Kpis is { Length: > 0 })
+        {
+            sb.Append("""<div class="kpis">""");
+            foreach (var kpi in input.Kpis)
+            {
+                var label = arabic ? kpi.LabelAr : kpi.LabelEn;
+                var sub = arabic ? kpi.SubtextAr : kpi.SubtextEn;
+                sb.Append($"""<div class="kpi"><div class="kpi-label">{enc.Encode(label)}</div><div class="kpi-val" dir="ltr">{enc.Encode(kpi.Value)}</div><div class="kpi-sub">{enc.Encode(sub)}</div></div>""");
+            }
+            sb.Append("</div>");
+        }
+
+        if (input.Facts is { Count: > 0 })
+        {
+            sb.Append($"<h2>{enc.Encode(arabic ? "بيانات وخصائص القطعة" : "Parcel Attributes & Facts")}</h2><table><tbody>");
+            foreach (var pair in input.Facts)
+                sb.Append($"<tr><th>{enc.Encode(pair.Key)}</th><td>{enc.Encode(pair.Value)}</td></tr>");
+            sb.Append("</tbody></table>");
+        }
+
+        if (input.Breakdown is { Length: > 0 })
+        {
+            sb.Append($"<h2>{enc.Encode(arabic ? "التوزيع التفصيلي" : "Breakdown Summary")}</h2><table><tbody>");
+            foreach (var row in input.Breakdown)
+            {
+                var label = arabic ? row.LabelAr : row.LabelEn;
+                var detail = arabic ? row.DetailAr : row.DetailEn;
+                sb.Append($"<tr><th>{enc.Encode(label)}</th><td dir=\"ltr\">{row.Percent:0.#}% ({enc.Encode(detail)})</td></tr>");
+            }
+            sb.Append("</tbody></table>");
+        }
+
+        if (input.Sources is { Length: > 0 })
+        {
+            sb.Append($"<h2>{enc.Encode(arabic ? "القطع المرجعية المستشهد بها" : "Cited Parcels")}</h2><table><thead><tr>");
+            sb.Append($"<th>{enc.Encode(arabic ? "كود القطعة" : "Parcel")}</th><th>{enc.Encode(arabic ? "الحي" : "District")}</th><th>{enc.Encode(arabic ? "المساحة (م²)" : "Area (m²)")}</th><th>{enc.Encode(arabic ? "الإصدار" : "Version")}</th></tr></thead><tbody>");
+            foreach (var src in input.Sources)
+                sb.Append($"<tr><td dir=\"ltr\">{enc.Encode(src.Title)}</td><td>{enc.Encode(src.District ?? "—")}</td><td dir=\"ltr\">{src.AreaSqM:N0} m²</td><td dir=\"ltr\">v{src.FeatureVersion}</td></tr>");
+            sb.Append("</tbody></table>");
+        }
+
+        sb.Append("</body></html>");
+
+        try
+        {
+            using var content = new StringContent(sb.ToString(), Encoding.UTF8, "text/html");
+            using var response = await printer.PostAsync("/render", content, token);
+            if (response.StatusCode != HttpStatusCode.OK) return StatusCode(503);
+            var bytes = await response.Content.ReadAsByteArrayAsync(token);
+            Response.Headers.ContentLanguage = arabic ? "ar" : "en";
+            Response.Headers.ContentDisposition = "attachment; filename=\"acud-assistant-report.pdf\"";
+            return File(bytes, "application/pdf", "acud-assistant-report.pdf");
+        }
+        catch (HttpRequestException) { return StatusCode(503); }
+        catch (TaskCanceledException) when (!token.IsCancellationRequested) { return StatusCode(503); }
+    }
+
     private static string ExtractParcelHint(string question)
     {
         var match = ParcelPattern().Match(question);
         return match.Success ? match.Value : "";
     }
 
-    [GeneratedRegex(@"\b(?:NAC-[AB]-\d{1,2}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:NAC-[A-Z0-9]+-\d{1,3}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ParcelPattern();
 }

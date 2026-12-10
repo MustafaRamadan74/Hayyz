@@ -112,8 +112,63 @@ export default function SessionPanel({ notice }: { notice?: "noRole" | "password
 
 export function AccountPanel({ profile }: { profile: Profile }) {
   const { copy, locale } = usePreferences();
+  const ar = locale === "ar";
   const scopes = Array.from(new Set(profile.grants.map(g => g.scopeCode).filter(Boolean)));
   const actions = Array.from(new Set(profile.grants.map(g => g.action).filter(Boolean)));
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNext, setShowNext] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [pwError, setPwError] = useState("");
+  const [pwSuccess, setPwSuccess] = useState("");
+
+  async function submitPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    setPwError("");
+    setPwSuccess("");
+    if (newPassword !== confirmPassword) {
+      const msg = ar ? "كلمة المرور الجديدة وتأكيدها غير متطابقتين." : "New password and confirmation do not match.";
+      setPwError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (newPassword.length < 12) {
+      setPwError(copy.passwordError);
+      toast.error(copy.passwordError);
+      return;
+    }
+    setPending(true);
+    try {
+      const response = await sessionPost("auth/password", {
+        currentPassword,
+        newPassword,
+      });
+      if (response.ok) {
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+        const msg = ar ? "تم تحديث كلمة المرور بنجاح." : "Password updated successfully.";
+        setPwSuccess(msg);
+        toast.success(msg);
+        return;
+      }
+      const payload = await response.json().catch(() => null) as { code?: string; title?: string } | null;
+      const msg = payload?.code === "PasswordMismatch"
+        ? (ar ? "كلمة المرور الحالية غير صحيحة." : "Current password is incorrect.")
+        : copy.passwordError;
+      setPwError(msg);
+      toast.error(msg);
+    } catch {
+      const msg = ar ? "تعذّر تحديث كلمة المرور. حاول مرة أخرى." : "Could not update password. Please try again.";
+      setPwError(msg);
+      toast.error(msg);
+    } finally {
+      setPending(false);
+    }
+  }
 
   return (
     <section className="panel-page" aria-labelledby="account-title">
@@ -156,10 +211,77 @@ export function AccountPanel({ profile }: { profile: Profile }) {
         </div>
       </dl>
 
-      <p className="inline-status" style={{ marginBlockStart: "18px" }}>
-        <Icon name="shield" size={16} />{" "}
-        {copy.adminPasswordNote}
-      </p>
+      <section className="draft-section" aria-labelledby="account-password-title">
+        <h2 id="account-password-title" style={{ fontSize: "1.05rem", marginBlockEnd: "6px" }}>
+          {ar ? "تغيير كلمة المرور" : "Change My Password"}
+        </h2>
+        <p className="review-subtle" style={{ marginBlockEnd: "12px" }}>{copy.passwordError}</p>
+        <form className="ui-form" onSubmit={submitPassword} aria-busy={pending}>
+          <label htmlFor="account-current-pw">{copy.currentPassword}</label>
+          <div className="password-field-wrap">
+            <input
+              id="account-current-pw"
+              type={showCurrent ? "text" : "password"}
+              dir="ltr"
+              autoComplete="current-password"
+              required
+              maxLength={128}
+              value={currentPassword}
+              onChange={e => setCurrentPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="password-toggle-btn"
+              aria-label={showCurrent ? (ar ? "إخفاء" : "Hide") : (ar ? "إظهار" : "Show")}
+              onClick={() => setShowCurrent(v => !v)}
+            >
+              <Icon name={showCurrent ? "eyeOff" : "eye"} size={18} />
+            </button>
+          </div>
+
+          <label htmlFor="account-new-pw">{copy.newPassword}</label>
+          <div className="password-field-wrap">
+            <input
+              id="account-new-pw"
+              type={showNext ? "text" : "password"}
+              dir="ltr"
+              autoComplete="new-password"
+              required
+              minLength={12}
+              maxLength={128}
+              value={newPassword}
+              onChange={e => setNewPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="password-toggle-btn"
+              aria-label={showNext ? (ar ? "إخفاء" : "Hide") : (ar ? "إظهار" : "Show")}
+              onClick={() => setShowNext(v => !v)}
+            >
+              <Icon name={showNext ? "eyeOff" : "eye"} size={18} />
+            </button>
+          </div>
+
+          <label htmlFor="account-confirm-pw">{ar ? "تأكيد كلمة المرور الجديدة" : "Confirm new password"}</label>
+          <input
+            id="account-confirm-pw"
+            type={showNext ? "text" : "password"}
+            dir="ltr"
+            autoComplete="new-password"
+            required
+            minLength={12}
+            maxLength={128}
+            value={confirmPassword}
+            onChange={e => setConfirmPassword(e.target.value)}
+          />
+
+          <button type="submit" className="ui-button primary" disabled={pending}>
+            {pending ? (ar ? "جارٍ التحديث…" : "Updating…") : copy.changePassword}
+          </button>
+        </form>
+        {pwError && <p role="alert" className="inline-status">{pwError}</p>}
+        {pwSuccess && <p role="status" className="office-confirm" style={{ color: "var(--success)" }}>{pwSuccess}</p>}
+      </section>
 
       <div style={{ marginBlockStart: "16px" }}>
         <Link href="/workspace" className="ui-button secondary">{copy.returnWorkspace}</Link>

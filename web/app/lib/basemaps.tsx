@@ -8,7 +8,8 @@ import DragPan from "ol/interaction/DragPan";
 import MouseWheelZoom from "ol/interaction/MouseWheelZoom";
 import { get as getProjection } from "ol/proj";
 import { register } from "ol/proj/proj4";
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { Icon } from "../icons";
 import type { Locale, Theme } from "./workspace";
 
 export function createMapInteractions(
@@ -163,18 +164,64 @@ export function BasemapSwitcher({
 }) {
   const labels = basemapLabels[locale];
   const options: BasemapId[] = ["satellite", "streets", "dark", "grid"];
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const titlePrefix = locale === "ar" ? "خريطة الأساس" : "Basemap";
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(e: MouseEvent) {
+      if (anchorRef.current && !anchorRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
   return (
-    <div className="basemap-switcher" role="group" aria-label={locale === "ar" ? "خريطة الأساس" : "Basemap"}>
-      {options.map(id => (
-        <button
-          key={id}
-          type="button"
-          aria-pressed={value === id}
-          onClick={() => onChange(id)}
-        >
-          {labels[id]}
-        </button>
-      ))}
+    <div className="basemap-switcher" ref={anchorRef}>
+      <button
+        type="button"
+        className="icon-button basemap-toggle-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${titlePrefix}: ${labels[value]}`}
+        title={`${titlePrefix}: ${labels[value]}`}
+        onClick={() => setOpen(v => !v)}
+      >
+        <Icon name="layers" size={17} />
+      </button>
+      {open && (
+        <div className="basemap-menu" role="menu" aria-label={titlePrefix}>
+          {options.map(id => {
+            const active = value === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                className="basemap-menu-item"
+                onClick={() => {
+                  onChange(id);
+                  setOpen(false);
+                }}
+              >
+                <span>{labels[id]}</span>
+                {active && <Icon name="check" size={14} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

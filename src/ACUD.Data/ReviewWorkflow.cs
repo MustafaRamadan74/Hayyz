@@ -19,6 +19,7 @@ public sealed record ReviewRequestDetail(
     string? DecisionReason, JsonElement Items, JsonElement? SpatialDecision, JsonElement? ImportDecision,
     Guid? TicketId, bool CanUndo, bool CanRedo);
 public sealed record ReviewEvidence(JsonElement Documents, JsonElement SheetRows, JsonElement OfficialSources);
+public sealed record PendingReviewFeature(Guid RequestId, string LayerId, Guid? FeatureId, string Label, string GeometryEwkbHex);
 
 public enum ReviewFailure { NotFound, Forbidden, Invalid, Conflict }
 
@@ -39,6 +40,37 @@ public sealed class ReviewWorkflow(ACUDDbContext db, ReviewPublication publicati
                 AND ({status}::text IS NULL OR r.status={status})
                 AND (NOT {own} OR r.proposer_id={actor})
             ORDER BY created_at DESC, request_id DESC LIMIT {pageSize} OFFSET {(page - 1) * pageSize}
+            """).ToListAsync(token);
+
+    public Task<int> PendingCountAsync(Guid actor, CancellationToken token) =>
+        db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value"
+            FROM review.change_requests r
+            WHERE review.request_access(r.request_id, {actor})
+              AND r.status = 'submitted'
+            """).SingleAsync(token);
+
+    public Task<List<PendingReviewFeature>> PendingFeaturesAsync(Guid actor, CancellationToken token) =>
+        db.Database.SqlQuery<PendingReviewFeature>($"""
+            SELECT DISTINCT ON (r.request_id, coalesce(i.feature_id, i.item_id))
+                r.request_id AS "RequestId",
+                i.layer_id AS "LayerId",
+                i.feature_id AS "FeatureId",
+                coalesce(
+                    nullif(i.proposed_values->>'parcel_number', ''),
+                    nullif(i.proposed_values->>'name', ''),
+                    p.label,
+                    left(coalesce(i.feature_id, i.item_id)::text, 8)
+                ) AS "Label",
+                encode(ST_AsEWKB(coalesce(i.proposed_shape, p.shape)), 'hex') AS "GeometryEwkbHex"
+            FROM review.change_requests r
+            JOIN review.change_items i ON i.request_id = r.request_id
+            LEFT JOIN catalog.feature_read p ON p.feature_id = i.feature_id
+            WHERE review.request_access(r.request_id, {actor})
+              AND r.status = 'submitted'
+              AND coalesce(i.proposed_shape, p.shape) IS NOT NULL
+            ORDER BY r.request_id, coalesce(i.feature_id, i.item_id), r.submitted_at DESC NULLS LAST
+            LIMIT 250
             """).ToListAsync(token);
 
     public Task<ReviewRequestDetail?> ReadAsync(Guid id, Guid actor, CancellationToken token) =>

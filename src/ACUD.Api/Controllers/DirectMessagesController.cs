@@ -43,6 +43,12 @@ public sealed class DirectMessagesController(DirectMessages chat, AttachmentLimi
     {
         if (!await chat.ContainsAsync(id, Actor, token)) return NotFound();
         await chat.MarkAsync(id, Actor, input.Position, token);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await hub.Clients.User(Actor.ToString()).SendAsync("Changed", timeout.Token);
+        }
+        catch (Exception error) { logger.LogWarning(error, "Could not signal read update."); }
         return NoContent();
     }
 

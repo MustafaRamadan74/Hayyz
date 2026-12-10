@@ -38,6 +38,14 @@
 .review-reason { display: grid; gap: .25rem; margin-block-end: .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-reason > bdi { justify-self: start; }
 .review-conflict { border-inline-start: 3px solid var(--proposed); background: var(--field); padding: .55rem; margin-block: .6rem; }
+.review-outcome-card {
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-inline-start: 4px solid var(--accent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  padding: 12px 14px;
+  margin-block-end: 12px;
+}
 .review-notice { color: var(--accent); }
 .review-dialog {
   width: min(32rem, calc(100vw - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto;

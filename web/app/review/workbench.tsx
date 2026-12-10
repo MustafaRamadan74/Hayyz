@@ -41,10 +41,13 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [outcomeRequestId, setOutcomeRequestId] = useState<string | null>(null);
+  const [mapRefresh, setMapRefresh] = useState(0);
   const pending = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelDecision = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const detailTopRef = useRef<HTMLElement>(null);
   const uid = useId();
   const queue = useOfficeRead<ReviewSummary[]>("review/requests?pageSize=" + pageSize + "&page=" + page + (filter ? "&status=" + filter : ""));
   const details = useOfficeRead<ReviewRecord>(selected ? requestPath(selected) : null);
@@ -106,17 +109,23 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
     try {
       const actual = await sessionWrite<ReviewRecord>(requestPath(request.requestId) + "/" + decision, { reason: reason.trim() });
       setUpdated(actual);
+      setOutcomeRequestId(actual.requestId);
       setCurrent(false);
+      setMapRefresh(n => n + 1);
       const message = decision === "approve" && actual.status === "submitted"
         ? (locale === "ar" ? "تم تسجيل الموافقة الفنية. الإزالة في انتظار قرار الإدارة." : "Technical approval recorded. Removal awaits the administrator's decision.")
         : labels.saved;
       setNotice(message);
       toast.success(message);
       window.dispatchEvent(new Event("acud:work-updated"));
+      window.dispatchEvent(new Event("acud:map-updated"));
       queue.retry();
       evidence.retry();
       dialog.current?.close();
-      heading.current?.focus();
+      requestAnimationFrame(() => {
+        detailTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        heading.current?.focus({ preventScroll: true });
+      });
     } catch (problem) {
       if (problem instanceof ApiProblem && problem.status === 409) {
         if (problem.current) setUpdated(problem.current as ReviewRecord);
@@ -166,12 +175,32 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
           {labels.next}</button>
       </div>}
     </section>
-    <section className="review-detail">
+    <section ref={detailTopRef} className="review-detail">
       {!selected && <p className="review-subtle">{labels.none}</p>}
       {details.pending && !request && <p role="status">{copy.loading}</p>}
       {details.error && !request && <p role="alert">{labels.unavailable} <button className="ui-button secondary"
         onClick={details.retry}>{copy.refresh}</button></p>}
       {request && <>
+        {outcomeRequestId === request.requestId && (
+          <div className="review-outcome-card" role="status">
+            <div className="review-row">
+              <strong>
+                {request.status === "approved"
+                  ? (locale === "ar" ? "تم اعتماد ونشر التعديلات" : "Approved & Published — Updated Parcel Details")
+                  : request.status === "rejected"
+                    ? (locale === "ar" ? "تم رفض الطلب وتسجيل الملاحظات" : "Request Rejected — Decision Recorded")
+                    : (locale === "ar" ? "نتيجة المراجعة" : "Review Outcome")}
+              </strong>
+              <span className="review-badge">{labels[request.status]}</span>
+            </div>
+            {notice && <p style={{ marginBlockStart: "6px" }}>{notice}</p>}
+            {request.decisionReason && (
+              <p className="review-subtle" style={{ marginBlockStart: "4px" }}>
+                <strong>{labels.reason}:</strong> <bdi dir="auto">{request.decisionReason}</bdi>
+              </p>
+            )}
+          </div>
+        )}
         <div className="review-row">
           <h2 ref={heading} tabIndex={-1}>{labels.request} <bdi dir="ltr" className="technical">{idLabel(request.requestId)}</bdi></h2>
           <span className="review-badge">{labels[request.status]}</span>
@@ -197,8 +226,14 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
           </a>
           {!source.sourceIsCurrent && <span role="status">{locale === "ar" ? " · يوجد إصدار أحدث" : " · Newer source available"}</span>}
         </p>)}
-        <ReviewComparison request={request} evidence={batch ? undefined : evidence.data} current={current} selected={focused}
-          focus={id => setFocused(previous => previous === id ? null : id)} />
+        <ReviewComparison
+          request={request}
+          evidence={batch ? undefined : evidence.data}
+          current={current}
+          selected={focused}
+          defaultExpanded={outcomeRequestId === request.requestId}
+          focus={id => setFocused(previous => previous === id ? null : id)}
+        />
         {evidence.error && <p role="alert">{copy.unavailable} <button type="button" className="ui-button secondary"
           onClick={evidence.retry}>{copy.refresh}</button></p>}
         <RequestHistory request={request} openPrevious={open} />
@@ -233,5 +268,22 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
     </dialog>
   </div>;
 
-  return <WorkspaceLayout role="review" initialShare={initialShare} panel={panel} map={<ReviewMap items={mapItems} useCurrent={current} />} />;
+  return (
+    <WorkspaceLayout
+      role="review"
+      initialShare={initialShare}
+      panel={panel}
+      map={
+        <ReviewMap
+          items={mapItems}
+          useCurrent={current}
+          onSelectRequest={id => {
+            setFilter("submitted");
+            open(id);
+          }}
+          refreshSignal={mapRefresh}
+        />
+      }
+    />
+  );
 }

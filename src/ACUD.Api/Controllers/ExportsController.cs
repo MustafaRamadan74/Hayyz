@@ -17,7 +17,7 @@ public sealed class ExportsController(ParcelReads parcels, IAuthorizationService
 {
     [HttpGet]
     public async Task<IActionResult> Export([FromQuery] Guid featureId, [FromQuery] string format,
-        [FromQuery] string? lang, CancellationToken token)
+        [FromQuery] string? lang, [FromQuery] int? inline, CancellationToken token)
     {
         if (format is not ("csv" or "pdf" or "geojson")) return BadRequest(new { message = "Select csv, pdf or geojson." });
         var resource = new FeatureResource(featureId);
@@ -51,8 +51,16 @@ public sealed class ExportsController(ParcelReads parcels, IAuthorizationService
                     using var content = new StringContent(Html(arabic ? Summary(card, true) : fields, arabic), Encoding.UTF8, "text/html");
                     using var response = await printer.PostAsync("/render", content, token);
                     if (response.StatusCode != HttpStatusCode.OK) return StatusCode(503);
+                    var bytes = await response.Content.ReadAsByteArrayAsync(token);
                     Response.Headers.ContentLanguage = arabic ? "ar" : "en";
-                    return File(await response.Content.ReadAsByteArrayAsync(token), "application/pdf", "parcel.pdf");
+                    if (inline == 1)
+                    {
+                        Response.Headers.ContentType = "application/pdf";
+                        Response.Headers.ContentDisposition = "inline; filename=\"parcel.pdf\"";
+                        return File(bytes, "application/pdf");
+                    }
+                    Response.Headers.ContentDisposition = "attachment; filename=\"parcel.pdf\"";
+                    return File(bytes, "application/pdf", "parcel.pdf");
                 }
                 catch (HttpRequestException) { return StatusCode(503); }
                 catch (TaskCanceledException) when (!token.IsCancellationRequested) { return StatusCode(503); }

@@ -53,6 +53,7 @@ type AssistantReplyPayload = {
   answerAr?: string;
   kpis?: AssistantKpi[];
   breakdown?: AssistantBreakdown[];
+  facts?: Record<string, string>;
   sources?: AssistantSource[];
   matches?: MatchCandidate[];
 };
@@ -104,6 +105,8 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
   const [question, setQuestion] = useState("");
   const [parcel, setParcel] = useState("");
   const [busy, setBusy] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [reportTurnId, setReportTurnId] = useState<string | null>(null);
   const threadEndRef = useRef<HTMLDivElement>(null);
 
   const inspectRole = primaryParcelRole(roles);
@@ -149,6 +152,54 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
   }
 
   const activeSession = sessions.find(s => s.id === activeId) ?? sessions[0];
+  const answeredTurns = (activeSession?.turns ?? []).filter(t => t.reply.status === "Answered");
+  const reportTurn = answeredTurns.find(t => t.id === reportTurnId) ?? answeredTurns[answeredTurns.length - 1] ?? null;
+
+  async function exportReportPdf(targetTurn?: ConversationTurn | null) {
+    const turn = targetTurn ?? reportTurn;
+    if (!turn || turn.reply.status !== "Answered") {
+      toast.info(locale === "ar" ? "أرسل سؤالاً أولاً لتصدير تقرير التحليل." : "Run a query first to export a structured PDF report.");
+      return;
+    }
+    setReportTurnId(turn.id);
+    const answerText = locale === "ar"
+      ? (turn.reply.answerAr ?? turn.reply.answerEn ?? "")
+      : (turn.reply.answerEn ?? turn.reply.answerAr ?? "");
+
+    setExportingPdf(true);
+    try {
+      const response = await sessionPost("assistant/export-pdf", {
+        title: turn.parcelHint ? `${turn.parcelHint} — ${turn.question}` : turn.question,
+        answer: answerText,
+        lang: locale,
+        provider: turn.reply.provider,
+        kpis: turn.reply.kpis,
+        breakdown: turn.reply.breakdown,
+        facts: turn.reply.facts,
+        sources: turn.reply.sources,
+      });
+      if (response.ok) {
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength > 0) {
+          const url = URL.createObjectURL(new Blob([buffer], { type: "application/pdf" }));
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `acud-report-${turn.parcelHint || "summary"}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+          toast.success(locale === "ar" ? "تم تصدير تقرير PDF المنظم." : "Structured PDF report downloaded.");
+          return;
+        }
+      }
+      window.print();
+    } catch {
+      window.print();
+    } finally {
+      setExportingPdf(false);
+    }
+  }
 
   async function askQuestion(text: string, parcelToken?: string, featureId?: string) {
     const trimmed = text.trim();
@@ -261,14 +312,17 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
             <span className="ai-db-pill">{locale === "ar" ? "متصل ببيانات GIS" : "Connected to GIS DB"}</span>
           </div>
           <div className="ui-actions">
-            <button type="button" className="ui-button secondary" onClick={() => window.print()}>
+            <button
+              type="button"
+              className="ui-button secondary"
+              disabled={!reportTurn || exportingPdf}
+              onClick={() => void exportReportPdf(reportTurn)}
+            >
               <Icon name="printer" size={16} />
-              {locale === "ar" ? "طباعة التقرير" : "Export Summary"}
+              {exportingPdf
+                ? (locale === "ar" ? "جارٍ إعداد التقرير…" : "Preparing PDF…")
+                : (locale === "ar" ? "تصدير التقرير PDF" : "Export Report PDF")}
             </button>
-            <Link href={rolePath(inspectRole)} className="ui-button secondary">
-              <Icon name="basemap" size={16} />
-              {locale === "ar" ? "فتح الخريطة" : "View on GIS Map"}
-            </Link>
           </div>
         </header>
 
@@ -370,6 +424,22 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                           </div>
                         )}
 
+                        {r.facts && Object.keys(r.facts).length > 0 && (
+                          <div className="ai-facts-box">
+                            <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBlockEnd: "6px" }}>
+                              {locale === "ar" ? "بيانات القطعة الموثقة" : "Verified Parcel Attributes"}
+                            </div>
+                            <dl className="ai-facts-grid">
+                              {Object.entries(r.facts).map(([k, v]) => (
+                                <div key={k}>
+                                  <dt dir="ltr">{k}</dt>
+                                  <dd dir="auto">{v}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          </div>
+                        )}
+
                         {r.sources && r.sources.length > 0 && (
                           <div>
                             <div style={{ fontSize: "0.76rem", color: "var(--muted)", marginBlockEnd: "6px" }}>
@@ -390,6 +460,18 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                             </div>
                           </div>
                         )}
+
+                        <div style={{ display: "flex", justifyContent: "flex-end", marginBlockStart: "4px" }}>
+                          <button
+                            type="button"
+                            className="ui-button secondary"
+                            disabled={exportingPdf}
+                            onClick={() => void exportReportPdf(turn)}
+                          >
+                            <Icon name="download" size={14} />
+                            {locale === "ar" ? "تصدير هذا التقرير PDF" : "Export This Report PDF"}
+                          </button>
+                        </div>
                       </>
                     )}
                   </div>
@@ -424,6 +506,104 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
           </button>
         </form>
       </section>
+
+      {reportTurn && reportTurn.reply.status === "Answered" && (
+        <section id="assistant-report-sheet" aria-label={locale === "ar" ? "تقرير المساعد الذكي للطباعة" : "Printable Executive Report"}>
+          <header className="report-sheet-head">
+            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+              <img src="/acud-logo-light.png" alt="ACUD" width={140} height={60} style={{ height: "44px", width: "auto" }} />
+              <div>
+                <p className="report-sheet-kicker">
+                  {locale === "ar" ? "التقرير التنفيذي لبيانات الأراضي — ACUD" : "ACUD Executive GIS Report"}
+                </p>
+                <h2>{reportTurn.parcelHint ? `${reportTurn.parcelHint} — ${reportTurn.question}` : reportTurn.question}</h2>
+              </div>
+            </div>
+            <div className="report-sheet-date" dir="ltr">
+              {new Date().toISOString().slice(0, 16).replace("T", " ")} UTC
+              {reportTurn.reply.provider ? ` · ${reportTurn.reply.provider}` : ""}
+            </div>
+          </header>
+
+          <p className="report-sheet-summary">
+            {renderFormattedText(
+              locale === "ar"
+                ? (reportTurn.reply.answerAr ?? reportTurn.reply.answerEn ?? "")
+                : (reportTurn.reply.answerEn ?? reportTurn.reply.answerAr ?? ""),
+            )}
+          </p>
+
+          {reportTurn.reply.kpis && reportTurn.reply.kpis.length > 0 && (
+            <div className="report-sheet-kpis">
+              {reportTurn.reply.kpis.map(kpi => (
+                <div key={kpi.key} className="report-sheet-kpi">
+                  <span>{locale === "ar" ? kpi.labelAr : kpi.labelEn}</span>
+                  <strong dir="ltr">{kpi.value}</strong>
+                  <span>{locale === "ar" ? kpi.subtextAr : kpi.subtextEn}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {reportTurn.reply.facts && Object.keys(reportTurn.reply.facts).length > 0 && (
+            <div className="report-sheet-block">
+              <h3>{locale === "ar" ? "بيانات وخصائص القطعة" : "Parcel Attributes & Facts"}</h3>
+              <table>
+                <tbody>
+                  {Object.entries(reportTurn.reply.facts).map(([k, v]) => (
+                    <tr key={k}>
+                      <th dir="ltr">{k}</th>
+                      <td dir="auto">{v}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {reportTurn.reply.breakdown && reportTurn.reply.breakdown.length > 0 && (
+            <div className="report-sheet-block">
+              <h3>{locale === "ar" ? "التوزيع التفصيلي" : "Breakdown Summary"}</h3>
+              <table>
+                <tbody>
+                  {reportTurn.reply.breakdown.map((b, idx) => (
+                    <tr key={idx}>
+                      <th>{locale === "ar" ? b.labelAr : b.labelEn}</th>
+                      <td dir="ltr">{b.percent}% ({locale === "ar" ? b.detailAr : b.detailEn})</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {reportTurn.reply.sources && reportTurn.reply.sources.length > 0 && (
+            <div className="report-sheet-block">
+              <h3>{locale === "ar" ? "القطع المرجعية" : "Referenced Parcels"}</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th>{locale === "ar" ? "كود القطعة" : "Parcel"}</th>
+                    <th>{locale === "ar" ? "الحي" : "District"}</th>
+                    <th>{locale === "ar" ? "المساحة (م²)" : "Area (m²)"}</th>
+                    <th>{locale === "ar" ? "الإصدار" : "Version"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reportTurn.reply.sources.map(src => (
+                    <tr key={src.featureId}>
+                      <td dir="ltr">{src.title}</td>
+                      <td>{src.district ?? "—"}</td>
+                      <td dir="ltr">{Math.round(src.areaSqM).toLocaleString(locale)} m²</td>
+                      <td dir="ltr">v{src.featureVersion}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

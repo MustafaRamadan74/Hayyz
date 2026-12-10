@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import { usePreferences } from "../preferences";
 import { officeCopy } from "./copy";
@@ -14,15 +15,41 @@ export function OfficeDialog({ title, locked, onClose, children }: {
   const labels = officeCopy(locale);
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (dialog.current && !dialog.current.open) dialog.current.showModal(); }, []);
-  return (
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (mounted && dialog.current && !dialog.current.open) {
+      dialog.current.showModal();
+    }
+  }, [mounted]);
+
+  if (!mounted) return null;
+
+  return createPortal(
     <dialog
       className="office-dialog"
       aria-labelledby={id}
       ref={dialog}
-      onClose={onClose}
-      onCancel={event => { if (locked) event.preventDefault(); }}
-      onClick={event => { if (event.target === event.currentTarget && !locked) dialog.current?.close(); }}
+      onClose={event => {
+        event.stopPropagation();
+        onClose();
+      }}
+      onCancel={event => {
+        event.stopPropagation();
+        if (locked) {
+          event.preventDefault();
+          return;
+        }
+        onClose();
+      }}
+      onClick={event => {
+        event.stopPropagation();
+        if (event.target === event.currentTarget && !locked) dialog.current?.close();
+      }}
     >
       <div className="dialog-surface" onClick={event => event.stopPropagation()}>
         <header className="drawer-heading">
@@ -32,14 +59,127 @@ export function OfficeDialog({ title, locked, onClose, children }: {
             className="icon-button"
             aria-label={labels.close}
             disabled={locked}
-            onClick={() => dialog.current?.close()}
+            onClick={event => {
+              event.stopPropagation();
+              dialog.current?.close();
+            }}
           >
             <Icon name="close" />
           </button>
         </header>
         {children}
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
+  );
+}
+
+function PdfPreviewFrame({ title, source, download, name }: {
+  title: string; source: string; download: string; name?: string;
+}) {
+  const { locale } = usePreferences();
+  const labels = officeCopy(locale);
+  const ar = locale === "ar";
+  const [isMobile, setIsMobile] = useState(false);
+  const [rendering, setRendering] = useState(false);
+  const [pageCount, setPageCount] = useState(0);
+  const canvasWrap = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const check = () => setIsMobile(window.matchMedia("(max-width: 780px), (pointer: coarse)").matches);
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile || !source || !canvasWrap.current) return;
+    let cancelled = false;
+    const container = canvasWrap.current;
+    container.innerHTML = "";
+    setRendering(true);
+    setPageCount(0);
+
+    (async () => {
+      try {
+        const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+        const loadingTask = pdfjs.getDocument({ url: source });
+        const pdf = await loadingTask.promise;
+        if (cancelled) return;
+        setPageCount(pdf.numPages);
+        const maxPages = Math.min(pdf.numPages, 8);
+        const targetWidth = Math.max(container.clientWidth - 16, 260);
+        for (let p = 1; p <= maxPages; p++) {
+          const page = await pdf.getPage(p);
+          if (cancelled) return;
+          const baseViewport = page.getViewport({ scale: 1 });
+          const scale = Math.min(2, (targetWidth / baseViewport.width) * (window.devicePixelRatio || 1));
+          const viewport = page.getViewport({ scale });
+          const canvas = document.createElement("canvas");
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          canvas.style.width = "100%";
+          canvas.style.height = "auto";
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+            if (!cancelled) container.appendChild(canvas);
+          }
+        }
+      } catch {
+        // Fallback smoothly to mobile Open/Download buttons without showing any error banner.
+      } finally {
+        if (!cancelled) setRendering(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isMobile, source]);
+
+  if (!isMobile) {
+    return <iframe title={title} src={source} />;
+  }
+
+  return (
+    <div className="office-preview-mobile-pdf">
+      <div className="office-preview-mobile-actions">
+        <button
+          type="button"
+          className="ui-button primary"
+          onClick={event => {
+            event.stopPropagation();
+            window.open(source, "_blank", "noopener,noreferrer");
+          }}
+        >
+          <Icon name="file" size={16} />
+          {labels.pdf}
+        </button>
+        <a
+          href={download}
+          download={name || "document.pdf"}
+          className="ui-button secondary"
+          onClick={event => event.stopPropagation()}
+        >
+          <Icon name="download" size={16} />
+          {labels.downloadPdf}
+        </a>
+      </div>
+      {rendering && (
+        <p className="office-note" role="status" style={{ paddingBlock: 2 }}>
+          {labels.rendering}
+        </p>
+      )}
+      <div
+        ref={canvasWrap}
+        className="office-pdf-canvas-list"
+        style={{ display: pageCount > 0 || rendering ? "grid" : "none" }}
+        aria-label={ar ? "معاينة صفحات PDF" : "PDF page preview"}
+      />
+    </div>
   );
 }
 
@@ -186,7 +326,9 @@ export function FilePreview({ title, source, type, download, inspectPath, name, 
           </div>
         ) : type.startsWith("image/") ? (
           <img src={source} alt={title} />
-        ) : type === "application/pdf" || type.startsWith("text/") ? (
+        ) : type === "application/pdf" ? (
+          <PdfPreviewFrame title={title} source={source} download={download} name={name} />
+        ) : type.startsWith("text/") ? (
           <iframe title={title} src={source} />
         ) : (
           <div className="viewer-card">

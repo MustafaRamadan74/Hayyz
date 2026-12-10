@@ -146,7 +146,32 @@ function MessagesQuickButton() {
     <Link href="/workspace/messages" className="icon-button" aria-label={copy.messages} title={copy.messages}>
       <Icon name="messages" size={18} />
       {unreadMessages > 0 && (
-        <span className="badge-dot">{unreadMessages > 99 ? "99+" : unreadMessages}</span>
+        <span className="badge-dot" aria-label={`${unreadMessages} unread`}>
+          {unreadMessages > 99 ? "99+" : unreadMessages}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+function PendingReviewsQuickButton() {
+  const { locale, copy } = usePreferences();
+  const { pendingReviewCount } = useLiveNotifications();
+  const label = locale === "ar"
+    ? `${copy.reviewQueue} (${pendingReviewCount})`
+    : `${copy.reviewQueue} (${pendingReviewCount})`;
+  return (
+    <Link
+      href="/workspace/review"
+      className="icon-button review-pending-badge"
+      aria-label={label}
+      title={label}
+    >
+      <Icon name="review" size={18} />
+      {pendingReviewCount > 0 && (
+        <span className="badge-dot badge-amber" aria-label={`${pendingReviewCount} pending`}>
+          {pendingReviewCount > 99 ? "99+" : pendingReviewCount}
+        </span>
       )}
     </Link>
   );
@@ -174,6 +199,8 @@ function ShellInner({ profile, roles, children }: {
   const role = roles.find(item => pathname === rolePath(item));
   const imports = importCopy(locale).archiveScope;
   const removals = locale === "ar" ? "الأرشيف وطلبات الحذف" : "Archive & removals";
+  const layoutsLabel = locale === "ar" ? "لوحات الخرائط" : "Map layouts";
+  const canLayouts = profile.grants.some(g => g.action === "ManageLayout" || g.action === "PublishLayout");
   const title = role
     ? copy[role]
     : pathname === "/workspace/dashboard"
@@ -184,9 +211,11 @@ function ShellInner({ profile, roles, children }: {
           ? copy.account
           : pathname === "/workspace/imports"
             ? imports
-            : pathname === "/workspace/removals"
-              ? removals
-              : copy.messages;
+            : pathname === "/workspace/layouts" || pathname === "/workspace/tools"
+              ? layoutsLabel
+              : pathname === "/workspace/removals"
+                ? removals
+                : copy.messages;
 
   async function signOut() {
     if (!window.dispatchEvent(new Event("acud:leave-workspace", { cancelable: true }))) return;
@@ -239,7 +268,7 @@ function ShellInner({ profile, roles, children }: {
           <span className="nav-label">{copy[item]}</span>
         </Link>
       ))}
-      {(roles.includes("editor") || roles.includes("review")) && (
+      {roles.includes("editor") && (
         <Link
           href="/workspace/imports"
           aria-current={pathname === "/workspace/imports" ? "page" : undefined}
@@ -249,6 +278,18 @@ function ShellInner({ profile, roles, children }: {
         >
           <Icon name="upload" size={19} />
           <span className="nav-label">{imports}</span>
+        </Link>
+      )}
+      {canLayouts && (
+        <Link
+          href="/workspace/layouts"
+          aria-current={pathname === "/workspace/layouts" || pathname === "/workspace/tools" ? "page" : undefined}
+          aria-label={layoutsLabel}
+          title={layoutsLabel}
+          onClick={closeMobile(mobile)}
+        >
+          <Icon name="layers" size={19} />
+          <span className="nav-label">{layoutsLabel}</span>
         </Link>
       )}
       {roles.includes("admin") && (
@@ -326,10 +367,11 @@ function ShellInner({ profile, roles, children }: {
           <span className="workbar-location">{title}</span>
         </div>
 
-        {roles.some(r => r !== "admin") ? <GlobalSearch roles={roles} /> : <div aria-hidden="true" />}
+        {roles.some(r => r !== "admin") && pathname !== "/workspace/assistant" ? <GlobalSearch roles={roles} /> : <div aria-hidden="true" />}
 
         <div className="workbar-end">
           <NotificationBell roles={roles} />
+          {roles.includes("review") && <PendingReviewsQuickButton />}
           <MessagesQuickButton />
           <PreferenceControls />
           <Link className="account-link" href="/account" title={copy.account} aria-label={copy.account}>
@@ -399,7 +441,7 @@ export function WorkspaceShell({ profile, roles, children }: {
   profile: Profile; roles: WorkspaceRole[]; children: ReactNode;
 }) {
   return (
-    <LiveNotificationsProvider actorId={profile.id}>
+    <LiveNotificationsProvider actorId={profile.id} hasReviewRole={roles.includes("review")}>
       <ShellInner profile={profile} roles={roles}>{children}</ShellInner>
     </LiveNotificationsProvider>
   );

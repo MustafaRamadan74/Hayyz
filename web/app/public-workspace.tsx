@@ -35,6 +35,42 @@ export function SignInFrame({ notice }: {
   );
 }
 
+export function NotFoundView({ signedIn }: { signedIn: boolean }) {
+  const { locale, theme } = usePreferences();
+  const ar = locale === "ar";
+  const href = signedIn ? "/workspace" : "/sign-in";
+  const cta = signedIn
+    ? (ar ? "العودة للرئيسية" : "Back to Home")
+    : (ar ? "الانتقال لتسجيل الدخول" : "Go to Sign In");
+
+  return (
+    <div className="public-shell">
+      <PublicHeader signIn={!signedIn} />
+      <main className="auth-solo-stage">
+        <section className="auth-card not-found-card" aria-labelledby="not-found-title">
+          <img
+            className="auth-official-logo"
+            src={theme === "dark" ? "/acud-logo-dark.png" : "/acud-logo-light.png"}
+            alt="ACUD"
+            width={400}
+            height={173}
+          />
+          <p className="not-found-code" dir="ltr">404</p>
+          <h1 id="not-found-title">{ar ? "الصفحة غير موجودة" : "Page Not Found"}</h1>
+          <p className="auth-card-subtitle">
+            {ar
+              ? "تعذّر العثور على الصفحة المطلوبة أو تم نقل مسارها."
+              : "The page you requested could not be found or its route has moved."}
+          </p>
+          <Link href={href} className="ui-button primary">
+            {cta}
+          </Link>
+        </section>
+      </main>
+    </div>
+  );
+}
+
 export function PublicReference({ reference, apiOrigin }: { reference: ReferenceGeometry | null; apiOrigin: string }) {
   const { copy, locale } = usePreferences();
   return (

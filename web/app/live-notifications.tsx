@@ -38,10 +38,13 @@ type ActivityPush = {
   featureId?: string | null;
 };
 
+type ReviewCount = { count: number };
+
 type NotificationsContextValue = {
   notifications: NotificationEntry[];
   unreadNotifications: number;
   unreadMessages: number;
+  pendingReviewCount: number;
   markRead: (entry: NotificationEntry) => Promise<void>;
   markAllRead: () => Promise<void>;
   refreshAll: () => void;
@@ -56,6 +59,7 @@ export function useLiveNotifications() {
       notifications: [] as NotificationEntry[],
       unreadNotifications: 0,
       unreadMessages: 0,
+      pendingReviewCount: 0,
       markRead: async () => {},
       markAllRead: async () => {},
       refreshAll: () => {},
@@ -64,12 +68,21 @@ export function useLiveNotifications() {
   return ctx;
 }
 
-export function LiveNotificationsProvider({ children, actorId }: { children: ReactNode; actorId: string }) {
+export function LiveNotificationsProvider({
+  children,
+  actorId,
+  hasReviewRole = false,
+}: {
+  children: ReactNode;
+  actorId: string;
+  hasReviewRole?: boolean;
+}) {
   const { locale } = usePreferences();
   const [notifications, setNotifications] = useState<NotificationEntry[]>([]);
   const [unreadThreads, setUnreadThreads] = useState<ThreadUnread[]>([]);
   const [dismissedThreads, setDismissedThreads] = useState<Set<string>>(() => new Set());
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [tick, setTick] = useState(0);
   const lastUnreadRef = useRef<number | null>(null);
   const localeRef = useRef(locale);
@@ -77,41 +90,69 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
 
   const refreshAll = useCallback(() => setTick(n => n + 1), []);
 
-  useEffect(() => {
-    const handler = () => setTick(n => n + 1);
-    window.addEventListener("acud:chat-updated", handler);
-    window.addEventListener("acud:work-updated", handler);
-    return () => {
-      window.removeEventListener("acud:chat-updated", handler);
-      window.removeEventListener("acud:work-updated", handler);
-    };
+  const syncChatInbox = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const rows = await readOffice<ThreadUnread[]>("chat/inbox", signal);
+      if (signal?.aborted) return;
+      const activeUnread = rows.filter(r => Number(r.unread || 0) > 0);
+      setUnreadThreads(activeUnread);
+      const total = activeUnread.reduce((sum, item) => sum + Number(item.unread || 0), 0);
+      if (lastUnreadRef.current !== null && total > lastUnreadRef.current && !location.pathname.startsWith("/workspace/messages")) {
+        const sender = activeUnread[0]?.userName;
+        toast.info(
+          localeRef.current === "ar"
+            ? `رسالة جديدة غير مقروءة${sender ? ` من ${sender}` : ""}`
+            : `New unread message${sender ? ` from ${sender}` : ""}`,
+        );
+      }
+      lastUnreadRef.current = total;
+      setUnreadMessages(total);
+    } catch { /* ignore transient polling failures */ }
   }, []);
+
+  const syncNotifications = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const rows = await readOffice<NotificationEntry[]>("work/notifications", signal);
+      if (!signal?.aborted) setNotifications(rows);
+    } catch { /* ignore */ }
+  }, []);
+
+  const syncPendingReviews = useCallback(async (signal?: AbortSignal) => {
+    if (!hasReviewRole) return;
+    try {
+      const data = await readOffice<ReviewCount>("review/requests/pending-count", signal);
+      if (!signal?.aborted && typeof data?.count === "number") {
+        setPendingReviewCount(data.count);
+      }
+    } catch { /* ignore */ }
+  }, [hasReviewRole]);
+
+  useEffect(() => {
+    const onChat = () => {
+      void syncChatInbox();
+      void syncNotifications();
+      setTick(n => n + 1);
+    };
+    const onWork = () => {
+      void syncNotifications();
+      void syncPendingReviews();
+      setTick(n => n + 1);
+    };
+    window.addEventListener("acud:chat-updated", onChat);
+    window.addEventListener("acud:work-updated", onWork);
+    return () => {
+      window.removeEventListener("acud:chat-updated", onChat);
+      window.removeEventListener("acud:work-updated", onWork);
+    };
+  }, [syncChatInbox, syncNotifications, syncPendingReviews]);
 
   useEffect(() => {
     const abort = new AbortController();
-    void readOffice<NotificationEntry[]>("work/notifications", abort.signal)
-      .then(rows => { if (!abort.signal.aborted) setNotifications(rows); })
-      .catch(() => {});
-    void readOffice<ThreadUnread[]>("chat/inbox", abort.signal)
-      .then(rows => {
-        if (abort.signal.aborted) return;
-        const activeUnread = rows.filter(r => (r.unread || 0) > 0);
-        setUnreadThreads(activeUnread);
-        const total = activeUnread.reduce((sum, item) => sum + (item.unread || 0), 0);
-        if (lastUnreadRef.current !== null && total > lastUnreadRef.current && !location.pathname.startsWith("/workspace/messages")) {
-          const sender = activeUnread[0]?.userName;
-          toast.info(
-            localeRef.current === "ar"
-              ? `رسالة جديدة غير مقروءة${sender ? ` من ${sender}` : ""}`
-              : `New unread message${sender ? ` from ${sender}` : ""}`,
-          );
-        }
-        lastUnreadRef.current = total;
-        setUnreadMessages(total);
-      })
-      .catch(() => {});
+    void syncNotifications(abort.signal);
+    void syncChatInbox(abort.signal);
+    void syncPendingReviews(abort.signal);
     return () => abort.abort();
-  }, [tick, actorId]);
+  }, [tick, actorId, syncNotifications, syncChatInbox, syncPendingReviews]);
 
   useEffect(() => {
     let closed = false;
@@ -173,7 +214,10 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
             .withAutomaticReconnect()
             .build();
           chatHub.on("Changed", () => {
-            if (!closed) setTick(n => n + 1);
+            if (closed) return;
+            void syncChatInbox();
+            void syncNotifications();
+            setTick(n => n + 1);
           });
           await chatHub.start().catch(() => {});
         }
@@ -194,7 +238,7 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
         setTick(n => n + 1);
         void connectHubs();
       }
-    }, 25000);
+    }, 15000);
 
     return () => {
       closed = true;
@@ -203,7 +247,7 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
       void workHub?.stop();
       void chatHub?.stop();
     };
-  }, [actorId]);
+  }, [actorId, syncChatInbox, syncNotifications]);
 
   const markRead = useCallback(async (entry: NotificationEntry) => {
     if (entry.readAt) return;
@@ -257,7 +301,15 @@ export function LiveNotificationsProvider({ children, actorId }: { children: Rea
 
   return (
     <NotificationsContext.Provider
-      value={{ notifications: mergedNotifications, unreadNotifications, unreadMessages, markRead, markAllRead, refreshAll }}
+      value={{
+        notifications: mergedNotifications,
+        unreadNotifications,
+        unreadMessages,
+        pendingReviewCount,
+        markRead,
+        markAllRead,
+        refreshAll,
+      }}
     >
       {children}
     </NotificationsContext.Provider>

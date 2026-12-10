@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { sessionPost } from "./lib/session-client";
 import type { Profile } from "./lib/workspace";
 import { useOfficeRead } from "./office/data";
+import type { SearchPage } from "./office/types";
 import { usePreferences } from "./preferences";
 
 type Match = { featureId: string; label: string; district: string | null; layerId: string };
@@ -51,6 +52,8 @@ export default function ParcelTools({ profile }: { profile: Profile }) {
   const canExport = profile.grants.some(grant => grant.action === "Export");
   const feature = answer?.sources?.[0];
   const search = useOfficeRead<Pick<Layout, "layoutId" | "title" | "version">[]>("layouts");
+  const parcelDirectory = useOfficeRead<SearchPage>("features?page=1&pageSize=30");
+  const [selectedFeatureId, setSelectedFeatureId] = useState("");
 
   async function ask(selected?: string) {
     setPending(true);
@@ -154,8 +157,21 @@ export default function ParcelTools({ profile }: { profile: Profile }) {
       </form>
       {layouts.length > 0 && (!layout || layout.ownerId === profile.id) && <form className="ui-form" onSubmit={save}>
         {!layout && <>
-          <label>{ar ? "معرّف القطعة" : "Feature ID"} <input name="featureId" key={feature?.featureId}
-            defaultValue={feature?.featureId} required /></label>
+          <label>{ar ? "القطعة المرجعية للوحة" : "Target parcel for layout"}
+            <select
+              name="featureId"
+              value={selectedFeatureId || feature?.featureId || parcelDirectory.data?.items[0]?.featureId || ""}
+              onChange={e => setSelectedFeatureId(e.target.value)}
+              required
+            >
+              {feature && <option value={feature.featureId}>{feature.title}</option>}
+              {parcelDirectory.data?.items.map(p => (
+                <option key={p.featureId} value={p.featureId}>
+                  {p.label}{p.district ? ` — ${p.district}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>{ar ? "النطاق" : "Scope"} <select name="scope" required>
             {layouts.filter((value,index)=>layouts.findIndex(other=>other.scopeId===value.scopeId)===index)
               .map(grant=><option key={grant.scopeId} value={grant.scopeId}>{grant.scopeCode}</option>)}

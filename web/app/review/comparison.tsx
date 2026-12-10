@@ -15,9 +15,9 @@ function squareMetres(hex: string | null | undefined) {
   return geometry && "getArea" in geometry && typeof geometry.getArea === "function" ? Number(geometry.getArea()) : null;
 }
 
-export default function ReviewComparison({ request, evidence, selected, current, focus }: {
+export default function ReviewComparison({ request, evidence, selected, current, focus, defaultExpanded }: {
   request: ReviewRecord; evidence: ReviewEvidence | undefined; selected: string | null;
-  current: boolean; focus?: (id: string) => void;
+  current: boolean; focus?: (id: string) => void; defaultExpanded?: boolean;
 }) {
   const { locale, copy } = usePreferences();
   const labels = reviewCopy(locale);
@@ -53,7 +53,7 @@ export default function ReviewComparison({ request, evidence, selected, current,
       const fields = [...changed].filter(key => !managedFields.has(key));
       const geometrySummary = item.operation === "archive" ? request.status === "approved" ? labels.archived : labels.archiveProposed
         : item.operation === "create" ? labels.newBoundary : item.geometryChanged ? labels.changed : labels.same;
-      return <details key={item.itemId} className="review-item" open={request.items.length <= 4 || item.itemId === selected}>
+      return <details key={item.itemId} className="review-item" open={Boolean(defaultExpanded) || request.items.length <= 4 || item.itemId === selected}>
         <summary><strong><OfficeValue value={itemLabel(item)} /></strong><span>{labels[item.operation]}</span>{version(item)}</summary>
         <div className="review-item-top">
           <p>{geometrySummary}{current && item.current?.archived && geometrySummary !== labels.archived ? " · " + labels.archived : ""}</p>

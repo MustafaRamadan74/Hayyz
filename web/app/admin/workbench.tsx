@@ -19,11 +19,11 @@ import "./admin.css";
 const roleOptions = Object.values(workspaceRoles);
 const roleActions: Record<string, readonly string[]> = {
   [workspaceRoles.office]: ["View", "Export", "UploadDocument", "ReadSource", "UseAssistant"],
-  [workspaceRoles.editor]: ["View", "Export", "ProposeEdit", "ReadSource", "ClaimTask", "UseAssistant", "ManageLayout"],
+  [workspaceRoles.editor]: ["View", "Export", "UploadDocument", "ProposeEdit", "ReadSource", "ClaimTask", "UseAssistant", "ManageLayout"],
   [workspaceRoles.review]: ["View", "Review", "PublishLayer", "ReadSource", "UseAssistant", "ManageLayout", "PublishLayout"],
   [workspaceRoles.admin]: ["View", "ManageUsers", "DecideRemoval"],
   [workspaceRoles.planning]: ["View", "UploadPlanningSource", "ReadSource", "UseAssistant", "ManageLayout"],
-  [workspaceRoles.board]: ["View", "Export", "ReadSource", "UseAssistant"],
+  [workspaceRoles.board]: ["View", "Export", "ReadSource", "UseAssistant", "ManageLayout", "PublishLayout"],
 };
 const actions = ["View", "Export", "UploadDocument", "ProposeEdit", "Review", "PublishLayer", "ManageUsers",
   "UploadPlanningSource", "ReadSource", "ClaimTask", "DecideRemoval", "UseAssistant", "ManageLayout", "PublishLayout"] as const;

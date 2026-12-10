@@ -11,6 +11,7 @@ import ImportWorkbench from "../../imports/workbench";
 import RemovalQueue from "../../removal-queue";
 import StorageWorkbench from "../../storage-workbench";
 import DocumentRemovals from "../../document-removals";
+import ParcelTools from "../../parcel-tools";
 import { UUID } from "../../review/model";
 import type { Layer, LayerExtent, WorkspaceMapCatalog } from "../../office/types";
 
@@ -31,8 +32,16 @@ export default async function RoleWorkspace({ params, searchParams }: {
   searchParams: Promise<{ draft?: string | string[]; request?: string | string[]; job?: string | string[]; ticket?: string | string[]; feature?: string | string[] }>;
 }) {
   const { role: requested } = await params;
-  if (requested === "tools" || requested === "work") {
+  if (requested === "work") {
     redirect("/workspace");
+  }
+  if (requested === "layouts" || requested === "tools") {
+    const { roles, profile } = await requireWorkspace();
+    const canLayout = profile.grants.some(grant => grant.action === "ManageLayout" || grant.action === "PublishLayout");
+    if (!canLayout) redirect("/workspace");
+    return <WorkspaceShell roles={roles} profile={profile}>
+      <ParcelTools profile={profile} />
+    </WorkspaceShell>;
   }
   if (requested === "removals") {
     const { roles, profile } = await requireWorkspace();
@@ -49,7 +58,7 @@ export default async function RoleWorkspace({ params, searchParams }: {
   }
   if (requested === "imports") {
     const { roles, profile } = await requireWorkspace();
-    if (!roles.includes("editor") && !roles.includes("review")) redirect("/workspace");
+    if (!roles.includes("editor")) redirect(roles.includes("review") ? "/workspace/review" : "/workspace");
     const [layers, query] = await Promise.all([sessionRead<Layer[]>("layers"), searchParams]);
     return <WorkspaceShell roles={roles} profile={profile}>
       <ImportWorkbench profile={profile} layers={layers ?? []} initialJob={readId(query.job)} />
@@ -69,11 +78,9 @@ export default async function RoleWorkspace({ params, searchParams }: {
     return shell(<EditorWorkbench catalog={catalog} profile={profile} initialRequest={readId(query.draft)}
       ticketId={readId(query.ticket)} initialFeature={readId(query.feature)} sampleFeatures={samples?.items ?? []} initialShare={initialShare} />);
   }
-  if (role === "admin" || role === "office") {
+  if (role === "admin") {
     const emptyCatalog: WorkspaceMapCatalog = { layers: [], primaryLayer: null, extent: null, unavailable: false };
-    return shell(role === "admin"
-      ? <AdminWorkbench catalog={emptyCatalog} profile={profile} initialShare={initialShare} />
-      : <OfficeWorkbench role={role} catalog={emptyCatalog} profile={profile} initialShare={initialShare} initialFeature={readId(query.feature)} />);
+    return shell(<AdminWorkbench catalog={emptyCatalog} profile={profile} initialShare={initialShare} />);
   }
   const catalog = await readCatalog();
   return shell(<OfficeWorkbench role={role} catalog={catalog} profile={profile} initialShare={initialShare} initialFeature={readId(query.feature)} />);
