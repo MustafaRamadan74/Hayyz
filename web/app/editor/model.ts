@@ -14,7 +14,7 @@ export type Operation = typeof operations[number];
 export type Values = Record<string, unknown>;
 type Source = { featureId: string; baseVersion: number };
 export type Point = [number, number];
-export type SnapMode = "vertex" | "edge";
+export type SnapMode = "vertex" | "edge" | "intersection";
 export type SnapRules = Record<string, SnapMode | "off">;
 export type Snap = { referenceFeatureId: string; referenceVersion: number; mode: SnapMode; target: { x: number; y: number } };
 

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <EmbeddedResource Include="Assets\Fonts\*.woff2" />
     <PackageReference Include="AWSSDK.S3" Version="4.0.104.11" />
     <PackageReference Include="ExcelDataReader" Version="3.8.0" />
     <ProjectReference Include="../ACUD.Data/ACUD.Data.csproj" />

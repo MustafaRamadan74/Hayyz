@@ -81,9 +81,14 @@ public sealed class OfficialIntake(ACUDDbContext database, DocumentStore documen
                     throw new IntakeRevisionConflictException();
             }
             else
+            {
+                var ext = Path.GetExtension(upload.OriginalFilename).ToLowerInvariant();
+                var isMaster = context.FeatureId is null && context.FeatureIds.Length == 0 && string.IsNullOrWhiteSpace(context.Area);
                 await database.Database.ExecuteSqlAsync($"""
-                    INSERT INTO docs.documents (document_id,context,title,created_by) VALUES ({target},'planning',{title},{actor})
+                    INSERT INTO docs.documents (document_id,context,title,created_by,file_extension,is_master)
+                    VALUES ({target},'planning',{title},{actor},{ext},{isMaster})
                     """, token);
+            }
             version = await documents.AppendAsync(target, actor, upload, token);
         }
 

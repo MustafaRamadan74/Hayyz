@@ -17,7 +17,7 @@ public sealed record DocumentRemovalRow(Guid RemovalId,Guid DocumentId,int? Vers
 [ApiController]
 [Route("api/v1/document-removals")]
 [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
-public sealed class DocumentRemovalController(ACUDDbContext database) : ControllerBase
+public sealed class DocumentRemovalController(ACUDDbContext database, WorkSignals signals) : ControllerBase
 {
     private Guid Actor => SessionAuthentication.UserId(User);
 
@@ -31,7 +31,12 @@ public sealed class DocumentRemovalController(ACUDDbContext database) : Controll
                 SELECT operations.request_document_removal({documentId},{input.VersionNo},{input.ExpectedVersion},
                     {Actor},{input.Reason.Trim()}) AS "Value"
                 """).SingleAsync(token);
-            return id is Guid requestId ? StatusCode(201,new { removalId=requestId }) : NotFound();
+            if (id is not Guid requestId) return NotFound();
+            await signals.NotifyActivityAsync(new(Actor, "document_removal_requested",
+                "Document removal request submitted for approval",
+                "تم تقديم طلب إزالة مستند للمراجعة والاعتماد",
+                "/workspace/removals", "cp_parcel", null, null, null, nameof(AccessAction.DecideRemoval)));
+            return StatusCode(201, new { removalId = requestId });
         }
         catch (PostgresException error) when (error.SqlState==PostgresErrorCodes.SerializationFailure)
         {

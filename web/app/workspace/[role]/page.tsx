@@ -11,7 +11,7 @@ import ImportWorkbench from "../../imports/workbench";
 import RemovalQueue from "../../removal-queue";
 import StorageWorkbench from "../../storage-workbench";
 import DocumentRemovals from "../../document-removals";
-import ParcelTools from "../../parcel-tools";
+import PlanningSourcesWorkbench from "../../planning/sources-workbench";
 import { UUID } from "../../review/model";
 import type { Layer, LayerExtent, WorkspaceMapCatalog } from "../../office/types";
 
@@ -36,11 +36,15 @@ export default async function RoleWorkspace({ params, searchParams }: {
     redirect("/workspace");
   }
   if (requested === "layouts" || requested === "tools") {
+    redirect("/workspace/dashboard");
+  }
+  if (requested === "planning-files") {
     const { roles, profile } = await requireWorkspace();
-    const canLayout = profile.grants.some(grant => grant.action === "ManageLayout" || grant.action === "PublishLayout");
-    if (!canLayout) redirect("/workspace");
+    const allowed = roles.includes("planning")
+      || profile.grants.some(g => g.action === "UploadPlanningSource" || g.action === "ReadSource");
+    if (!allowed) redirect("/workspace/dashboard");
     return <WorkspaceShell roles={roles} profile={profile}>
-      <ParcelTools profile={profile} />
+      <PlanningSourcesWorkbench profile={profile} />
     </WorkspaceShell>;
   }
   if (requested === "removals") {
@@ -71,7 +75,7 @@ export default async function RoleWorkspace({ params, searchParams }: {
   const initialShare = Number.isFinite(saved) ? clampShare(saved) : workspaceShare(role);
   const shell = (child: React.ReactNode) => <WorkspaceShell roles={roles} profile={profile}>{child}</WorkspaceShell>;
 
-  if (role === "review") return shell(<ReviewWorkbench profile={profile} initialShare={initialShare} initialRequest={readId(query.request)} />);
+  if (role === "review") return shell(<ReviewWorkbench profile={profile} initialShare={initialShare} initialRequest={readId(query.request)} initialFeature={readId(query.feature)} />);
   if (role === "editor") {
     const [catalog, samples] = await Promise.all([readCatalog(), sessionRead<{ items: ParcelMapFeature[] }>(
       "layers/cp_parcel/features?bbox=685500,810700,687200,812000&limit=150")]);

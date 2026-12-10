@@ -121,9 +121,6 @@ export default function SheetWorkbench({ layers, profile, openDraft }: {
           <label>{labels.layer}<select value={layerId} onChange={event => setLayerId(event.target.value)}>
             {available.map(layer => <option key={layer.layerId} value={layer.layerId}>{layer.label}</option>)}
           </select></label>
-          <label>{labels.scope}<select value={scope?.scopeId ?? ""} onChange={event => setScopeId(event.target.value)}>
-            {scopes.map(item => <option key={item.scopeId} value={item.scopeId}>{item.scopeCode}</option>)}
-          </select></label>
         </div>
         <label>{labels.label}<input type="file" accept=".csv,.xlsx" required
           onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>

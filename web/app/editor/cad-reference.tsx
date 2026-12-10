@@ -17,6 +17,20 @@ import type { Point, SnapRules } from "./model";
 type Controls = [string, string, string, string];
 type Pick = { side: "cad" | "grid"; index: 0 | 2 };
 type StoredSource = { documentId: string; versionNo: number; originalFilename: string };
+type CadLibraryItem = {
+  documentId: string;
+  versionNo: number;
+  ticketId: string | null;
+  title: string;
+  originalFilename: string;
+  fileExtension: string;
+  sizeBytes: number;
+  uploadedAt: string;
+  uploadedBy: string;
+  isMaster: boolean;
+  isLinked: boolean;
+  linkedParcels: string[];
+};
 const blank: Controls = ["", "", "", ""];
 const noLayers: CadLayer[] = [];
 
@@ -25,13 +39,14 @@ function points(values: Controls): [Point, Point] | null {
   return [[Number(values[0]), Number(values[1])], [Number(values[2]), Number(values[3])]];
 }
 
-export default function CadReference({ owner, layer, scope, onOverlay, editing, ticketId, savedAlignment }: {
+export default function CadReference({ owner, layer, scope, onOverlay, editing, ticketId, featureId, savedAlignment }: {
   owner: string; layer: string; scope: string; onOverlay: (overlay: CadOverlay | undefined) => void; editing: boolean;
-  ticketId?: string; savedAlignment?: CadAlignment;
+  ticketId?: string; featureId?: string; savedAlignment?: CadAlignment;
 }) {
   const { locale } = usePreferences();
   const labels = cadCopy(locale);
   const snaps = editorCopy(locale);
+  const [sourceMode, setSourceMode] = useState<"database" | "device">("database");
   const [file, setFile] = useState<File>();
   const [document, setDocument] = useState<CadDrawing>();
   const [aligned, setAligned] = useState<CadLayer[]>();
@@ -51,6 +66,9 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
   const [busy, setBusy] = useState(false);
   const [savingDb, setSavingDb] = useState(false);
   const [loadedSource, setLoadedSource] = useState<StoredSource>();
+  const library = useOfficeRead<CadLibraryItem[]>(
+    "cad/references/library" + (featureId ? "?featureId=" + encodeURIComponent(featureId) : ""),
+  );
 
   async function saveToDatabase() {
     if (!scope || !layer || !layers.length) return;
@@ -123,10 +141,12 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
   }, [owner, document, layers, raw, visible, opacity, snap, fit, pick, loadedSource, alignment, onOverlay]);
 
   async function read(source: File | undefined, projected: boolean, version?: StoredSource, projection?: { epsg: string; units: string }) {
-    if (version && ticketId) {
+    if (version) {
       const query = projected ? "?" + new URLSearchParams({ sourceSrid: projection?.epsg ?? epsg, units: projection?.units ?? units }) : "";
-      const response = await sessionPost("tickets/" + ticketId + "/sources/" + version.documentId
-        + "/versions/" + version.versionNo + "/cad-preview" + query);
+      const path = ticketId
+        ? "tickets/" + ticketId + "/sources/" + version.documentId + "/versions/" + version.versionNo + "/cad-preview" + query
+        : "cad/references/" + version.documentId + "/" + version.versionNo + "/preview" + query;
+      const response = await sessionPost(path);
       if (response.ok) return response.json() as Promise<CadDrawing>;
       const problem = await response.json().catch(() => null);
       throw new Error(problem?.title ?? labels.uploadError);
@@ -186,13 +206,53 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
     }
   }
 
-  async function upload() {
-    if ((!file && !stored) || busy) return;
+  async function loadStoredDrawing(target: StoredSource) {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
-      const loaded = await read(file, false, stored);
-      setLoadedSource(stored);
+      const loaded = await read(undefined, false, target);
+      setLoadedSource(target);
+      setFile(undefined);
+      setDocument(loaded);
+      setEnabled(loaded.layers.map(item => item.name));
+      const inEgyptRedBelt = loaded.layers.some(layerItem =>
+        layerItem.paths.some(path =>
+          path.some(([x, y]) => Number.isFinite(x) && Number.isFinite(y)
+            && x >= 200000 && x <= 1000000 && y >= 2200000 && y <= 3600000)));
+      if (inEgyptRedBelt) {
+        setMethod("epsg");
+        setUnits(loaded.declaredUnits ?? "m");
+        setEpsg("22992");
+        setAligned(loaded.layers);
+        setFit(v => v + 1);
+      } else {
+        setAligned(undefined);
+        setUnits(loaded.declaredUnits ?? "");
+      }
+      setCad(blank);
+      setGrid(blank);
+      setRaw(false);
+      setVisible(true);
+      setPick(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : labels.uploadError);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function upload() {
+    if ((!file && !stored) || busy) return;
+    if (stored && !file) {
+      await loadStoredDrawing(stored);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const loaded = await read(file, false, undefined);
+      setLoadedSource(undefined);
       setDocument(loaded);
       setEnabled(loaded.layers.map(item => item.name));
       const inEgyptRedBelt = loaded.layers.some(layerItem =>
@@ -269,14 +329,110 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
   return <details className="editor-details cad-reference">
     <summary>{labels.cad}</summary>
     <fieldset disabled={!scope || busy || editing} className="editor-fieldset">
-      <div className="cad-actions">
-        {stored ? <span><bdi>{stored.originalFilename} · v{stored.versionNo}</bdi></span> : <label>{labels.file}<input type="file" accept=".dxf,.dwg" onChange={event => {
-          setFile(event.target.files?.[0]); setDocument(undefined); setAligned(undefined); setRaw(false); setPick(undefined); setError("");
-        }} /></label>}
-        <button className="ui-button secondary" type="button" disabled={!file && !stored} onClick={() => void upload()}>{labels.read}</button>
-        {savedSource && <button className="ui-button secondary" type="button" onClick={() => void openSaved()}>
-          {locale === "ar" ? "فتح المحاذاة المحفوظة" : "Open saved alignment"} <bdi>v{savedSource.versionNo}</bdi></button>}
-      </div>
+      {!stored && (
+        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBlockEnd: "6px" }}>
+          <button
+            type="button"
+            className={sourceMode === "database" ? "ui-button primary" : "ui-button secondary"}
+            aria-pressed={sourceMode === "database"}
+            style={{ minBlockSize: "32px", padding: "4px 10px", fontSize: ".8rem" }}
+            onClick={() => setSourceMode("database")}
+          >
+            {locale === "ar" ? "من قاعدة البيانات" : "From Database"}
+          </button>
+          <button
+            type="button"
+            className={sourceMode === "device" ? "ui-button primary" : "ui-button secondary"}
+            aria-pressed={sourceMode === "device"}
+            style={{ minBlockSize: "32px", padding: "4px 10px", fontSize: ".8rem" }}
+            onClick={() => setSourceMode("device")}
+          >
+            {locale === "ar" ? "من الجهاز" : "From Device"}
+          </button>
+        </div>
+      )}
+
+      {stored ? (
+        <div className="cad-actions">
+          <span><bdi>{stored.originalFilename} · v{stored.versionNo}</bdi></span>
+          <button className="ui-button secondary" type="button" onClick={() => void upload()}>{labels.read}</button>
+        </div>
+      ) : sourceMode === "database" ? (
+        <div style={{ display: "grid", gap: "6px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+            <span className="editor-note">
+              {locale === "ar" ? "ملفات CAD المرفوعة في النظام" : "CAD drawings available in system"}
+            </span>
+            <button
+              type="button"
+              className="ui-button secondary"
+              style={{ minBlockSize: "28px", padding: "3px 8px", fontSize: ".75rem" }}
+              onClick={() => library.retry()}
+            >
+              {locale === "ar" ? "تحديث" : "Refresh"}
+            </button>
+          </div>
+          {library.pending && !library.data && <p className="editor-note">{labels.reading}</p>}
+          {library.data && library.data.length === 0 && (
+            <p className="editor-note">
+              {locale === "ar" ? "لا توجد ملفات DWG/DXF في قاعدة البيانات." : "No DWG/DXF CAD files found in database."}
+            </p>
+          )}
+          {library.data && library.data.length > 0 && (
+            <ul className="editor-selection" style={{ maxBlockSize: "190px", overflowY: "auto" }}>
+              {library.data.map(item => {
+                const active = loadedSource?.documentId === item.documentId && loadedSource.versionNo === item.versionNo;
+                return (
+                  <li key={`${item.documentId}:${item.versionNo}`} style={{ display: "grid", gap: "4px", padding: "7px 8px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                      <strong dir="auto" style={{ fontSize: ".82rem" }}>{item.title || item.originalFilename}</strong>
+                      <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
+                        {item.isLinked && (
+                          <span className="record-state active-state" style={{ fontSize: ".7rem" }}>
+                            {locale === "ar" ? "مرتبط بهذه القطعة" : "Linked to this parcel"}
+                          </span>
+                        )}
+                        {!item.isLinked && item.isMaster && (
+                          <span className="record-state" style={{ fontSize: ".7rem" }}>
+                            {locale === "ar" ? "مخطط عام" : "Master"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                      <span className="editor-note" style={{ fontSize: ".74rem" }}>
+                        <bdi dir="ltr">{item.originalFilename}</bdi> · {(item.sizeBytes / 1024).toFixed(1)} KiB · {item.uploadedBy}
+                      </span>
+                      <button
+                        type="button"
+                        className={active ? "ui-button primary" : "ui-button secondary"}
+                        style={{ minBlockSize: "28px", padding: "3px 9px", fontSize: ".75rem" }}
+                        onClick={() => void loadStoredDrawing({
+                          documentId: item.documentId,
+                          versionNo: item.versionNo,
+                          originalFilename: item.originalFilename,
+                        })}
+                      >
+                        {active ? (locale === "ar" ? "محمّل" : "Loaded") : (locale === "ar" ? "تحميل" : "Load")}
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div className="cad-actions">
+          <label>{labels.file}<input type="file" accept=".dxf,.dwg" onChange={event => {
+            setFile(event.target.files?.[0]); setLoadedSource(undefined); setDocument(undefined); setAligned(undefined); setRaw(false); setPick(undefined); setError("");
+          }} /></label>
+          <button className="ui-button secondary" type="button" disabled={!file} onClick={() => void upload()}>{labels.read}</button>
+        </div>
+      )}
+
+      {savedSource && <div className="cad-actions"><button className="ui-button secondary" type="button" onClick={() => void openSaved()}>
+        {locale === "ar" ? "فتح المحاذاة المحفوظة" : "Open saved alignment"} <bdi>v{savedSource.versionNo}</bdi></button></div>}
       <p className="editor-note">{labels.formats}</p>
       {document && <>
         <div className="cad-status"><bdi dir="ltr" className="technical">{document.format}</bdi>
@@ -329,7 +485,7 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
             onChange={event => setOpacity(event.target.valueAsNumber)} /></label>
           <label>{labels.snap}<select value={snap} disabled={raw || !aligned || !visible}
             onChange={event => setSnap(event.target.value as SnapRules[string])}>
-            <option value="off">{snaps.from}</option><option value="vertex">{snaps.vertex}</option><option value="edge">{snaps.edge}</option>
+            <option value="off">{snaps.from}</option><option value="vertex">{snaps.vertex}</option><option value="edge">{snaps.edge}</option><option value="intersection">{snaps.intersection}</option>
           </select></label>
         </div>
       </>}

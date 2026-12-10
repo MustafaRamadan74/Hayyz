@@ -64,6 +64,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const [layerId, setLayerId] = useState(catalog.primaryLayer ?? "");
   const [scopeId, setScopeId] = useState("");
   const [operation, setOperation] = useState<Operation>("attributes");
+  const [selectMode, setSelectMode] = useState(true);
   const [fields, setFields] = useState<Fields>({});
   const [formDirty, setFormDirty] = useState(false);
   const [journal, setJournal] = useState(emptyHistory);
@@ -73,8 +74,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   const [drawing, setDrawing] = useState<SketchType | null>(null);
   const [cadOverlay, setCadOverlay] = useState<CadOverlay>();
   const [trace, setTrace] = useState<TraceMode | null>(null);
-  const [rules, setRules] = useState<SnapRules>({ cp_parcel: "edge" });
-  const [tolerance, setTolerance] = useState("0.001");
+  const [rules, setRules] = useState<SnapRules>({ cp_parcel: "intersection" });
+  const [tolerance, setTolerance] = useState("0.5");
   const [marker, setMarker] = useState<Point | null>(null);
   const [snap, setSnap] = useState<Snap | null>(null);
   const [busy, setBusy] = useState(false);
@@ -115,28 +116,13 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   }, [requests]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!formDirty && !drawing && !trace) return;
     const guard = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    const leave = (event: Event) => { if (!window.confirm(labels.discard)) event.preventDefault(); };
-    function onLink(event: MouseEvent) {
-      const link = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-      if (!link || link.download || link.target || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      const destination = new URL(link.href);
-      if (destination.origin === location.origin && destination.pathname !== location.pathname
-        && !window.confirm(labels.discard)) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    }
     window.addEventListener("beforeunload", guard);
-    window.addEventListener("acud:leave-workspace", leave);
-    document.addEventListener("click", onLink, true);
     return () => {
       window.removeEventListener("beforeunload", guard);
-      window.removeEventListener("acud:leave-workspace", leave);
-      document.removeEventListener("click", onLink, true);
     };
-  }, [dirty, labels.discard]);
+  }, [formDirty, drawing, trace]);
 
   function report(problem: unknown) {
     setError(problem instanceof Error ? (problem.message === editorCopy("en").invalid ? labels.invalid : problem.message)
@@ -296,18 +282,31 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   }
 
   function changeTool(next: Operation) {
-    if (formDirty && !window.confirm(labels.discard)) return;
     setOperation(next);
+    setSelectMode(false);
     setError("");
     setStatus("");
     clearInputs();
   }
 
   const clearSelection = useCallback(() => {
-    if (lockedSelection || formDirty) { setError(labels.sourceChanged); return; }
     setSelected(noSelection);
+    setJournal(emptyHistory);
+    setSaved(undefined);
+    setCorrection(undefined);
+    setFields({});
+    setFormDirty(false);
+    setDrawing(null);
+    setTrace(null);
+    setSnap(null);
+    setMarker(null);
+    setBox(false);
+    setSelectMode(true);
+    setOperation("attributes");
+    setRequestUrl();
     setError("");
-  }, [lockedSelection, formDirty, labels.sourceChanged]);
+    setStatus("");
+  }, []);
 
   const onSketch = useCallback((value: string) => {
     if (!drawing) return;
@@ -541,6 +540,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   function cancelMapEdit() {
     setDrawing(null);
     setTrace(null);
+    setSelectMode(true);
   }
 
   return <WorkspaceLayout role="editor" initialShare={initialShare}
@@ -549,27 +549,30 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       <StyleMap features={sampleFeatures} selected={sampleFeatures[0]?.featureId} sample />
     </div> : <EditMap catalog={catalog} selected={selected} layerId={layerId} scope={scope} preview={current?.preview}
       rules={rules} tolerance={activeSnap ? Number(tolerance) : 0} drawing={drawing}
-      box={box} operation={operation} canEdit={Boolean(canEdit && !busy && mapAvailable)} lockedSelection={lockedSelection || formDirty}
+      box={box} selectMode={selectMode} busy={busy} operation={operation} canEdit={Boolean(canEdit && !busy && mapAvailable)} lockedSelection={lockedSelection || formDirty}
       selectedCount={selected.length}
-      marker={marker} sketchWkt={formDirty ? liveSketch ?? "" : ""} onSelect={choose} onSketch={onSketch}
+      marker={marker} sketchWkt={(formDirty || operation === "split") ? (liveSketch ?? "") : ""} onSelect={choose} onSketch={onSketch}
       onCancel={cancelMapEdit}
       onClearSelection={clearSelection}
-      onBoxToggle={() => { setBox(v => !v); cancelMapEdit(); }}
+      onBoxToggle={() => { setBox(v => !v); setDrawing(null); setTrace(null); }}
       onStylePreview={() => { setStylePreview(true); cancelMapEdit(); }}
       onToolSelect={op => {
+        setSelectMode(false);
         if (op !== operation) changeTool(op);
         const isDrawOp = op === "draw" || op === "replace" || op === "multipart" || op === "holes";
         const isLineOp = op === "split" || op === "reshape" || op === "shared";
         if (!isDrawOp && !isLineOp) {
           pendingDrawTool.current = null;
-          cancelMapEdit();
+          setDrawing(null);
+          setTrace(null);
           return;
         }
         const needCount = op === "draw" ? 0 : op === "shared" ? 2 : 1;
         const okCount = op === "draw" || (op === "shared" ? selected.length === 2 : selected.length === needCount);
         if (!okCount) {
           pendingDrawTool.current = op;
-          cancelMapEdit();
+          setDrawing(null);
+          setTrace(null);
           toast.info(op === "shared" ? labels.selectMore : labels.selectOne);
           return;
         }
@@ -585,21 +588,13 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
         label: cadTool === "edge" ? cadLabels.traceEdge : cadLabels.traceRing,
         longEdge: trace === "long-edge",
         showLongEdge: cadTool === "edge",
-        onToggle: () => { setBox(false); setDrawing(null); setTrace(trace ? null : cadTool); },
+        onToggle: () => { setBox(false); setDrawing(null); setSelectMode(false); setTrace(trace ? null : cadTool); },
         onLongEdgeChange: checked => setTrace(checked ? "long-edge" : "edge"),
       } : null}
       cad={cad} trace={trace} onTrace={onTrace} />}
     panel={<div className="pane-inner editor-panel">
       <header className="editor-panel-header">
         <h2>{copy.parcels}</h2>
-        <div className="editor-panel-header-actions">
-          {selected.length > 0 && (
-            <button type="button" className="ui-button secondary" disabled={busy || lockedSelection || formDirty} onClick={clearSelection}>
-              {labels.clearSelection}
-            </button>
-          )}
-          <button type="button" className="ui-button secondary" disabled={busy} onClick={reset}>{labels.newDraft}</button>
-        </div>
       </header>
       <fieldset className="editor-fieldset" disabled={busy}>
         <FeatureSearch
@@ -649,11 +644,6 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
             onChange={event => setLayerId(event.target.value)}>
             {catalog.layers.map(item => <option key={item.layerId} value={item.layerId}>{item.label}</option>)}
           </select></label>
-          <label>{copy.scope}<select value={scope} disabled={Boolean(saved) || Boolean(current) || formDirty}
-            onChange={event => setScopeId(event.target.value)}>
-            {!grants.length && <option value="">{labels.none}</option>}
-            {grants.map(grant => <option key={grant.scopeId} value={grant.scopeId}>{grant.scopeCode}</option>)}
-          </select></label>
         </div>
         {selected.length ? <ul className="editor-selection" aria-label={labels.source}>
           {selected.map(item => <li key={item.featureId}>
@@ -672,15 +662,15 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
                 setRules(old => ({ ...old, [item.layerId]: event.target.value as SnapRules[string] })); setSnap(null);
               }}>
                 <option value="off">{labels.from}</option><option value="vertex">{labels.vertex}</option>
-                <option value="edge">{labels.edge}</option>
+                <option value="edge">{labels.edge}</option><option value="intersection">{labels.intersection}</option>
               </select>
             </label>)}
-            <label>{labels.tolerance}<input type="number" dir="ltr" step="any" min=".0001" max="100" value={tolerance}
+            <label>{labels.tolerance}<input type="number" dir="ltr" step="any" min="0.1" max="5" value={tolerance}
               onChange={event => { setTolerance(event.target.value); setSnap(null); }} /></label>
           </div>
         </details>
         <CadReference key={cadOwner + (sourceTicket ?? "")} owner={cadOwner} layer={layerId} scope={scope} onOverlay={setCadOverlay}
-          ticketId={sourceTicket} savedAlignment={savedAlignment}
+          ticketId={sourceTicket} featureId={selected[0]?.featureId} savedAlignment={savedAlignment}
           editing={Boolean(drawing || trace || stylePreview)} />
         <section className="editor-tool" aria-label={labels.editTools}>
           <h3>{labels[operation]}</h3>
@@ -783,11 +773,13 @@ function FeatureSearch({
   const [input, setInput] = useState("");
   const [search, setSearch] = useState({ query: "", page: 1 });
   const results = useOfficeRead<SearchPage>(
-    "features?" + new URLSearchParams({
-      ...(search.query ? { q: search.query } : {}),
-      page: String(search.page),
-      pageSize: "12",
-    }).toString(),
+    search.query
+      ? "features?" + new URLSearchParams({
+          q: search.query,
+          page: String(search.page),
+          pageSize: "12",
+        }).toString()
+      : null,
   );
   function find(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -807,14 +799,14 @@ function FeatureSearch({
         <button className="ui-button secondary" type="submit">{labels.searchButton}</button>
       </div>
     </form>
-    {results.data && (
+    {search.query && results.data && (
       <div className="search-results-heading" style={{ marginBlock: "10px 6px" }}>
-        <span>{search.query ? (locale === "ar" ? "نتائج البحث" : "Results") : (locale === "ar" ? "القطع المتاحة" : "Available parcels")}</span>
+        <span>{locale === "ar" ? "نتائج البحث" : "Results"}</span>
         <span className="technical"><bdi dir="ltr">{results.data.total}</bdi></span>
       </div>
     )}
-    {results.data && !results.data.total && <p className="editor-note">{labels.emptySearch}</p>}
-    {results.data && results.data.total > 0 && <>
+    {search.query && results.data && !results.data.total && <p className="editor-note">{labels.emptySearch}</p>}
+    {search.query && results.data && results.data.total > 0 && <>
       <ul className="editor-results">
         {results.data.items.map(item => (
           <li key={item.featureId}>

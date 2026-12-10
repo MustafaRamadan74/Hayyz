@@ -64,16 +64,21 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
         var file = await documents.ReadVersionContentAsync(featureId, documentId, version, Actor, token);
         if (file is null) return NotFound();
         var filename = SafeFilename(file.OriginalFilename) ?? "document";
+        return Ok(await InspectContentAsync(filename, file.ContentType, file.Content, token));
+    }
+
+    internal static async Task<object> InspectContentAsync(string filename, string contentType, byte[] content, CancellationToken token)
+    {
         var ext = Path.GetExtension(filename).ToLowerInvariant();
         if (ext is ".pdf" or ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif")
-            return Ok(new { kind = "embed", filename, contentType = ValidatedMediaType(filename, file.Content) ?? file.ContentType });
+            return new { kind = "embed", filename, contentType = ValidatedMediaType(filename, content) ?? contentType };
 
         if (ext is ".xlsx" or ".xls")
         {
             try
             {
                 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-                using var ms = new MemoryStream(file.Content, writable: false);
+                using var ms = new MemoryStream(content, writable: false);
                 using var reader = ext == ".xlsx"
                     ? ExcelReaderFactory.CreateOpenXmlReader(ms)
                     : ExcelReaderFactory.CreateBinaryReader(ms);
@@ -97,17 +102,17 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
                     }
                     sheets.Add(new { name, columns = cols, rows });
                 } while (sheets.Count < 10 && reader.NextResult());
-                return Ok(new { kind = "spreadsheet", filename, sheets });
+                return new { kind = "spreadsheet", filename, sheets };
             }
             catch (Exception)
             {
-                return Ok(new { kind = "card", filename, contentType = file.ContentType, extension = ext, sizeBytes = file.Content.Length });
+                return new { kind = "card", filename, contentType, extension = ext, sizeBytes = content.Length };
             }
         }
 
         if (ext == ".csv")
         {
-            using var ms = new MemoryStream(file.Content, writable: false);
+            using var ms = new MemoryStream(content, writable: false);
             using var parser = new TextFieldParser(ms, new UTF8Encoding(false, false), detectEncoding: true);
             parser.SetDelimiters(",");
             parser.HasFieldsEnclosedInQuotes = true;
@@ -115,20 +120,20 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
             var rows = new List<string?[]>();
             while (!parser.EndOfData && rows.Count < 400)
                 rows.Add((parser.ReadFields() ?? []).Take(cols.Length).ToArray());
-            return Ok(new { kind = "spreadsheet", filename, sheets = new[] { new { name = filename, columns = cols, rows } } });
+            return new { kind = "spreadsheet", filename, sheets = new[] { new { name = filename, columns = cols, rows } } };
         }
 
-        if (ext == ".txt")
+        if (ext is ".txt" or ".json" or ".geojson" or ".prj" or ".cpg" or ".kml")
         {
-            var text = new UTF8Encoding(false, false).GetString(file.Content, 0, Math.Min(file.Content.Length, 250_000));
-            return Ok(new { kind = "text", filename, text });
+            var text = new UTF8Encoding(false, false).GetString(content, 0, Math.Min(content.Length, 250_000));
+            return new { kind = "text", filename, text };
         }
 
         if (ext == ".docx")
         {
             try
             {
-                using var ms = new MemoryStream(file.Content, writable: false);
+                using var ms = new MemoryStream(content, writable: false);
                 using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
                 var entry = zip.GetEntry("word/document.xml");
                 if (entry is not null && entry.Length <= 8 * 1024 * 1024)
@@ -141,7 +146,7 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
                         .Where(s => s.Length > 0)
                         .Take(1000)
                         .ToArray();
-                    return Ok(new { kind = "document", filename, paragraphs });
+                    return new { kind = "document", filename, paragraphs };
                 }
             }
             catch (Exception)
@@ -150,7 +155,7 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
             }
         }
 
-        return Ok(new { kind = "card", filename, contentType = file.ContentType, extension = ext, sizeBytes = file.Content.Length });
+        return new { kind = "card", filename, contentType, extension = ext, sizeBytes = content.Length };
     }
 
     [HttpPost]
@@ -165,10 +170,11 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
     public Task<ActionResult<DocumentVersionInfo>> Create(Guid featureId,
         [FromHeader(Name = "Idempotency-Key"), Required] Guid? uploadKey,
-        IFormFile file, [FromForm, Required, StringLength(240)] string title, [FromForm] DateOnly? documentDate,
+        IFormFile file, [FromForm, StringLength(240)] string? title, [FromForm] DateOnly? documentDate,
         [FromForm, StringLength(4000)] string? reason, [FromForm, StringLength(63)] string? rootId,
         CancellationToken token) =>
-        UploadAsync(featureId, null, file, title.Trim(), documentDate, uploadKey, reason, null, rootId, token);
+        UploadAsync(featureId, null, file, string.IsNullOrWhiteSpace(title) ? SafeFilename(file.FileName) ?? "Document" : title.Trim(),
+            documentDate, uploadKey, reason, null, rootId, token);
 
     [HttpPost("{documentId:guid}/versions")]
     [IgnoreAntiforgeryToken]

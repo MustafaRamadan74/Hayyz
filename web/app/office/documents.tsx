@@ -147,6 +147,9 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
   const [upload, setUpload] = useState<{ previous: DocumentVersion | null } | null>(null);
   const [receipt, setReceipt] = useState<DocumentVersion | null>(null);
   const [removalNotice, setRemovalNotice] = useState("");
+  const [removalTarget, setRemovalTarget] = useState<{ document: DocumentVersion; versionNo?: number } | null>(null);
+  const [removalReason, setRemovalReason] = useState("");
+  const [removalBusy, setRemovalBusy] = useState(false);
   const [device, setDevice] = useState<"verified" | "unavailable" | "conflict" | null>(null);
   const docs = useOfficeRead<DocumentVersion[]>(filesPath(featureId) + "?page=" + page);
   const id = useId();
@@ -164,16 +167,38 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
     window.dispatchEvent(new Event("acud:work-updated"));
   }
 
-  async function requestRemoval(document: DocumentVersion, versionNo?: number) {
-    const reason = window.prompt(locale === "ar" ? "سبب طلب الإزالة" : "Removal request reason")?.trim();
-    if (!reason) return;
+  async function submitRemoval(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!removalTarget || !removalReason.trim() || removalBusy) return;
+    setRemovalBusy(true);
+    setRemovalNotice("");
     try {
-      const response = await sessionPost("document-removals/documents/" + document.documentId,
-        { versionNo, expectedVersion: document.versionNo, reason });
-      if (!response.ok) throw new Error();
-      setRemovalNotice(locale === "ar" ? "اتسجّل طلب الإزالة للمراجعة." : "Removal request saved for review.");
-    } catch {
-      setRemovalNotice(locale === "ar" ? "تعذّر تقديم الطلب. راجع الإصدار والصلاحية." : "Could not submit the request. Check the version and access grant.");
+      const response = await sessionPost(
+        "document-removals/documents/" + removalTarget.document.documentId,
+        {
+          versionNo: removalTarget.versionNo ?? null,
+          expectedVersion: removalTarget.document.versionNo,
+          reason: removalReason.trim(),
+        },
+      );
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.title ?? (response.status === 404
+          ? (locale === "ar" ? "فقط الحساب الذي رفع هذا الإصدار يمكنه طلب إزالته." : "Only the uploader of this document version can request removal.")
+          : (locale === "ar" ? "تعذّر تقديم الطلب. راجع الإصدار والصلاحية." : "Could not submit the request. Check the version and access grant.")));
+      }
+      const msg = locale === "ar" ? "تم تسجيل طلب إزالة المستند وإرساله للمراجعة." : "Document removal request submitted for approval.";
+      setRemovalNotice(msg);
+      toast.success(msg);
+      setRemovalTarget(null);
+      setRemovalReason("");
+      window.dispatchEvent(new Event("acud:work-updated"));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : (locale === "ar" ? "تعذّر تقديم الطلب. راجع الإصدار والصلاحية." : "Could not submit the request. Check the version and access grant.");
+      setRemovalNotice(msg);
+      toast.error(msg);
+    } finally {
+      setRemovalBusy(false);
     }
   }
 
@@ -208,18 +233,54 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
                 onClick={() => setExpanded(expanded === doc.documentId ? null : doc.documentId)}>{labels.versions}</button>
               {canUpload && <button className="ui-button secondary" type="button"
                 onClick={() => setUpload({ previous: doc })}>{labels.addVersion}</button>}
-              {canUpload && <button className="ui-button secondary" type="button" onClick={() => void requestRemoval(doc)}>
+              {canUpload && <button className="ui-button secondary" type="button" onClick={() => { setRemovalReason(""); setRemovalTarget({ document: doc }); }}>
                 {locale === "ar" ? "طلب إزالة المستند" : "Request document removal"}</button>}
             </div>
           </div>
           <div id={id + doc.documentId} hidden={expanded !== doc.documentId}>
             {expanded === doc.documentId && <VersionList featureId={featureId} document={doc} labels={labels} open={setPreview}
-              requestRemoval={canUpload ? version => void requestRemoval(doc,version.versionNo) : undefined} />}
+              requestRemoval={canUpload ? version => { setRemovalReason(""); setRemovalTarget({ document: doc, versionNo: version.versionNo }); } : undefined} />}
           </div>
         </li>)}
       </ul>
       <OfficePager page={page} canNext={items.length === 25} labels={labels} change={setPage} />
     </>}
+    {removalTarget && (
+      <OfficeDialog
+        title={locale === "ar" ? "طلب إزالة مستند" : "Request document removal"}
+        locked={removalBusy}
+        onClose={() => { if (!removalBusy) setRemovalTarget(null); }}
+      >
+        <form onSubmit={e => void submitRemoval(e)} style={{ padding: "16px", display: "grid", gap: "12px" }}>
+          <p className="office-note">
+            <strong dir="auto">{removalTarget.document.title}</strong>
+            {removalTarget.versionNo ? ` · v${removalTarget.versionNo}` : ` · v${removalTarget.document.versionNo}`}
+          </p>
+          <label style={{ display: "grid", gap: "6px", fontWeight: 600, fontSize: ".88rem" }}>
+            {locale === "ar" ? "سبب طلب الإزالة" : "Removal request reason"}
+            <textarea
+              rows={3}
+              required
+              maxLength={2000}
+              dir={textDirection(removalReason)}
+              value={removalReason}
+              disabled={removalBusy}
+              onChange={e => setRemovalReason(e.target.value)}
+              placeholder={locale === "ar" ? "اذكر سبب طلب إزالة المستند…" : "State the reason for removing this document…"}
+              style={{ padding: "8px 10px", border: "1px solid var(--line)", borderRadius: "8px" }}
+            />
+          </label>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+            <button type="button" className="ui-button secondary" disabled={removalBusy} onClick={() => setRemovalTarget(null)}>
+              {labels.cancel}
+            </button>
+            <button type="submit" className="ui-button primary" disabled={removalBusy || !removalReason.trim()}>
+              {removalBusy ? labels.loading : (locale === "ar" ? "إرسال الطلب" : "Submit request")}
+            </button>
+          </div>
+        </form>
+      </OfficeDialog>
+    )}
     {upload && <UploadDialog
       path={upload.previous ? filesPath(featureId, upload.previous) : filesPath(featureId)}
       previous={upload.previous} close={() => setUpload(null)} saved={saved} />}

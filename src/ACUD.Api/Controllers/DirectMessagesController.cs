@@ -136,11 +136,14 @@ public sealed class DirectMessagesController(DirectMessages chat, AttachmentLimi
         if (file is null) return NotFound();
         var filename = FeatureDocumentsController.SafeFilename(file.OriginalFilename) ?? "document";
         var mediaType = FeatureDocumentsController.ValidatedMediaType(filename, file.Content)
-            ?? (string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType);
+            ?? (string.Equals(Path.GetExtension(filename), ".pdf", StringComparison.OrdinalIgnoreCase) && file.Content.AsSpan().StartsWith("%PDF-"u8)
+                ? "application/pdf"
+                : string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType);
         Response.Headers.XContentTypeOptions = "nosniff";
         if (inline)
         {
-            Response.Headers.ContentDisposition = "inline";
+            Response.Headers.ContentType = mediaType;
+            Response.Headers.ContentDisposition = $"inline; filename=\"{filename.Replace("\"", "_")}\"";
             return File(file.Content, mediaType);
         }
         return File(file.Content, mediaType, filename);

@@ -25,6 +25,7 @@ import {
 } from "../lib/basemaps";
 import { readOffice } from "../office/data";
 import type { Bounds, LayerExtent, MapResponse } from "../office/types";
+import type { ParcelGeometry } from "../lib/workspace";
 import { usePreferences } from "../preferences";
 import { reviewCopy } from "./copy";
 import type { ReviewItem } from "./model";
@@ -74,12 +75,16 @@ function reset(scene: Scene, full = false) {
 export default function ReviewMap({
   items,
   useCurrent,
+  focusGeometry,
   onSelectRequest,
+  onSelectParcel,
   refreshSignal = 0,
 }: {
   items: ReviewItem[];
   useCurrent: boolean;
+  focusGeometry?: ParcelGeometry | null;
   onSelectRequest?: (requestId: string) => void;
+  onSelectParcel?: (featureId: string) => void;
   refreshSignal?: number;
 }) {
   const { copy, locale, theme } = usePreferences();
@@ -89,6 +94,8 @@ export default function ReviewMap({
   const scene = useRef<Scene | null>(null);
   const onSelectRef = useRef(onSelectRequest);
   onSelectRef.current = onSelectRequest;
+  const onSelectParcelRef = useRef(onSelectParcel);
+  onSelectParcelRef.current = onSelectParcel;
   const [pendingCount, setPendingCount] = useState(0);
   const hasShapes = items.some(item => item.proposed.geometryEwkbHex || item.base?.geometryEwkbHex || item.current?.geometryEwkbHex);
 
@@ -122,16 +129,27 @@ export default function ReviewMap({
       const requestId = map.forEachFeatureAtPixel(
         event.pixel,
         feature => feature.get("requestId") as string | undefined,
-        { layerFilter: layer => layer === pendingParcels, hitTolerance: 4 },
+        { layerFilter: layer => layer === pendingParcels, hitTolerance: 6 },
       );
-      if (requestId) onSelectRef.current?.(requestId);
+      if (requestId) {
+        onSelectRef.current?.(requestId);
+        return;
+      }
+      const featureId = map.forEachFeatureAtPixel(
+        event.pixel,
+        feature => feature.getId() ?? feature.get("featureId"),
+        { layerFilter: layer => layer === baseParcels, hitTolerance: 6 },
+      );
+      if (typeof featureId === "string" && featureId) {
+        onSelectParcelRef.current?.(featureId);
+      }
     });
     const onMove = map.on("pointermove", event => {
       if (event.dragging) return;
       const hit = map.forEachFeatureAtPixel(
         event.pixel,
-        feature => feature.get("requestId") as string | undefined,
-        { layerFilter: layer => layer === pendingParcels, hitTolerance: 4 },
+        feature => (feature.get("requestId") as string | undefined) ?? feature.getId(),
+        { layerFilter: layer => layer === pendingParcels || layer === baseParcels, hitTolerance: 6 },
       );
       target.style.cursor = hit ? "pointer" : "";
     });
@@ -229,7 +247,8 @@ export default function ReviewMap({
             }
           });
           pendingSource.addFeatures(overlay);
-          setPendingCount(overlay.length);
+          const distinctRequests = new Set(overlay.map(f => String(f.get("requestId") ?? "")).filter(Boolean));
+          setPendingCount(distinctRequests.size);
         }
 
         if (!hasShapes) {
@@ -261,9 +280,22 @@ export default function ReviewMap({
       }));
     }
     populate(current.prior, items.map(item => (useCurrent ? item.current?.archived ? null : item.current?.geometryEwkbHex : item.base?.geometryEwkbHex)));
-    populate(current.proposed, items.map(item => (item.proposed.archived ? null : item.proposed.geometryEwkbHex)));
+    const proposedSrc = current.proposed.getSource()!;
+    proposedSrc.clear();
+    if (items.length > 0) {
+      proposedSrc.addFeatures(items.flatMap(item => {
+        const hex = item.proposed.archived ? null : item.proposed.geometryEwkbHex;
+        const f = hex && wkb.readFeature(hex);
+        return f ? [f] : [];
+      }));
+    } else if (focusGeometry) {
+      try {
+        const g = geoJson.readGeometry(focusGeometry);
+        if (g) proposedSrc.addFeature(new Feature(g));
+      } catch { /* ignore invalid focus geometry */ }
+    }
     reset(current);
-  }, [items, useCurrent]);
+  }, [items, useCurrent, focusGeometry]);
 
   function zoom(delta: number) {
     const view = scene.current?.map.getView();

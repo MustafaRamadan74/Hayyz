@@ -96,10 +96,11 @@ public sealed class ExportsController(ParcelReads parcels, IAuthorizationService
     {
         var html = new StringBuilder($$"""
             <!doctype html><html lang="{{(arabic ? "ar" : "en")}}" dir="{{(arabic ? "rtl" : "ltr")}}"><head><meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:;">
             <style>
+            {{PdfFonts.CairoStyleRules}}
             @page { size: A4; margin: 20mm; }
-            body { margin:0; color:#0f0f12; font: 12pt 'Noto Sans','Noto Sans Arabic',sans-serif; }
+            body { margin:0; color:#0f0f12; font: 12pt 'Cairo','Noto Sans','Noto Sans Arabic',sans-serif; }
             header { border-bottom:3px solid #dc2626; padding:0 0 16px; margin-bottom:26px; display:flex; align-items:baseline; justify-content:space-between; }
             h1 { font-size:26pt; margin:6px 0 0; color:#111114; }
             table { border-collapse:collapse; width:100%; }

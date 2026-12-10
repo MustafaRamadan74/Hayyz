@@ -20,7 +20,7 @@ import { ScaleLine } from "ol/control";
 import { buffer, createEmpty, extend, isEmpty } from "ol/extent";
 import { unByKey } from "ol/Observable";
 import type { EventsKey } from "ol/events";
-import { Circle, Fill, RegularShape, Stroke, Style } from "ol/style";
+import { Circle, Fill, RegularShape, Stroke, Style, Text } from "ol/style";
 import { Icon } from "../icons";
 import {
   applyBasemapLayer,
@@ -88,6 +88,82 @@ function parcelStrokeStyle(dark: boolean, strong: boolean) {
   });
 }
 
+function extractSegments(geometry: Geometry | undefined): [Point, Point][] {
+  if (!geometry) return [];
+  const segs: [Point, Point][] = [];
+  const pushRing = (pts: number[][]) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (a && b && (a[0] !== b[0] || a[1] !== b[1])) {
+        segs.push([[a[0], a[1]], [b[0], b[1]]]);
+      }
+    }
+  };
+  if (geometry instanceof LineString) {
+    pushRing(geometry.getCoordinates());
+  } else if (geometry instanceof Polygon) {
+    for (const ring of geometry.getCoordinates()) pushRing(ring);
+  } else if (geometry instanceof MultiPolygon) {
+    for (const poly of geometry.getCoordinates()) for (const ring of poly) pushRing(ring);
+  }
+  return segs;
+}
+
+function segmentIntersection(p1: Point, p2: Point, p3: Point, p4: Point): Point | null {
+  const minAx = Math.min(p1[0], p2[0]) - 1e-6, maxAx = Math.max(p1[0], p2[0]) + 1e-6;
+  const minAy = Math.min(p1[1], p2[1]) - 1e-6, maxAy = Math.max(p1[1], p2[1]) + 1e-6;
+  if (Math.max(p3[0], p4[0]) < minAx || Math.min(p3[0], p4[0]) > maxAx) return null;
+  if (Math.max(p3[1], p4[1]) < minAy || Math.min(p3[1], p4[1]) > maxAy) return null;
+
+  const dx1 = p2[0] - p1[0], dy1 = p2[1] - p1[1];
+  const dx2 = p4[0] - p3[0], dy2 = p4[1] - p3[1];
+  const denom = dx1 * dy2 - dy1 * dx2;
+  if (Math.abs(denom) < 1e-9) return null;
+  const dx3 = p3[0] - p1[0], dy3 = p3[1] - p1[1];
+  const t = (dx3 * dy2 - dy3 * dx2) / denom;
+  const u = (dx3 * dy1 - dy3 * dx1) / denom;
+  if (t >= -1e-6 && t <= 1 + 1e-6 && u >= -1e-6 && u <= 1 + 1e-6) {
+    return [p1[0] + t * dx1, p1[1] + t * dy1];
+  }
+  return null;
+}
+
+function buildIntersectionFeatures(sources: (Source | null | undefined)[]): Feature<Geometry>[] {
+  const segGroups: [Point, Point][][] = [];
+  for (const src of sources) {
+    if (!src) continue;
+    for (const feat of src.getFeatures().slice(0, 120)) {
+      const segs = extractSegments(feat.getGeometry());
+      if (segs.length > 0 && segs.length <= 200) segGroups.push(segs);
+    }
+  }
+  const seen = new Set<string>();
+  const pts: Feature<Geometry>[] = [];
+  for (let i = 0; i < segGroups.length; i++) {
+    for (let j = i + 1; j < segGroups.length; j++) {
+      for (const s1 of segGroups[i]) {
+        for (const s2 of segGroups[j]) {
+          const hit = segmentIntersection(s1[0], s1[1], s2[0], s2[1]);
+          if (!hit) continue;
+          const key = `${Math.round(hit[0] * 100)}:${Math.round(hit[1] * 100)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          pts.push(new Feature(new PointGeometry(hit)));
+          if (pts.length >= 1200) return pts;
+        }
+      }
+    }
+  }
+  return pts;
+}
+
+const splitColors = [
+  { fill: "rgba(239, 68, 68, 0.25)", stroke: "#ef4444" },
+  { fill: "rgba(59, 130, 246, 0.25)", stroke: "#3b82f6" },
+  { fill: "rgba(16, 185, 129, 0.25)", stroke: "#10b981" },
+  { fill: "rgba(245, 158, 11, 0.25)", stroke: "#f59e0b" },
+];
+
 export default function EditMap({
   catalog,
   selected,
@@ -100,6 +176,8 @@ export default function EditMap({
   sketchWkt,
   marker,
   box,
+  selectMode = false,
+  busy = false,
   operation,
   canEdit,
   lockedSelection,
@@ -127,6 +205,8 @@ export default function EditMap({
   sketchWkt: string;
   marker: Point | null;
   box: boolean;
+  selectMode?: boolean;
+  busy?: boolean;
   operation: Operation;
   canEdit: boolean;
   lockedSelection: boolean;
@@ -178,7 +258,7 @@ export default function EditMap({
   const cadFit = cad?.fit ?? 0;
   const pick = cad?.pick;
   const viewLayers = catalog.layers.filter(layer =>
-    layer.layerId === layerId || rules[layer.layerId] === "vertex" || rules[layer.layerId] === "edge",
+    layer.layerId === layerId || rules[layer.layerId] === "vertex" || rules[layer.layerId] === "edge" || rules[layer.layerId] === "intersection",
   ).map(layer => layer.layerId).join(",");
 
   useEffect(() => {
@@ -294,11 +374,25 @@ export default function EditMap({
     });
     state.approved.setStyle(parcelStrokeStyle(dark, true));
     const accent = dark ? "#ef4444" : "#dc2626";
-    state.proposed.setStyle(new Style({
-      fill: new Fill({ color: dark ? "rgba(239, 68, 68, 0.25)" : "rgba(220, 38, 38, 0.18)" }),
-      stroke: new Stroke({ color: accent, width: 3 }),
-      image: new Circle({ radius: 6, fill: new Fill({ color: accent }) }),
-    }));
+    state.proposed.setStyle(feature => {
+      const partColor = feature.get("partColor") as string | undefined;
+      const partStroke = feature.get("partStroke") as string | undefined;
+      const partLabel = feature.get("partLabel") as string | undefined;
+      return new Style({
+        fill: new Fill({ color: partColor ?? (dark ? "rgba(239, 68, 68, 0.25)" : "rgba(220, 38, 38, 0.18)") }),
+        stroke: new Stroke({ color: partStroke ?? accent, width: 3 }),
+        image: new Circle({ radius: 6, fill: new Fill({ color: partStroke ?? accent }) }),
+        text: partLabel
+          ? new Text({
+              text: partLabel,
+              font: "700 12px Cairo, 'DM Sans Variable', sans-serif",
+              fill: new Fill({ color: dark ? "#f8fafc" : "#111215" }),
+              stroke: new Stroke({ color: dark ? "#0b0c10" : "#ffffff", width: 3 }),
+              overflow: true,
+            })
+          : undefined,
+      });
+    });
     state.sketch.setStyle(new Style({
       stroke: new Stroke({ color: accent, width: 2.5, lineDash: [5, 4] }),
       fill: new Fill({ color: "rgba(239, 68, 68, 0.12)" }),
@@ -322,14 +416,18 @@ export default function EditMap({
         fill: new Fill({ color: "#ffffff" }),
       }),
     }));
-    state.snapIndicator.setStyle(new Style({
-      image: new RegularShape({
-        points: 4,
-        radius: 9,
-        radius2: 0,
-        stroke: new Stroke({ color: "#ef4444", width: 2.5 }),
-      }),
-    }));
+    state.snapIndicator.setStyle(feature => {
+      const isIntersection = feature.get("snapKind") === "intersection";
+      return new Style({
+        image: new RegularShape({
+          points: 4,
+          radius: isIntersection ? 10 : 9,
+          radius2: isIntersection ? 3 : 0,
+          stroke: new Stroke({ color: isIntersection ? "#10b981" : "#ef4444", width: 2.5 }),
+          fill: isIntersection ? new Fill({ color: "rgba(16, 185, 129, 0.25)" }) : undefined,
+        }),
+      });
+    });
   }, [catalog, theme, layerId]);
 
   useEffect(() => {
@@ -377,8 +475,34 @@ export default function EditMap({
     const state = current.current;
     if (!state) return;
     state.proposed.getSource()!.clear();
-    state.proposed.getSource()!.addFeatures(preview?.results.flatMap(item => toFeature(item.geometry)) ?? []);
-  }, [catalog, preview]);
+    const results = preview?.results ?? [];
+    state.proposed.getSource()!.addFeatures(
+      results.flatMap((item, idx) => {
+        const feats = toFeature(item.geometry);
+        const paletteItem = splitColors[idx % splitColors.length];
+        const partName = String(
+          item.attributes?.parcel_number
+            ?? item.attributes?.name
+            ?? item.suggestedBusinessId
+            ?? (results.length > 1 ? `Part ${idx + 1}` : ""),
+        );
+        const areaText = Number.isFinite(item.areaSquareMetres) && item.areaSquareMetres > 0
+          ? `${Math.round(item.areaSquareMetres).toLocaleString(locale)} m²`
+          : "";
+        const combinedLabel = results.length > 1 && (partName || areaText)
+          ? [partName, areaText].filter(Boolean).join("\n")
+          : "";
+        for (const f of feats) {
+          if (results.length > 1) {
+            f.set("partColor", paletteItem.fill);
+            f.set("partStroke", paletteItem.stroke);
+            if (combinedLabel) f.set("partLabel", combinedLabel);
+          }
+        }
+        return feats;
+      }),
+    );
+  }, [catalog, preview, locale]);
 
   useEffect(() => {
     const source = current.current?.sketch.getSource();
@@ -546,13 +670,20 @@ export default function EditMap({
     state.map.addInteraction(interaction);
     draw.current = interaction;
 
-    // Permanently attach Snap interactions AFTER Draw (default 14px UI snap, 1 mm server snap precision)
-    const snaps: SnapInteraction[] = [];
-    const pxTolerance = 14;
+    // Attach Snap interactions AFTER Draw (vertex, edge, and computed segment intersections)
+    const snaps: { snap: SnapInteraction; kind: "standard" | "intersection" }[] = [];
+    const pxTolerance = 16;
     const snapSources: { source: Source | null | undefined; vertex: boolean; edge: boolean }[] = [];
 
     const activeLayerSrc = state.layers.get(layerId)?.getSource();
-    if (activeLayerSrc) snapSources.push({ source: activeLayerSrc, vertex: true, edge: true });
+    const activeRule = rules[layerId] ?? "intersection";
+    if (activeLayerSrc && activeRule !== "off") {
+      snapSources.push({
+        source: activeLayerSrc,
+        vertex: true,
+        edge: activeRule === "edge" || activeRule === "intersection",
+      });
+    }
 
     const approvedSrc = state.approved.getSource();
     if (approvedSrc) snapSources.push({ source: approvedSrc, vertex: true, edge: true });
@@ -561,26 +692,41 @@ export default function EditMap({
       snapSources.push({ source: state.cad.getSource(), vertex: true, edge: true });
     }
 
+    const extraSnapSources: (Source | null | undefined)[] = [activeLayerSrc, approvedSrc, cadVisible && !raw ? state.cad.getSource() : null];
     Object.entries(rules).forEach(([id, mode]) => {
       if (id === layerId || mode === "off") return;
       const src = state.layers.get(id)?.getSource();
-      if (src) snapSources.push({ source: src, vertex: mode === "vertex", edge: mode === "edge" });
+      if (src) {
+        snapSources.push({ source: src, vertex: mode === "vertex" || mode === "intersection", edge: mode === "edge" || mode === "intersection" });
+        extraSnapSources.push(src);
+      }
     });
+
+    const useIntersections = activeRule === "intersection" || cadSnap === "intersection" || Object.values(rules).includes("intersection");
+    const intersectionSrc = new VectorSource<Feature<Geometry>>();
+    if (useIntersections) {
+      intersectionSrc.addFeatures(buildIntersectionFeatures(extraSnapSources));
+      const interSnap = new SnapInteraction({ source: intersectionSrc, vertex: true, edge: false, pixelTolerance: pxTolerance + 2 });
+      state.map.addInteraction(interSnap);
+      snaps.push({ snap: interSnap, kind: "intersection" });
+    }
 
     snapSources.forEach(({ source, vertex, edge }) => {
       if (!source) return;
       const snap = new SnapInteraction({ source, vertex, edge, pixelTolerance: pxTolerance });
       state.map.addInteraction(snap);
-      snaps.push(snap);
+      snaps.push({ snap, kind: "standard" });
     });
 
     const moveKey = state.map.on("pointermove", evt => {
       indicatorSource.clear();
       if (evt.dragging) return;
-      for (const s of snaps) {
-        const result = s.snapTo(evt.pixel, evt.coordinate, state.map);
+      for (const entry of snaps) {
+        const result = entry.snap.snapTo(evt.pixel, evt.coordinate, state.map);
         if (result?.vertex) {
-          indicatorSource.addFeature(new Feature(new PointGeometry(result.vertex)));
+          const ind = new Feature(new PointGeometry(result.vertex));
+          ind.set("snapKind", entry.kind);
+          indicatorSource.addFeature(ind);
           break;
         }
       }
@@ -589,14 +735,14 @@ export default function EditMap({
     return () => {
       unByKey(moveKey);
       if (geomKey) unByKey(geomKey);
-      snaps.forEach(item => state.map.removeInteraction(item));
+      snaps.forEach(entry => state.map.removeInteraction(entry.snap));
       interaction.abortDrawing();
       state.map.removeInteraction(interaction);
       draw.current = null;
       indicatorSource.clear();
       setSketchStats(null);
     };
-  }, [catalog, drawing, rules, layerId, cadVisible, onSketch, raw, pick]);
+  }, [catalog, drawing, rules, layerId, cadVisible, cadSnap, onSketch, raw, pick]);
 
   function zoom(delta: number) {
     const view = current.current?.map.getView();
@@ -618,31 +764,31 @@ export default function EditMap({
     {
       icon: "select",
       label: labels.select,
-      active: !box && !drawing && !trace,
-      disabled: !(!raw && !pick),
+      active: !box && !trace && selectMode,
+      disabled: raw || Boolean(pick) || busy,
       action: () => { if (box) onBoxToggle(); onCancel(); },
     },
     {
       icon: "box",
       label: labels.box,
-      active: box,
-      disabled: lockedSelection || raw || Boolean(pick),
+      active: box && !drawing && !trace,
+      disabled: lockedSelection || raw || Boolean(pick) || busy,
       action: () => { onCancel(); if (!box) onBoxToggle(); },
     },
     {
       icon: "close",
       label: labels.clearSelection,
       active: false,
-      disabled: selectedCount === 0 || lockedSelection || raw,
+      disabled: selectedCount === 0 || raw || busy,
       action: onClearSelection,
     },
-    { op: "draw", icon: "polygon", label: labels.draw, active: operation === "draw", action: () => onToolSelect("draw") },
-    { op: "split", icon: "split", label: labels.split, active: operation === "split", action: () => onToolSelect("split") },
-    { op: "merge", icon: "merge", label: labels.merge, active: operation === "merge", action: () => onToolSelect("merge") },
-    { op: "reshape", icon: "vertex", label: labels.reshape, active: operation === "reshape", action: () => onToolSelect("reshape") },
-    { op: "move", icon: "move", label: labels.move, active: operation === "move", action: () => onToolSelect("move") },
-    { op: "rotate", icon: "rotate", label: labels.rotate, active: operation === "rotate", action: () => onToolSelect("rotate") },
-    { op: "attributes", icon: "edit", label: labels.attributes, active: operation === "attributes", action: () => onToolSelect("attributes") },
+    { op: "draw", icon: "polygon", label: labels.draw, active: !box && !trace && !selectMode && operation === "draw", action: () => onToolSelect("draw") },
+    { op: "split", icon: "split", label: labels.split, active: !box && !trace && !selectMode && operation === "split", action: () => onToolSelect("split") },
+    { op: "merge", icon: "merge", label: labels.merge, active: !box && !trace && !selectMode && operation === "merge", action: () => onToolSelect("merge") },
+    { op: "reshape", icon: "vertex", label: labels.reshape, active: !box && !trace && !selectMode && operation === "reshape", action: () => onToolSelect("reshape") },
+    { op: "move", icon: "move", label: labels.move, active: !box && !trace && !selectMode && operation === "move", action: () => onToolSelect("move") },
+    { op: "rotate", icon: "rotate", label: labels.rotate, active: !box && !trace && !selectMode && operation === "rotate", action: () => onToolSelect("rotate") },
+    { op: "attributes", icon: "edit", label: labels.attributes, active: !box && !trace && !selectMode && operation === "attributes", action: () => onToolSelect("attributes") },
   ];
 
   return (

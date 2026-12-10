@@ -40,7 +40,7 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
 
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".zip", ".rar", ".dwg", ".dxf", ".geojson", ".json", ".gpkg", ".kml", ".kmz"
+        ".zip", ".rar", ".shp", ".gdb", ".dwg", ".dxf", ".geojson", ".json", ".gpkg", ".kml", ".kmz"
     };
 
     [HttpPost]
@@ -53,10 +53,10 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
     {
         var name = Path.GetFileName(input.File.FileName.Replace('\\','/'));
         if (input.File.Length is <=0 or >FileLimit || Request.Form.Files.Count!=1)
-            return Problem(statusCode:413,title:"Upload one spatial file or archive (.zip, .rar, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, .kmz) of at most 100 MiB.");
+            return Problem(statusCode:413,title:"Upload one spatial file or archive (.zip, .rar, .shp, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, .kmz) of at most 100 MiB.");
         var ext = Path.GetExtension(name);
         if (name.Length is <5 or >240 || name.Any(char.IsControl) || !AllowedExtensions.Contains(ext))
-            return Problem(statusCode:400,title:"Supply a supported spatial file (.zip, .rar, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, or .kmz).");
+            return Problem(statusCode:400,title:"Supply a supported spatial file (.zip, .rar, .shp, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, or .kmz).");
         if (!await access.AllowsLayerScopeAsync(Actor,input.AuthorityLayerId,input.ScopeId,AccessAction.View,token)
             || !await access.AllowsLayerScopeAsync(Actor,input.AuthorityLayerId,input.ScopeId,AccessAction.ProposeEdit,token))
             return Forbid();

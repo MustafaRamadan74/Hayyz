@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import "@fontsource-variable/dm-sans";
+import "@fontsource/cairo/400.css";
+import "@fontsource/cairo/500.css";
+import "@fontsource/cairo/600.css";
+import "@fontsource/cairo/700.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "ol/ol.css";
 import "./globals.css";

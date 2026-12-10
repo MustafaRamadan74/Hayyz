@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5",
+    "@fontsource/cairo": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5",
     "@microsoft/signalr": "10.0.0",
     "fflate": "^0.8.4",

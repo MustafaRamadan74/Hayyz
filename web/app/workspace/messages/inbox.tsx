@@ -22,8 +22,8 @@ const en = {
   select: "Choose a conversation or find an employee.", empty: "No messages in this conversation.", send: "Send message",
   text: "Message", attachments: "Attachments", rules: "Up to four supported files, 50 MiB combined.",
   reply: "Reply", cancel: "Cancel reply", attached: "Linked parcel document", unlink: "Remove document link",
-  history: "Load earlier messages", unnamed: "Attachment", unread: "unread", live: "Connected",
-  previous: "Previous employees", reconnect: "Reconnecting", error: "Messages are unavailable. Try again.", sendError: "Could not send. Retry to keep the same message ID.",
+  history: "Load earlier messages", unnamed: "Attachment", unread: "unread", live: "Connected", polling: "Auto-sync",
+  previous: "Previous employees", reconnect: "Offline — reconnecting", error: "Messages are unavailable. Try again.", sendError: "Could not send. Retry to keep the same message ID.",
   inactive: "This employee’s account is inactive.", nobody: "No matching employees.", draft: "New conversation",
   backToInbox: "People & Inbox",
 };
@@ -32,8 +32,8 @@ const ar: typeof en = {
   select: "اختر محادثة أو ابحث عن موظف.", empty: "لا توجد رسائل في هذه المحادثة.", send: "إرسال الرسالة",
   text: "الرسالة", attachments: "المرفقات", rules: "حتى أربعة ملفات مدعومة بإجمالي ٥٠ MiB.",
   reply: "رد", cancel: "إلغاء الرد", attached: "مستند قطعة مرتبط", unlink: "إزالة رابط المستند",
-  history: "تحميل رسائل أقدم", unnamed: "مرفق", unread: "غير مقروءة", live: "متصل",
-  previous: "الموظفون السابقون", reconnect: "جارٍ إعادة الاتصال", error: "تعذّر تحميل الرسائل. حاول مرة أخرى.", sendError: "تعذّر الإرسال. أعد المحاولة بنفس معرّف الرسالة.",
+  history: "تحميل رسائل أقدم", unnamed: "مرفق", unread: "غير مقروءة", live: "متصل", polling: "مزامنة تلقائية",
+  previous: "الموظفون السابقون", reconnect: "غير متصل — جارٍ إعادة الاتصال", error: "تعذّر تحميل الرسائل. حاول مرة أخرى.", sendError: "تعذّر الإرسال. أعد المحاولة بنفس معرّف الرسالة.",
   inactive: "حساب هذا الموظف غير نشط.", nobody: "لا يوجد موظفون مطابقون.", draft: "محادثة جديدة",
   backToInbox: "المحادثات والموظفون",
 };
@@ -54,6 +54,7 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
   const [reply, setReply] = useState<Message>();
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [online, setOnline] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [directoryOpen, setDirectoryOpen] = useState(false);
@@ -98,12 +99,19 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
       finally { starting = false; }
     }
     void connect();
-    function resume() { if (navigator.onLine) { refreshInbox(); void connect(); } }
+    setOnline(navigator.onLine);
+    function resume() {
+      setOnline(navigator.onLine);
+      if (navigator.onLine) { refreshInbox(); void connect(); }
+    }
     function disconnect() {
       setConnected(false);
+      setOnline(false);
       void connection?.stop().then(resume);
     }
-    const timer = window.setInterval(resume, 15000);
+    const timer = window.setInterval(() => {
+      if (navigator.onLine) refreshInbox();
+    }, 8000);
     window.addEventListener("online", resume);
     window.addEventListener("offline", disconnect);
     document.addEventListener("visibilitychange", resume);
@@ -207,15 +215,25 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
         toast.error(problem?.title ?? (locale === "ar" ? "تعذّر فتح المستند المرفق." : "Could not open attached document."));
         return;
       }
-      const blob = await response.blob();
+      const bytes = await response.arrayBuffer();
       const disposition = response.headers.get("content-disposition") ?? "";
       const starMatch = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
       const plainMatch = /filename="?([^";]+)"?/i.exec(disposition);
       const filename = starMatch?.[1]
         ? decodeURIComponent(starMatch[1])
         : (plainMatch?.[1] || fallbackTitle);
-      const mime = response.headers.get("content-type")?.split(";")[0]?.trim() || blob.type || "application/octet-stream";
-      const blobUrl = URL.createObjectURL(new Blob([blob], { type: mime }));
+      let mime = response.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream";
+      if ((mime === "application/octet-stream" || !mime) && filename.toLowerCase().endsWith(".pdf")) {
+        mime = "application/pdf";
+      }
+      if (mime === "application/pdf") {
+        const head = new TextDecoder("latin1").decode(new Uint8Array(bytes.slice(0, 8)));
+        if (!head.startsWith("%PDF-")) {
+          toast.error(locale === "ar" ? "ملف PDF تالف أو غير صالح." : "Invalid or corrupted PDF payload.");
+          return;
+        }
+      }
+      const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
       setPreviewDoc({ title: filename, source: blobUrl, type: mime, name: filename });
     } catch {
       toast.error(locale === "ar" ? "تعذّر فتح المستند المرفق." : "Could not open attached document.");
@@ -275,7 +293,7 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
 
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   return <section className="panel-page chat-page">
-    <header className="chat-header"><h1>{copy.messages}</h1><span role="status">{connected ? labels.live : labels.reconnect}</span></header>
+    <header className="chat-header"><h1>{copy.messages}</h1><span role="status">{connected ? labels.live : online ? labels.polling : labels.reconnect}</span></header>
     <div className={"chat-layout" + (mobileShowThread && recipient ? " thread-focused" : "")}>
       <aside className="chat-sidebar" aria-label={labels.inbox}>
         <h2>{labels.inbox}</h2>

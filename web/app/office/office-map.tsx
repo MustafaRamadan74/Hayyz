@@ -144,13 +144,49 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
   useEffect(() => {
     const current = state.current;
     if (!current) return;
+    const onMove = current.map.on("pointermove", event => {
+      if (event.dragging || mode) {
+        const el = current.map.getTargetElement();
+        if (el) el.style.cursor = "";
+        return;
+      }
+      const hit = current.map.forEachFeatureAtPixel(
+        event.pixel,
+        feature => feature.getId() ?? feature.get("feature_id") ?? feature.get("featureId"),
+        { hitTolerance: 6 },
+      );
+      const el = current.map.getTargetElement();
+      if (el) el.style.cursor = hit ? "pointer" : "";
+    });
     const onClick = current.map.on("singleclick", event => {
       if (mode) return;
-      const id = current.map.forEachFeatureAtPixel(event.pixel, feature => feature.getId(), { hitTolerance: 3 });
-      if (typeof id === "string") onSelect(id);
+      const directId = current.map.forEachFeatureAtPixel(
+        event.pixel,
+        feature => feature.getId() ?? feature.get("feature_id") ?? feature.get("featureId"),
+        { hitTolerance: 6 },
+      );
+      if (typeof directId === "string" && directId.length > 0) {
+        onSelect(directId);
+        return;
+      }
+      const res = current.map.getView().getResolution() ?? 2;
+      const tol = Math.max(2, Math.min(40, res * 6));
+      const [x, y] = event.coordinate;
+      const layerKey = catalog.primaryLayer ?? "cp_parcel";
+      void readOffice<MapResponse>(
+        `layers/${encodeURIComponent(layerKey)}/features?limit=1&bbox=${x - tol},${y - tol},${x + tol},${y + tol}${scopeQuery}`,
+      )
+        .then(resMap => {
+          const fallbackId = resMap.items?.[0]?.featureId;
+          if (fallbackId) onSelect(fallbackId);
+        })
+        .catch(() => { /* ignore empty click */ });
     });
-    return () => unByKey(onClick);
-  }, [catalog, mode, onSelect]);
+    return () => {
+      unByKey(onMove);
+      unByKey(onClick);
+    };
+  }, [catalog, mode, onSelect, scopeQuery]);
 
   useEffect(() => {
     const current = state.current;

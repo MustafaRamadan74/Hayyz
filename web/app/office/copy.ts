@@ -1,7 +1,7 @@
 import type { Locale } from "../lib/workspace";
 
 const en = {
-  search: "Search parcels", searchSubmit: "Search", searchHint: "Parcel number, project or district…",
+  search: "Search parcels", searchSubmit: "Search", searchHint: "Parcel #, project, district…",
   results: "Search results", noResults: "No accessible parcels match this search.", searchStart: "Search across your scope or select a parcel on the map.",
   previous: "Previous page", next: "Next page", parcels: "Parcel details", selectParcel: "Select a parcel to open its file.",
   attributes: "Attributes", documents: "Documents", history: "History",
@@ -32,7 +32,7 @@ const en = {
 } as const;
 
 const ar: Record<keyof typeof en, string> = {
-  search: "البحث عن قطعة", searchSubmit: "بحث", searchHint: "رقم القطعة أو المشروع أو الحي…",
+  search: "البحث عن قطعة", searchSubmit: "بحث", searchHint: "رقم القطعة أو الحي…",
   results: "نتائج البحث", noResults: "لا توجد قطع متاحة تطابق البحث.", searchStart: "ابحث في نطاقك أو حدّد قطعة من الخريطة.",
   previous: "الصفحة السابقة", next: "الصفحة التالية", parcels: "تفاصيل القطعة", selectParcel: "حدّد قطعة لفتح ملفها.",
   attributes: "الصفات", documents: "المستندات", history: "السجل",

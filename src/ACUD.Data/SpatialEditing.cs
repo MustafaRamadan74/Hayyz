@@ -43,7 +43,7 @@ public sealed record SpatialPreview(string Operation, int Srid, double Coordinat
 
 public sealed class SpatialEditing(ACUDDbContext db, ReviewWorkflow review)
 {
-    private const double DefaultTolerance = 0.001;
+    private const double DefaultTolerance = 0.5;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public async Task<SpatialPreview> PreviewAsync(SpatialCommand command, Guid actor, CancellationToken token)
@@ -237,8 +237,8 @@ public sealed class SpatialEditing(ACUDDbContext db, ReviewWorkflow review)
     {
         var tolerance = request.ToleranceMetres ?? DefaultTolerance;
         if (!ValidCoordinate(request.X) || !ValidCoordinate(request.Y) || !ValidTolerance(tolerance)
-            || request.Mode is not ("vertex" or "edge"))
-            throw Invalid("Supply a finite point, a positive tolerance and vertex or edge snapping mode.");
+            || request.Mode is not ("vertex" or "edge" or "intersection"))
+            throw Invalid("Supply a finite point, a positive tolerance and vertex, edge or intersection snapping mode.");
 
         var raw = await db.Database.SqlQuery<JsonElement>($"""
             SELECT spatial.snap_geometry(p.shape,ST_SetSRID(ST_MakePoint({request.X},{request.Y}),{request.Srid}),
@@ -260,7 +260,7 @@ public sealed class SpatialEditing(ACUDDbContext db, ReviewWorkflow review)
             || request.ToleranceMetres is <= 0 or > 100 || !double.IsFinite(request.ToleranceMetres)
             || request.Layers is not { Length: >= 1 and <= 32 }
             || request.Layers.Any(item => item is null || string.IsNullOrWhiteSpace(item.LayerId)
-                || item.Mode is not ("vertex" or "edge")))
+                || item.Mode is not ("vertex" or "edge" or "intersection")))
             throw Invalid("Choose reference layers, a finite point and a snap tolerance between 0 and 100 metres.");
         var layers = request.Layers.Select(item => item.LayerId).ToArray();
         var modes = request.Layers.Select(item => item.Mode).ToArray();

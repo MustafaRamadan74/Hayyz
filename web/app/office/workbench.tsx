@@ -11,6 +11,7 @@ import { useOfficeRead } from "./data";
 import ParcelFile, { type FileTab } from "./parcel-file";
 import { OfficePager, OfficeValue, ReadNotice } from "./presentation";
 import type { FeatureDetails, SearchPage, WorkspaceMapCatalog } from "./types";
+import PlanningSourcesWorkbench from "../planning/sources-workbench";
 
 const OfficeMap = dynamic(() => import("./office-map"), { ssr: false });
 
@@ -26,7 +27,7 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
   const id = useId();
   const [input, setInput] = useState("");
   const [search, setSearch] = useState({ query: "", page: 1 });
-  const [scopeFilter, setScopeFilter] = useState("");
+  const [viewMode, setViewMode] = useState<"parcels" | "planning">("parcels");
   const [selected, setSelected] = useState<string | null>(initialFeature ?? null);
   const [mapRevision, setMapRevision] = useState("");
   const [liveRefresh, setLiveRefresh] = useState(0);
@@ -40,17 +41,12 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
     pageSize: "15",
   });
   if (search.query) consoleParams.set("q", search.query);
-  if (scopeFilter) consoleParams.set("scopeId", scopeFilter);
 
   const queryPath = "features?" + consoleParams.toString();
   const results = useOfficeRead<SearchPage>(queryPath, String(liveRefresh) + ":" + mapRevision);
   const parcel = useOfficeRead<FeatureDetails>(selected ? "features/" + selected : null, mapRevision + ":" + liveRefresh);
   const can = (action: string) =>
     profile.grants.some(grant => grant.layerId === parcel.data?.layerId && grant.action === action);
-
-  const scopes = Array.from(
-    new Map(profile.grants.map(g => [g.scopeId, g.scopeCode])).entries(),
-  ).map(([scopeId, code]) => ({ scopeId, code }));
 
   useEffect(() => {
     const onUpdate = () => setLiveRefresh(n => n + 1);
@@ -99,6 +95,32 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
   }
 
   const panel = (
+    <div style={{ display: "grid", gap: "8px" }}>
+      {role === "planning" && (
+        <div className="office-tabs" role="tablist" style={{ marginInline: "12px", marginBlockStart: "10px", marginBlockEnd: 0 }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "parcels"}
+            onClick={() => setViewMode("parcels")}
+          >
+            {locale === "ar" ? "القطع والخريطة" : "Parcels & Directory"}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "planning"}
+            onClick={() => setViewMode("planning")}
+          >
+            {locale === "ar" ? "ملفات التخطيط (رفع شامل)" : "Planning Files & Upload"}
+          </button>
+        </div>
+      )}
+      {role === "planning" && viewMode === "planning" ? (
+        <div style={{ padding: "10px 14px" }}>
+          <PlanningSourcesWorkbench profile={profile} compact />
+        </div>
+      ) : (
     <div className="office-panel">
       <section className="office-search">
         <form onSubmit={find} className="office-search-form">
@@ -128,23 +150,6 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
               <Icon name="search" size={16} />
             </button>
           </div>
-          {scopes.length > 1 && (
-            <div className="office-filter-row" style={{ marginBlockStart: "8px" }}>
-              <select
-                aria-label={labels.consoleDirectory}
-                value={scopeFilter}
-                onChange={e => {
-                  setScopeFilter(e.target.value);
-                  setSearch(prev => ({ ...prev, page: 1 }));
-                }}
-              >
-                <option value="">{labels.allScopes}</option>
-                {scopes.map(s => (
-                  <option key={s.scopeId} value={s.scopeId}>{s.code}</option>
-                ))}
-              </select>
-            </div>
-          )}
         </form>
         <h2 className="search-results-heading">
           {search.query ? labels.results : labels.parcels}
@@ -195,6 +200,8 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
           />
         )}
       </section>
+    </div>
+      )}
     </div>
   );
 

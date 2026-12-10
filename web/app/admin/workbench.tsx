@@ -264,8 +264,14 @@ export default function AdminWorkbench({ profile, catalog }: {
                     selection={scopeSelection}
                     select={setScopeSelection}
                     update={(target, expected, desired) => void save(async () => {
-                      await sessionWrite("admin/grants/" + selected.id + "/" + target.layerId + "/" + target.scopeId,
-                        { expected, actions: desired }, "PUT");
+                      const layerTargets = managed.filter(item => item.layerId === target.layerId);
+                      for (const t of layerTargets) {
+                        const existingActions = grants.data
+                          ?.filter(g => g.scopeId === t.scopeId && g.layerId === t.layerId)
+                          .map(g => g.action) ?? expected;
+                        await sessionWrite("admin/grants/" + selected.id + "/" + t.layerId + "/" + t.scopeId,
+                          { expected: existingActions, actions: desired }, "PUT");
+                      }
                       grants.retry();
                     })}
                   />
@@ -356,9 +362,6 @@ function ScopeEditor({ grants = noGrants, managed, catalog, account, labels, pen
       <label>{labels.layer}<select value={layerId} disabled={pending} onChange={event => select({ ...selection, layer: event.target.value })}>
         {[...new Set(managed.map(item => item.layerId))].map(id =>
           <option key={id} value={id}>{catalog.find(item => item.layerId === id)?.label ?? id}</option>)}
-      </select></label>
-      <label>{labels.scope}<select value={target?.scopeId ?? ""} disabled={pending} onChange={event => select({ ...selection, scope: event.target.value })}>
-        {targets.map(item => <option key={item.scopeId} value={item.scopeId}>{item.scopeCode}</option>)}
       </select></label>
     </div>
     {target && (

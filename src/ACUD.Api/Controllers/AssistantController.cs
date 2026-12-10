@@ -363,10 +363,11 @@ public sealed partial class AssistantController(
         var sb = new StringBuilder();
         sb.Append($$"""
             <!doctype html><html lang="{{(arabic ? "ar" : "en")}}" dir="{{(arabic ? "rtl" : "ltr")}}"><head><meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:;">
             <style>
+            {{PdfFonts.CairoStyleRules}}
             @page { size: A4; margin: 16mm; }
-            body { margin:0; color:#111215; font: 10.5pt/1.55 'Noto Sans','Noto Sans Arabic',sans-serif; }
+            body { margin:0; color:#111215; font: 10.5pt/1.55 'Cairo','Noto Sans','Noto Sans Arabic',sans-serif; }
             header { border-bottom:3px solid #dc1f26; padding-bottom:10px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:flex-end; }
             .brand { font-size:13pt; font-weight:800; color:#dc1f26; letter-spacing:-0.02em; }
             .meta { font-size:8.5pt; color:#64748b; }

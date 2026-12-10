@@ -1,11 +1,11 @@
 
-.office-panel { display:grid; min-block-size:100%; container-type:inline-size; grid-template-columns:minmax(180px,.52fr) minmax(0,1.48fr); }
+.office-panel { display:grid; min-block-size:100%; container-type:inline-size; grid-template-columns:minmax(225px,.66fr) minmax(0,1.34fr); }
 .office-search { padding:17px 13px; border-inline-end:1px solid var(--line); background:color-mix(in srgb,var(--field) 44%,var(--surface)); }
 .office-search-form label { display:block; margin-block-end:8px; font-size:.92rem; font-weight:650; }
 .office-search-field { display:flex; gap:5px; }
 .office-search-field input {
-  flex:1; min-inline-size:0; inline-size:100%; padding:7px 8px; border:1px solid var(--line);
-  border-radius:7px; background:var(--field); text-align:start;
+  flex:1; min-inline-size:0; inline-size:100%; padding:7px 9px; border:1px solid var(--line);
+  border-radius:7px; background:var(--field); text-align:start; font-size:.82rem;
 }
 .office-search-field .ui-button { flex:0 0 44px; padding:0; }
 .search-results-heading { display:flex; justify-content:space-between; gap:5px; margin-block:17px 8px; font-size:.83rem; }

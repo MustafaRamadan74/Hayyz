@@ -17,6 +17,8 @@ import { reviewCopy } from "./copy";
 import ReviewComparison from "./comparison";
 import { RequestHistory } from "./history";
 import { idLabel, requestPath, type ReviewEvidence, type ReviewItem, type ReviewRecord, type ReviewSummary, type Status } from "./model";
+import ParcelFile, { type FileTab } from "../office/parcel-file";
+import type { FeatureDetails } from "../office/types";
 import "./review.css";
 
 const ReviewMap = dynamic(() => import("./review-map"), { ssr: false });
@@ -24,8 +26,8 @@ const empty: ReviewItem[] = [];
 const pageSize = 10;
 type Decision = "approve" | "reject";
 
-export default function ReviewWorkbench({ initialShare, initialRequest, profile }: {
-  initialShare: number; initialRequest?: string; profile: Profile;
+export default function ReviewWorkbench({ initialShare, initialRequest, initialFeature, profile }: {
+  initialShare: number; initialRequest?: string; initialFeature?: string; profile: Profile;
 }) {
   const { locale, copy } = usePreferences();
   const labels = reviewCopy(locale);
@@ -33,6 +35,8 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
   const [filter, setFilter] = useState<Status | "">("submitted");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(initialRequest);
+  const [inspectedFeatureId, setInspectedFeatureId] = useState<string | undefined>(initialFeature);
+  const [inspectTab, setInspectTab] = useState<FileTab>("attributes");
   const [updated, setUpdated] = useState<ReviewRecord>();
   const [current, setCurrent] = useState(false);
   const [focused, setFocused] = useState<string | null>(null);
@@ -52,6 +56,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
   const queue = useOfficeRead<ReviewSummary[]>("review/requests?pageSize=" + pageSize + "&page=" + page + (filter ? "&status=" + filter : ""));
   const details = useOfficeRead<ReviewRecord>(selected ? requestPath(selected) : null);
   const evidence = useOfficeRead<ReviewEvidence>(selected ? requestPath(selected) + "/evidence" : null);
+  const inspectedParcel = useOfficeRead<FeatureDetails>(inspectedFeatureId ? "features/" + inspectedFeatureId : null);
   const request = updated?.requestId === selected ? updated ?? details.data : details.data;
   const mapItems = useMemo(() => focused ? request?.items.filter(item => item.itemId === focused) ?? empty : request?.items ?? empty,
     [focused, request]);
@@ -67,6 +72,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
 
   function open(id: string) {
     setSelected(id);
+    setInspectedFeatureId(undefined);
     setUpdated(undefined);
     setCurrent(false);
     setFocused(null);
@@ -74,6 +80,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
     setNotice("");
     const url = new URL(location.href);
     url.searchParams.set("request", id);
+    url.searchParams.delete("feature");
     history.replaceState(null, "", url);
   }
 
@@ -162,7 +169,6 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
           <button type="button" aria-pressed={selected === item.requestId} disabled={busy}
             onClick={() => open(item.requestId)}>
             <strong><bdi dir="ltr" className="technical">{idLabel(item.requestId)}</bdi></strong>
-            <span>{labels.scope} <OfficeValue value={scopeLabel(item.scopeId)} /></span>
             <time dateTime={item.submittedAt ?? item.createdAt}>{dateLabel(item.submittedAt ?? item.createdAt, locale, true)}</time>
             <span className="review-badge">{labels[item.status]}</span>
           </button>
@@ -176,7 +182,39 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
       </div>}
     </section>
     <section ref={detailTopRef} className="review-detail">
-      {!selected && <p className="review-subtle">{labels.none}</p>}
+      {!selected && !inspectedFeatureId && <p className="review-subtle">{labels.none}</p>}
+      {!selected && inspectedFeatureId && (
+        <div className="review-inspected-parcel" style={{ display: "grid", gap: "10px" }}>
+          <div className="review-row">
+            <strong>{locale === "ar" ? "معاينة بيانات القطعة المحددة" : "Selected Parcel File (Read-Only)"}</strong>
+            <button
+              type="button"
+              className="ui-button secondary"
+              onClick={() => {
+                setInspectedFeatureId(undefined);
+                const url = new URL(location.href);
+                url.searchParams.delete("feature");
+                history.replaceState(null, "", url);
+              }}
+            >
+              {copy.close}
+            </button>
+          </div>
+          {inspectedParcel.pending && <p role="status">{copy.loading}</p>}
+          {inspectedParcel.data && (
+            <ParcelFile
+              key={inspectedParcel.data.featureId}
+              parcel={inspectedParcel.data}
+              canExport={profile.grants.some(g => g.layerId === inspectedParcel.data?.layerId && g.action === "Export")}
+              canUpload={false}
+              canOpenDocuments={true}
+              canRequestRemoval={false}
+              tab={inspectTab}
+              onTab={setInspectTab}
+            />
+          )}
+        </div>
+      )}
       {details.pending && !request && <p role="status">{copy.loading}</p>}
       {details.error && !request && <p role="alert">{labels.unavailable} <button className="ui-button secondary"
         onClick={details.retry}>{copy.refresh}</button></p>}
@@ -205,8 +243,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
           <h2 ref={heading} tabIndex={-1}>{labels.request} <bdi dir="ltr" className="technical">{idLabel(request.requestId)}</bdi></h2>
           <span className="review-badge">{labels[request.status]}</span>
         </div>
-        <p className="review-subtle">{labels.scope} <OfficeValue value={scopeLabel(request.scopeId)} /> ·
-          {" "}{labels.revision} <bdi dir="ltr">{request.revision}</bdi></p>
+        <p className="review-subtle">{labels.revision} <bdi dir="ltr">{request.revision}</bdi></p>
         {batch && <section className="review-evidence" aria-label={batchLabels.jobTitle}>
           <h3>{batchLabels.jobTitle} <OfficeValue value={batch.name} /></h3>
           <p><bdi dir="ltr">{batch.accepted}/{batch.total}</bdi> {batchLabels.ready} · {batch.rejected} {batchLabels.rejected}
@@ -277,9 +314,18 @@ export default function ReviewWorkbench({ initialShare, initialRequest, profile 
         <ReviewMap
           items={mapItems}
           useCurrent={current}
+          focusGeometry={!selected ? inspectedParcel.data?.geometry : undefined}
           onSelectRequest={id => {
             setFilter("submitted");
             open(id);
+          }}
+          onSelectParcel={featureId => {
+            setSelected(undefined);
+            setInspectedFeatureId(featureId);
+            const url = new URL(location.href);
+            url.searchParams.delete("request");
+            url.searchParams.set("feature", featureId);
+            history.replaceState(null, "", url);
           }}
           refreshSignal={mapRefresh}
         />

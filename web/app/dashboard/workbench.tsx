@@ -117,24 +117,58 @@ function Sparkline({ color, points }: { color: string; points: string }) {
 export default function DashboardWorkbench({ profile, roles }: { profile: Profile; roles: WorkspaceRole[] }) {
   const { locale, copy } = usePreferences();
   const [category, setCategory] = useState<"" | "transacted" | "untransacted" | "utility">("");
-  const [scopeId, setScopeId] = useState("");
   const [district, setDistrict] = useState("");
   const [landUse, setLandUse] = useState("");
   const [selectedParcel, setSelectedParcel] = useState<string | null>(null);
-
-  const scopes = Array.from(
-    new Map(profile.grants.map(g => [g.scopeId, g.scopeCode])).entries(),
-  ).map(([id, code]) => ({ id, code }));
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const queryParams = new URLSearchParams();
   if (category) queryParams.set("category", category);
-  if (scopeId) queryParams.set("scopeId", scopeId);
   if (district) queryParams.set("district", district);
   if (landUse) queryParams.set("landUse", landUse);
   const queryString = queryParams.toString();
   const { data, error, pending, retry } = useOfficeRead<DashboardSummary>(
     "dashboard/summary" + (queryString ? "?" + queryString : ""),
   );
+
+  async function exportDashboardPdf() {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      const csrf = await fetch("/api/v1/auth/csrf", { cache: "no-store", credentials: "include" }).catch(() => null);
+      const csrfData = csrf?.ok ? (await csrf.json() as { token?: string }) : null;
+      const response = await fetch("/api/v1/dashboard/export-pdf", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(csrfData?.token ? { "x-csrf-token": csrfData.token } : {}),
+        },
+        body: JSON.stringify({
+          category: category || null,
+          district: district || null,
+          landUse: landUse ? Number(landUse) : null,
+          lang: locale,
+        }),
+      });
+      if (!response.ok) throw new Error();
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "acud-dashboard-report.pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast.success(locale === "ar" ? "تم تصدير تقرير الداشبورد بنجاح." : "Dashboard PDF report exported.");
+    } catch {
+      toast.error(locale === "ar" ? "تعذّر إنشاء PDF؛ يمكنك استخدام طباعة الصفحة." : "PDF service unavailable; using print view.");
+      window.print();
+    } finally {
+      setExportingPdf(false);
+    }
+  }
 
   useEffect(() => {
     if (error) {
@@ -148,10 +182,9 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
     return () => window.removeEventListener("acud:map-updated", refresh);
   }, [retry]);
 
-  const hasFilters = Boolean(category || scopeId || district || landUse);
+  const hasFilters = Boolean(category || district || landUse);
   function clearFilters() {
     setCategory("");
-    setScopeId("");
     setDistrict("");
     setLandUse("");
     setSelectedParcel(null);
@@ -191,22 +224,6 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
         </div>
         <div className="dash-filters">
           <select
-            aria-label={copy.scope}
-            value={scopeId}
-            onChange={e => {
-              setScopeId(e.target.value);
-              setSelectedParcel(null);
-            }}
-          >
-            <option value="">{locale === "ar" ? "كل النطاقات المصرح بها" : "All authorized scopes"}</option>
-            {scopes.map(s => (
-              <option key={s.id} value={s.id}>
-                {locale === "ar" ? "نطاق " : "Scope "}{s.code}
-              </option>
-            ))}
-          </select>
-
-          <select
             aria-label={copy.district}
             value={district}
             onChange={e => {
@@ -240,6 +257,13 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
               {locale === "ar" ? "مسح الفلاتر" : "Clear filters"}
             </button>
           )}
+
+          <button type="button" className="ui-button primary" onClick={() => void exportDashboardPdf()} disabled={exportingPdf}>
+            <Icon name="file" size={16} />
+            {exportingPdf
+              ? (locale === "ar" ? "جارٍ التصدير…" : "Exporting PDF…")
+              : (locale === "ar" ? "تصدير تقرير الداشبورد (PDF)" : "Export Dashboard Report (PDF)")}
+          </button>
 
           <button type="button" className="ui-button secondary" onClick={retry}>
             <Icon name="refresh" size={16} />

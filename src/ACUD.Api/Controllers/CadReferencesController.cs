@@ -3,17 +3,32 @@ using ACUD.Api.Security;
 using ACUD.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 
 namespace ACUD.Api.Controllers;
 
 public sealed record CadReferenceUpload(IFormFile File, Guid ScopeId, [Required, StringLength(80)] string LayerId,
     [Range(1, 999999)] int? SourceSrid, [RegularExpression("m|mm|cm|ft|in|deg")] string? Units);
 
+public sealed record CadLibraryItem(
+    Guid DocumentId,
+    int VersionNo,
+    Guid? TicketId,
+    string Title,
+    string OriginalFilename,
+    string FileExtension,
+    int SizeBytes,
+    DateTimeOffset UploadedAt,
+    string UploadedBy,
+    bool IsMaster,
+    bool IsLinked,
+    string[] LinkedParcels);
+
 [ApiController]
 [Route("api/v1/cad/references")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class CadReferencesController(AccessCatalog access, IHttpClientFactory clients, TicketWork work,
-    IConfiguration configuration) : ControllerBase
+    ACUDDbContext db, IConfiguration configuration) : ControllerBase
 {
     private const int MaxSupportedFileBytes = 100 * 1024 * 1024;
     private const int RequestLimit = MaxSupportedFileBytes + 64 * 1024;
@@ -21,10 +36,76 @@ public sealed class CadReferencesController(AccessCatalog access, IHttpClientFac
     private int MaxCadMb => Math.Clamp(
         configuration.GetValue<int?>("ACUD:MaxCadUploadMb")
             ?? configuration.GetValue<int?>("ACUD_MAX_CAD_MB")
-            ?? 35,
+            ?? 100,
         8, 100);
 
     private long MaxCadBytes => (long)MaxCadMb * 1024 * 1024;
+
+    [HttpGet("library")]
+    public async Task<ActionResult<List<CadLibraryItem>>> Library([FromQuery] Guid? featureId = null, CancellationToken token = default)
+    {
+        var actor = SessionAuthentication.UserId(User);
+        var grants = await access.ListAsync(actor, token);
+        if (!grants.Any(g => g.Action is nameof(AccessAction.ProposeEdit) or nameof(AccessAction.View) or nameof(AccessAction.ReadSource)))
+            return Forbid();
+
+        var items = await db.Database.SqlQuery<CadLibraryItem>($"""
+            SELECT
+                d.document_id AS "DocumentId",
+                v.version_no AS "VersionNo",
+                ts.ticket_id AS "TicketId",
+                coalesce(nullif(btrim(d.title), ''), v.original_filename) AS "Title",
+                v.original_filename AS "OriginalFilename",
+                lower(coalesce(nullif(btrim(d.file_extension), ''), substring(v.original_filename FROM '\.[^.]+$'))) AS "FileExtension",
+                v.size_bytes AS "SizeBytes",
+                v.uploaded_at AS "UploadedAt",
+                coalesce(u."UserName", 'planning01') AS "UploadedBy",
+                coalesce(d.is_master, d.context = 'planning' AND NOT EXISTS (
+                    SELECT 1 FROM operations.ticket_features tf WHERE tf.ticket_id = ts.ticket_id
+                )) AS "IsMaster",
+                CASE WHEN {featureId}::uuid IS NOT NULL AND (
+                    EXISTS (SELECT 1 FROM docs.feature_documents fd WHERE fd.document_id = d.document_id AND fd.feature_id = {featureId})
+                    OR EXISTS (SELECT 1 FROM operations.ticket_features tf WHERE tf.ticket_id = ts.ticket_id AND tf.feature_id = {featureId})
+                ) THEN true ELSE false END AS "IsLinked",
+                coalesce((
+                    SELECT array_agg(DISTINCT coalesce(fr.label, left(fid::text, 8)) ORDER BY coalesce(fr.label, left(fid::text, 8)))
+                    FROM (
+                        SELECT fd.feature_id AS fid FROM docs.feature_documents fd WHERE fd.document_id = d.document_id
+                        UNION
+                        SELECT tf.feature_id AS fid FROM operations.ticket_features tf WHERE tf.ticket_id = ts.ticket_id
+                    ) linked
+                    LEFT JOIN catalog.feature_read fr ON fr.feature_id = linked.fid
+                ), ARRAY[]::text[]) AS "LinkedParcels"
+            FROM docs.documents d
+            JOIN docs.document_versions v ON v.document_id = d.document_id AND v.version_no = d.last_version
+            LEFT JOIN auth.users u ON u."Id" = v.uploaded_by
+            LEFT JOIN operations.ticket_sources ts ON ts.document_id = v.document_id AND ts.version_no = v.version_no
+            WHERE d.context IN ('planning', 'feature')
+              AND (lower(v.original_filename) LIKE '%.dxf' OR lower(v.original_filename) LIKE '%.dwg')
+              AND operations.version_available(d.document_id, v.version_no)
+              AND (
+                  (d.context = 'planning' AND (
+                      ts.ticket_id IS NULL
+                      OR operations.can_open(ts.ticket_id, {actor})
+                      OR EXISTS (
+                          SELECT 1 FROM auth.effective_grants g
+                          WHERE g.user_id = {actor} AND g.layer_id = 'cp_parcel'
+                            AND g.action IN ('ProposeEdit', 'ReadSource', 'UploadPlanningSource', 'Review')
+                      )
+                  ))
+                  OR (d.context = 'feature' AND EXISTS (
+                      SELECT 1 FROM docs.feature_documents fd
+                      JOIN gis.feature_registry f USING (feature_id)
+                      WHERE fd.document_id = d.document_id AND NOT f.archived
+                        AND docs.feature_has_grant(f.feature_id, {actor}, 'View')
+                  ))
+              )
+            ORDER BY "IsLinked" DESC, v.uploaded_at DESC, d.created_at DESC
+            LIMIT 200
+            """).ToListAsync(token);
+
+        return items;
+    }
 
     [HttpPost]
     [Consumes("multipart/form-data")]
@@ -55,6 +136,47 @@ public sealed class CadReferencesController(AccessCatalog access, IHttpClientFac
         var extension = Path.GetExtension(source.OriginalFilename).ToLowerInvariant();
         if (extension is not (".dxf" or ".dwg") || source.Content.Length > MaxCadBytes)
             return Problem(statusCode: 422, title: "The original is available, but this version cannot be previewed.");
+        return await DecodeAsync(new MemoryStream(source.Content, writable: false), source.Content.Length,
+            extension, sourceSrid, units, token);
+    }
+
+    [HttpPost("{documentId:guid}/{version:int:min(1)}/preview")]
+    public async Task<IActionResult> PreviewLibraryItem(Guid documentId, int version,
+        [FromQuery, Range(1, 999999)] int? sourceSrid,
+        [FromQuery, RegularExpression("m|mm|cm|ft|in|deg")] string? units, CancellationToken token)
+    {
+        var actor = SessionAuthentication.UserId(User);
+        var source = await db.Database.SqlQuery<DocumentContent>($"""
+            SELECT v.original_filename AS "OriginalFilename", v.content_type AS "ContentType", v.content AS "Content"
+            FROM docs.documents d
+            JOIN docs.document_versions v ON v.document_id = d.document_id AND v.version_no = {version}
+            LEFT JOIN operations.ticket_sources ts ON ts.document_id = v.document_id AND ts.version_no = v.version_no
+            WHERE d.document_id = {documentId}
+              AND operations.version_available(d.document_id, v.version_no)
+              AND (
+                  (d.context = 'planning' AND (
+                      ts.ticket_id IS NULL
+                      OR operations.can_open(ts.ticket_id, {actor})
+                      OR EXISTS (
+                          SELECT 1 FROM auth.effective_grants g
+                          WHERE g.user_id = {actor} AND g.layer_id = 'cp_parcel'
+                            AND g.action IN ('ProposeEdit', 'ReadSource', 'UploadPlanningSource', 'Review')
+                      )
+                  ))
+                  OR (d.context = 'feature' AND EXISTS (
+                      SELECT 1 FROM docs.feature_documents fd
+                      JOIN gis.feature_registry f USING (feature_id)
+                      WHERE fd.document_id = d.document_id AND NOT f.archived
+                        AND docs.feature_has_grant(f.feature_id, {actor}, 'View')
+                  ))
+              )
+            LIMIT 1
+            """).SingleOrDefaultAsync(token);
+
+        if (source is null) return NotFound();
+        var extension = Path.GetExtension(source.OriginalFilename).ToLowerInvariant();
+        if (extension is not (".dxf" or ".dwg") || source.Content.Length > MaxCadBytes)
+            return Problem(statusCode: 422, title: "This CAD reference cannot be previewed directly.");
         return await DecodeAsync(new MemoryStream(source.Content, writable: false), source.Content.Length,
             extension, sourceSrid, units, token);
     }

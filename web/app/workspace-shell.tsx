@@ -199,8 +199,9 @@ function ShellInner({ profile, roles, children }: {
   const role = roles.find(item => pathname === rolePath(item));
   const imports = importCopy(locale).archiveScope;
   const removals = locale === "ar" ? "الأرشيف وطلبات الحذف" : "Archive & removals";
-  const layoutsLabel = locale === "ar" ? "لوحات الخرائط" : "Map layouts";
-  const canLayouts = profile.grants.some(g => g.action === "ManageLayout" || g.action === "PublishLayout");
+  const planningFilesLabel = locale === "ar" ? "ملفات التخطيط" : "Planning Files";
+  const canPlanningFiles = roles.includes("planning")
+    || profile.grants.some(g => g.action === "UploadPlanningSource");
   const title = role
     ? copy[role]
     : pathname === "/workspace/dashboard"
@@ -211,8 +212,8 @@ function ShellInner({ profile, roles, children }: {
           ? copy.account
           : pathname === "/workspace/imports"
             ? imports
-            : pathname === "/workspace/layouts" || pathname === "/workspace/tools"
-              ? layoutsLabel
+            : pathname === "/workspace/planning-files"
+              ? planningFilesLabel
               : pathname === "/workspace/removals"
                 ? removals
                 : copy.messages;
@@ -280,16 +281,16 @@ function ShellInner({ profile, roles, children }: {
           <span className="nav-label">{imports}</span>
         </Link>
       )}
-      {canLayouts && (
+      {canPlanningFiles && (
         <Link
-          href="/workspace/layouts"
-          aria-current={pathname === "/workspace/layouts" || pathname === "/workspace/tools" ? "page" : undefined}
-          aria-label={layoutsLabel}
-          title={layoutsLabel}
+          href="/workspace/planning-files"
+          aria-current={pathname === "/workspace/planning-files" ? "page" : undefined}
+          aria-label={planningFilesLabel}
+          title={planningFilesLabel}
           onClick={closeMobile(mobile)}
         >
-          <Icon name="layers" size={19} />
-          <span className="nav-label">{layoutsLabel}</span>
+          <Icon name="upload" size={19} />
+          <span className="nav-label">{planningFilesLabel}</span>
         </Link>
       )}
       {roles.includes("admin") && (
