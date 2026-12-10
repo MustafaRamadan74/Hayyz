@@ -657,7 +657,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
         <details className="editor-details">
           <summary>{labels.references}</summary>
           <div className="editor-fields">
-            {catalog.layers.filter(item => item.srid === 22992).map(item => <label key={item.layerId}>{item.label}
+            {[...catalog.layers].filter(item => item.srid === 22992).sort((a, b) => (a.layerId === layerId ? -1 : b.layerId === layerId ? 1 : 0)).map(item => <label key={item.layerId}>{item.label}
               <select value={rules[item.layerId] ?? "off"} onChange={event => {
                 setRules(old => ({ ...old, [item.layerId]: event.target.value as SnapRules[string] })); setSnap(null);
               }}>

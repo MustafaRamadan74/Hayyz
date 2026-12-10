@@ -379,7 +379,7 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
             </p>
           )}
           {library.data && library.data.length > 0 && (
-            <ul className="editor-selection" style={{ maxBlockSize: "190px", overflowY: "auto" }}>
+            <ul className="cad-library-list" style={{ maxBlockSize: "190px", overflowY: "auto" }}>
               {library.data.map(item => {
                 const active = loadedSource?.documentId === item.documentId && loadedSource.versionNo === item.versionNo;
                 return (

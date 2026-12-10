@@ -26,11 +26,11 @@
 .editor-fieldset .office-search-input { display: flex; gap: .4rem; align-items: end; }
 .editor-search input { flex: 1; }
 .editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px,100%), 1fr)); gap: 8px; }
-.editor-results, .editor-selection, .editor-pair { margin: .5rem 0 0; padding: 0; list-style: none; }
+.editor-results, .editor-selection, .editor-pair, .cad-library-list { margin: .5rem 0 0; padding: 0; list-style: none; }
 .editor-results { display: flex; flex-wrap: wrap; gap: .4rem; }
 .editor-results button { min-block-size: 36px; }
-.editor-selection { margin: 0; display: grid; gap: 4px; }
-.editor-selection li, .editor-pair li {
+.editor-selection, .cad-library-list { margin: 0; display: grid; gap: 4px; }
+.editor-selection li, .editor-pair li, .cad-library-list li {
   display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; justify-content: space-between;
   padding: .3rem .45rem; background: var(--field); border-radius: 6px;
 }
