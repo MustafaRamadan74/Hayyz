@@ -537,8 +537,8 @@ public sealed partial class AssistantOrchestrator(
     [GeneratedRegex(@"\b(?:NAC-[A-Z0-9]+-\d{1,3}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3})\b", RegexOptions.IgnoreCase)]
     private static partial Regex ParcelHintRegex();
     [GeneratedRegex(@"(?:compare|قارن|مقارنة|مقابل|\bvs\b)", RegexOptions.IgnoreCase)] private static partial Regex CompareRegex();
-    [GeneratedRegex(@"(?:layout|قالب|لوحة\s+(?:هندسية|مساحية|خرائطية|أفقية|طولية)|اسقاط|إسقاط|رسم\s+هندسي)", RegexOptions.IgnoreCase)] private static partial Regex LayoutRegex();
-    [GeneratedRegex(@"(?:history|timeline|geometry diff|audit trail|(?:سجل|تاريخ)\s+(?:ال)?(?:تعديلات|تغييرات|تحرير|تغيّر)|تعديلات|تغييرات)", RegexOptions.IgnoreCase)] private static partial Regex HistoryRegex();
+    [GeneratedRegex(@"(?:layout|قالب|لوحة\s+(?:هندسية|مساحية|خرائطية|أفقية|طولية|(?:ال)?قطع[هة])|اسقاط|إسقاط|رسم\s+هندسي)", RegexOptions.IgnoreCase)] private static partial Regex LayoutRegex();
+    [GeneratedRegex(@"(?:history|timeline|geometry diff|audit trail|(?:سجل|تاريخ)\s+(?:ال)?(?:تعديلات|تغييرات|تحرير|تغيّر)|تعديلات|تغييرات|\bتغيّ?ر\b)", RegexOptions.IgnoreCase)] private static partial Regex HistoryRegex();
     [GeneratedRegex(@"(?:documents?|files?|pdf|cad|dwg|dxf|shapefile|مستند|ملف|عقد|مرفق)", RegexOptions.IgnoreCase)] private static partial Regex DocRegex();
     [GeneratedRegex(@"\b(?:pdf|cad|dwg|dxf|shapefile|gdb|excel|xlsx|csv)\b", RegexOptions.IgnoreCase)] private static partial Regex DocumentFormatRegex();
     [GeneratedRegex(@"(?:quality|audit|missing|overdue|ينقصها|نواقص|جودة|تدقيق|الفجوات|المتأخرة)", RegexOptions.IgnoreCase)] private static partial Regex AuditRegex();
