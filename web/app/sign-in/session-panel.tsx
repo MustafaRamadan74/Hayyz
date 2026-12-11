@@ -14,10 +14,14 @@ export default function SessionPanel({ notice }: { notice?: "noRole" | "password
   const { copy, locale, theme } = usePreferences();
   const [pending, setPending] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [ready, setReady] = useState(false);
   const [message, setMessage] = useState<keyof Copy | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => { abortRef.current?.abort(); }, []);
+  useEffect(() => {
+    setReady(true);
+    return () => { abortRef.current?.abort(); };
+  }, []);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -71,7 +75,7 @@ export default function SessionPanel({ notice }: { notice?: "noRole" | "password
       />
       <h1 id="session-title">{copy.signInTitle}</h1>
       <p className="auth-card-subtitle">{copy.signInHint}</p>
-      <form className="ui-form" onSubmit={signIn} aria-busy={pending}>
+      <form method="post" className="ui-form" onSubmit={signIn} aria-busy={pending}>
         <label htmlFor="sign-in-username">{copy.username}</label>
         <input id="sign-in-username" name="username" dir="ltr" autoComplete="username" required maxLength={256} />
         <label htmlFor="sign-in-password">{copy.password}</label>
@@ -96,7 +100,7 @@ export default function SessionPanel({ notice }: { notice?: "noRole" | "password
             <Icon name={showPassword ? "eyeOff" : "eye"} size={18} />
           </button>
         </div>
-        <button type="submit" className="ui-button primary" disabled={pending}>
+        <button type="submit" className="ui-button primary" disabled={!ready || pending}>
           {pending ? copy.signingIn : copy.signIn}
         </button>
       </form>
@@ -216,7 +220,7 @@ export function AccountPanel({ profile }: { profile: Profile }) {
           {ar ? "تغيير كلمة المرور" : "Change My Password"}
         </h2>
         <p className="review-subtle" style={{ marginBlockEnd: "12px" }}>{copy.passwordError}</p>
-        <form className="ui-form" onSubmit={submitPassword} aria-busy={pending}>
+        <form method="post" className="ui-form" onSubmit={submitPassword} aria-busy={pending}>
           <label htmlFor="account-current-pw">{copy.currentPassword}</label>
           <div className="password-field-wrap">
             <input
