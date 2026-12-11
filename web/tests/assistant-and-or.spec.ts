@@ -96,7 +96,21 @@ test.describe("ACUD Enterprise AI & Advanced OR Master Plan E2E", () => {
     await expect(sendBtn).toBeVisible({ timeout: 15_000 });
 
     // 5. Query Filtered Table + Streaming Excel (.xlsx) & Chunked PDF Export
-    await page.locator(".ai-new-btn").click();
+    let allowSessionCreation!: () => void;
+    const creationGate = new Promise<void>(resolve => { allowSessionCreation = resolve; });
+    const sessionEndpoint = /\/api\/v1\/assistant\/sessions$/;
+    await page.route(sessionEndpoint, async route => {
+      if (route.request().method() === "POST") await creationGate;
+      await route.continue();
+    });
+    try {
+      await page.locator(".ai-new-btn").click();
+      await expect(qInput).toBeDisabled();
+    } finally {
+      allowSessionCreation();
+    }
+    await expect(qInput).toBeEnabled();
+    await page.unroute(sessionEndpoint);
     await expect(page.locator(".ai-quick-grid")).toBeVisible({ timeout: 10_000 });
 
     await qInput.fill("هات كل قطع المحفظة");

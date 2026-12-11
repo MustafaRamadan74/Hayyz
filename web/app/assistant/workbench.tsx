@@ -96,6 +96,8 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
+  const [switchingSession, setSwitchingSession] = useState(false);
+  const sessionRevision = useRef(0);
 
   // Composer & SSE Stream
   const [question, setQuestion] = useState("");
@@ -132,9 +134,19 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
   }, []);
 
   const openSession = useCallback(async (sessionId: string) => {
+    const revision = ++sessionRevision.current;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+    setSwitchingSession(true);
     setActiveSessionId(sessionId);
+    setTurns([]);
+    setParcel("");
+    setHighlightFeatureIds([]);
+    setHighlightReason(null);
     try {
       const detail = await apiJson<SessionDetailDto>(`assistant/sessions/${sessionId}`);
+      if (revision !== sessionRevision.current) return;
       setTurns(mapDetailToTurns(detail));
       const ctxIds = detail.session.activeContext?.activeFeatureIds ?? [];
       if (ctxIds.length > 0) {
@@ -145,17 +157,24 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
         setParcel(detail.session.activeContext.activeParcelLabel);
       }
     } catch {
-      toast.error(ar ? "تعذر تحميل سجل الجلسة." : "Failed to load session history.");
+      if (revision === sessionRevision.current) {
+        setActiveSessionId(null);
+        toast.error(ar ? "تعذر تحميل سجل الجلسة." : "Failed to load session history.");
+      }
+    } finally {
+      if (revision === sessionRevision.current) setSwitchingSession(false);
     }
   }, [ar]);
 
   useEffect(() => {
+    let mounted = true;
     void (async () => {
       const list = await loadSessions();
-      if (list.length > 0) {
+      if (mounted && sessionRevision.current === 0 && list.length > 0) {
         await openSession(list[0].sessionId);
       }
     })();
+    return () => { mounted = false; };
   }, [loadSessions, openSession]);
 
   useEffect(() => {
@@ -190,21 +209,28 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
   }, [turns.length]);
 
   async function createNewSession() {
+    const revision = ++sessionRevision.current;
     if (streaming) stopStreaming();
+    setSwitchingSession(true);
+    setActiveSessionId(null);
+    setTurns([]);
+    setParcel("");
+    setHighlightFeatureIds([]);
+    setHighlightReason(null);
     try {
       const created = await apiJson<SessionSummaryDto>("assistant/sessions", {
         method: "POST",
         body: { lang: locale },
       });
+      if (revision !== sessionRevision.current) return;
       setActiveSessionId(created.sessionId);
-      setTurns([]);
-      setParcel("");
-      setHighlightFeatureIds([]);
-      setHighlightReason(null);
+      setSwitchingSession(false);
       await loadSessions(sessionSearch);
     } catch {
-      setActiveSessionId(null);
-      setTurns([]);
+      if (revision === sessionRevision.current) {
+        setSwitchingSession(false);
+        toast.error(ar ? "تعذر إنشاء جلسة جديدة." : "Could not create a new session.");
+      }
     }
   }
 
@@ -228,7 +254,8 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
 
   async function askQuestion(text: string, parcelHint?: string, featureId?: string, actionOverride?: string) {
     const trimmed = text.trim();
-    if (!trimmed || streaming) return;
+    if (!trimmed || streaming || switchingSession) return;
+    sessionRevision.current++;
 
     setWorkspaceTab("chat");
     setQuestion("");
@@ -278,7 +305,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done || controller.signal.aborted) break;
         buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
         let boundary: number;
@@ -388,8 +415,10 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
         toast.error(ar ? "تعذر إتمام الطلب للمساعد الذكي." : "Failed to complete AI Assistant request.");
       }
     } finally {
-      abortRef.current = null;
-      setStreaming(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setStreaming(false);
+      }
       setTurns(prev => prev.map(t => (t.id === turnId ? { ...t, streaming: false, statusStep: undefined } : t)));
     }
   }
@@ -608,6 +637,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                     <input
                       type="text"
                       className="ai-parcel-input"
+                      disabled={switchingSession}
                       dir={textDirection(parcel)}
                       value={parcel}
                       onChange={e => setParcel(e.target.value)}
@@ -617,6 +647,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                     <input
                       type="text"
                       className="ai-question-input"
+                      disabled={switchingSession}
                       dir={textDirection(question)}
                       value={question}
                       onChange={e => setQuestion(e.target.value)}
@@ -637,7 +668,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                         {ar ? "إيقاف التوليد" : "Stop"}
                       </button>
                     ) : (
-                      <button type="submit" className="ui-button primary ai-send-btn" disabled={!question.trim()}>
+                      <button type="submit" className="ui-button primary ai-send-btn" disabled={switchingSession || !question.trim()}>
                         <Icon name="send" size={16} />
                         {ar ? "إرسال" : "Send"}
                       </button>
