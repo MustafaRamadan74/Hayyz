@@ -6,7 +6,8 @@ import json
 from os import environ
 from pathlib import Path
 from shutil import copyfileobj
-from subprocess import DEVNULL, SubprocessError, run
+from subprocess import DEVNULL, PIPE, SubprocessError, run
+import sys
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 
@@ -76,7 +77,7 @@ class Renderer(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        if self.path not in ("/render", "/render-chunked"):
+        if self.path not in ("/render", "/render-chunked", "/extract-text"):
             self.send_error(404)
             return
         try:
@@ -97,6 +98,18 @@ class Renderer(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(30)
             raw = self.rfile.read(size)
+            if self.path == "/extract-text":
+                if not raw.startswith(b"%PDF-"):
+                    self.send_error(422)
+                    return
+                extracted = run([sys.executable, __file__, "--extract-text"], input=raw, stdout=PIPE,
+                                stderr=DEVNULL, timeout=8, check=True).stdout
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(extracted)))
+                self.end_headers()
+                self.wfile.write(extracted)
+                return
             if self.path == "/render":
                 pdf = _render_html_to_pdf(raw, timeout_seconds=35)
             else:
@@ -150,4 +163,32 @@ class Renderer(BaseHTTPRequestHandler):
                 copyfileobj(pdf, self.wfile, length=64 * 1024)
 
 
-ThreadingHTTPServer((environ.get("ACUD_WORKER_HOST", "0.0.0.0"), 8090), Renderer).serve_forever()
+def extract_text() -> None:
+    import resource
+    from pypdf import PdfReader
+
+    resource.setrlimit(resource.RLIMIT_AS, (192 * 1024 * 1024, 192 * 1024 * 1024))
+    resource.setrlimit(resource.RLIMIT_CPU, (6, 7))
+    reader = PdfReader(BytesIO(sys.stdin.buffer.read(MAX_BODY_BYTES)))
+    if reader.is_encrypted:
+        raise ValueError("Encrypted PDF")
+    pages = []
+    remaining = 180_000
+    for number, page in enumerate(reader.pages[:60], 1):
+        try:
+            content = (page.extract_text() or "")[:min(12_000, remaining)]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if content.strip():
+            pages.append({"page": number, "text": content})
+            remaining -= len(content)
+        if remaining <= 0:
+            break
+    sys.stdout.write(json.dumps({"pages": pages}, ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    if "--extract-text" in sys.argv:
+        extract_text()
+    else:
+        ThreadingHTTPServer((environ.get("ACUD_WORKER_HOST", "0.0.0.0"), 8090), Renderer).serve_forever()

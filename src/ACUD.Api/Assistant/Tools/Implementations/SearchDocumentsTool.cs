@@ -13,7 +13,7 @@ namespace ACUD.Api.Assistant.Tools.Implementations;
 /// 3) imports.jobs (Shapefiles / GeoJSON / GPKG / FileGDB archives)
 /// 4) records.sheet_imports (Excel / CSV staged attribute sheets)
 /// </summary>
-public sealed class SearchDocumentsTool(ACUDDbContext db) : IAssistantTool
+public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evidence) : IAssistantTool
 {
     public string Name => "search_documents";
     public string Description => "Search across all 4 official archive stores with permission gating on unapproved versions.";
@@ -196,6 +196,38 @@ public sealed class SearchDocumentsTool(ACUDDbContext db) : IAssistantTool
             r.SourceType, r.DocumentId, r.VersionNo, r.FeatureId, r.ParcelLabel,
             r.Title, r.OriginalFilename, r.FileExtension, r.ContentType, r.SizeBytes,
             r.UploadedAt, r.Approved, r.CanOpen, r.PreviewUrl, r.DownloadUrl, r.InspectUrl)).ToArray();
+
+        if (context.RawQuestion is { } question && DocumentEvidence.IsContentQuestion(question))
+        {
+            var matches = new List<(AssistantDocumentItem File, DocumentEvidence.Passage Passage)>();
+            foreach (var file in items.Where(i => i.SourceType == "feature_document" && i.CanOpen && i.FeatureId.HasValue && i.SizeBytes <= 5 * 1024 * 1024)
+                .DistinctBy(i => i.DocumentId).Take(8))
+            {
+                try
+                {
+                    foreach (var passage in await evidence.FindAsync(actor, file.FeatureId!.Value, file.DocumentId, file.VersionNo, question, token))
+                        matches.Add((file, passage));
+                }
+                catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or JsonException or IOException or InvalidDataException or OperationCanceledException)
+                {
+                    // A corrupt or unavailable file must not suppress evidence from other documents.
+                }
+            }
+            var cited = matches.Take(5).ToArray();
+            var paragraphs = string.Join("\n\n", cited.Select(m => $"**{m.File.Title} · {m.Passage.Location}**\n{m.Passage.Text}"));
+            var citedFiles = cited.Select(m => m.File).DistinctBy(f => (f.DocumentId, f.VersionNo)).ToArray();
+            var shownFiles = citedFiles.Length > 0 ? citedFiles : items.Where(i => i.CanOpen).ToArray();
+            return new ToolExecutionResult
+            {
+                Status = "Answered", ToolName = Name, Mode = "document_content",
+                AnswerAr = cited.Length > 0 ? $"**النص من الملف نفسه**\n\n{paragraphs}" : "لم أجد نصًا مطابقًا في الملفات المقروءة المتاحة لك. تقدر تفتح أو تحمّل النسخة الأصلية من روابط الملفات أدناه. الصور وملفات PDF الممسوحة ضوئيًا من غير طبقة نصية تحتاج قراءة ضوئية.",
+                AnswerEn = cited.Length > 0 ? $"**Evidence from the source document**\n\n{paragraphs}" : "No matching readable text was found in the files available to you. Use the links to open or download the originals. Images and scanned PDFs without a text layer require OCR.",
+                SummaryFacts = cited.Select(m => new { m.File.Title, m.Passage.Location, m.Passage.Text }).ToArray(),
+                Documents = shownFiles,
+                HighlightFeatureIds = shownFiles.Where(i => i.FeatureId.HasValue).Select(i => i.FeatureId!.Value).Distinct().ToArray(),
+                ContextParcelLabel = parcelId ?? context.ActiveParcelLabel
+            };
+        }
 
         var approvedCnt = items.Count(i => i.Approved);
         var unapprovedCnt = items.Length - approvedCnt;

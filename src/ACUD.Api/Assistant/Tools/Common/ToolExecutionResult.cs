@@ -173,10 +173,10 @@ public sealed class ToolExecutionResult
     public AssistantBreakdown[] Breakdown { get; init; } = [];
     public Dictionary<string, string>? Facts { get; init; }
     public AssistantSource[] Sources { get; init; } = [];
-    public Guid[] HighlightFeatureIds { get; init; } = [];
+    public Guid[] HighlightFeatureIds { get; set; } = [];
     public double[]? HighlightExtent { get; init; }
-    public string? HighlightReasonEn { get; init; }
-    public string? HighlightReasonAr { get; init; }
+    public string? HighlightReasonEn { get; set; }
+    public string? HighlightReasonAr { get; set; }
     public Guid? ExportToken { get; init; }
     public AssistantTablePreview? Table { get; init; }
     public AssistantDocumentItem[]? Documents { get; init; }

@@ -112,7 +112,6 @@ public sealed class CompareEntitiesTool(ACUDDbContext db) : IAssistantTool
             Followups =
             [
                 new("Run Quality Audit", "فحص جودة بيانات المقارنة", $"Run data quality audit for {registered.FirstOrDefault()?.ResolvedEntity ?? "all districts"}", "run_data_quality_audit"),
-                new("Optimize Portfolio (OR)", "تشغيل محرك التحسين OR", "Optimize land portfolio with OR-Tools", "optimize_land_portfolio")
             ],
             ContextDistrict = entityType == "district" && registered.Length > 0 ? registered[0].ResolvedEntity : context.ActiveDistrict,
             ContextDeveloper = entityType == "developer" && registered.Length > 0 ? registered[0].ResolvedEntity : context.ActiveDeveloper

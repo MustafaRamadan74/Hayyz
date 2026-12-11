@@ -8,17 +8,15 @@ import { Icon } from "../icons";
 import type { ParcelMapFeature, Profile, WorkspaceRole } from "../lib/workspace";
 import { primaryParcelRole, rolePath, textDirection } from "../lib/workspace";
 import { usePreferences } from "../preferences";
-import type { MapHealthBand } from "../workspace-map";
 import AssistantTurnCard from "./components/AssistantTurnCard";
 import DocumentPreviewModal from "./components/DocumentPreviewModal";
 import LayoutPreviewModal from "./components/LayoutPreviewModal";
-import OrCommandPanel from "./components/OrCommandPanel";
 import SessionSidebar from "./components/SessionSidebar";
 import { apiJson, fetchCsrfToken } from "./components/api";
 import type {
   AssistantDocumentItem,
   AssistantLayoutResult,
-  AssistantOrPayload,
+
   AssistantReplyPayload,
   AssistantSuggestedAction,
   ConversationTurn,
@@ -35,7 +33,6 @@ const QUICK_PROMPTS = {
     { label: "أراضي الحي السابع R7", question: "هات كل قطع الحي السابع R7 مع تصدير جدول البيانات." },
     { label: "مقارنة المطورين", question: "قارن بين شركة طلعت مصطفى وبالم هيلز في المحفظة." },
     { label: "فحص جودة البيانات", question: "اعمل فحص جودة البيانات للقطع التي ينقصها ترخيص أو ملفات." },
-    { label: "تحسين المحفظة (OR)", question: "اقترح خطة تحسين المحفظة وطرح الأراضي بالمتابعة والخدمات." },
     { label: "لوحة قطعة NAC-A-01", question: "اعرض اللوحة الهندسية للقطعة NAC-A-01 جاهزة للطباعة.", parcel: "NAC-A-01" },
   ],
   en: [
@@ -43,7 +40,6 @@ const QUICK_PROMPTS = {
     { label: "District R7 Parcels", question: "List all parcels in District R7 with exportable table metrics." },
     { label: "Compare Developers", question: "Compare TMG and Palm Hills across parcel count, area, and licensing." },
     { label: "Data Quality Audit", question: "Run a data quality audit highlighting missing licenses, attachments, or overdue follow-ups." },
-    { label: "OR-Tools Plan", question: "Optimize the land portfolio balancing tracking risk, revenue release, and service coverage." },
     { label: "Parcel Sheet NAC-A-01", question: "Generate the architectural parcel layout sheet for NAC-A-01.", parcel: "NAC-A-01" },
   ],
 };
@@ -57,6 +53,7 @@ function mapDetailToTurns(detail: SessionDetailDto): ConversationTurn[] {
     const next = msgs[i + 1]?.role === "assistant" ? msgs[i + 1] : null;
     if (next) i++;
     const structured = (next?.structuredPayload ?? null) as AssistantReplyPayload | null;
+    if ((structured?.toolName ?? next?.toolName) === "optimize_land_portfolio") continue;
     const reply: AssistantReplyPayload = structured
       ? { ...structured }
       : {
@@ -83,10 +80,6 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
     roles.some(r => r === "board" || r === "planning" || r === "editor" || r === "review" || r === "admin");
 
   // Navigation & Panels
-  const [workspaceTab, setWorkspaceTab] = useState<"chat" | "or">(() => {
-    if (typeof window === "undefined") return "chat";
-    return new URLSearchParams(window.location.search).get("tab") === "or" ? "or" : "chat";
-  });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mapOpen, setMapOpen] = useState(true);
 
@@ -110,13 +103,10 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
   const [mapFeatures, setMapFeatures] = useState<ParcelMapFeature[]>([]);
   const [highlightFeatureIds, setHighlightFeatureIds] = useState<string[]>([]);
   const [highlightReason, setHighlightReason] = useState<string | null>(null);
-  const [healthOverlay, setHealthOverlay] = useState<MapHealthBand[]>([]);
-  const [showHealthOverlay, setShowHealthOverlay] = useState(false);
 
   // Modals & OR Hand-off
   const [previewDoc, setPreviewDoc] = useState<AssistantDocumentItem | null>(null);
   const [previewLayout, setPreviewLayout] = useState<AssistantLayoutResult | null>(null);
-  const [handoffPlan, setHandoffPlan] = useState<AssistantOrPayload | null>(null);
 
   const loadSessions = useCallback(async (q?: string) => {
     setSessionsLoading(true);
@@ -256,8 +246,8 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
     const trimmed = text.trim();
     if (!trimmed || streaming || switchingSession) return;
     sessionRevision.current++;
+    setMapOpen(true);
 
-    setWorkspaceTab("chat");
     setQuestion("");
     const activeParcel = parcelHint?.trim() || parcel.trim() || undefined;
     const turnId = crypto.randomUUID();
@@ -335,8 +325,10 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
           } else if (eventName === "data") {
             const payload = parsed as unknown as AssistantReplyPayload;
             if (payload.sessionId) setActiveSessionId(payload.sessionId);
+            setHighlightFeatureIds(payload.highlightFeatureIds ?? []);
+            setHighlightReason(null);
             if (payload.highlightFeatureIds && payload.highlightFeatureIds.length > 0) {
-              setHighlightFeatureIds(payload.highlightFeatureIds);
+              setMapOpen(true);
               setHighlightReason(ar ? (payload.highlightReasonAr || null) : (payload.highlightReasonEn || null));
             }
             setTurns(prev =>
@@ -518,29 +510,10 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
           </div>
 
           <div className="ai-topbar-actions">
-            <div className="ai-mode-switch" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceTab === "chat"}
-                className={workspaceTab === "chat" ? "is-active" : ""}
-                onClick={() => setWorkspaceTab("chat")}
-              >
-                <Icon name="assistant" size={14} />
-                {ar ? "المساعد الذكي" : "AI Analyst"}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workspaceTab === "or"}
-                className={workspaceTab === "or" ? "is-active" : ""}
-                onClick={() => setWorkspaceTab("or")}
-              >
-                <Icon name="sliders" size={14} />
-                {ar ? "تحسين المحفظة (OR)" : "OR Portfolio Studio"}
-              </button>
-            </div>
-
+            <button type="button" className="ui-button secondary ai-btn-sm" disabled={streaming || switchingSession}
+              onClick={() => void askQuestion(ar ? "افحص جودة بيانات محفظة الأراضي واعرض النواقص وأولويات الإصلاح" : "Audit portfolio data quality and show the gaps to fix", undefined, undefined, "run_data_quality_audit")}>
+              {ar ? "تدقيق جودة البيانات" : "Data Quality Audit"}
+            </button>
             <button
               type="button"
               className={`ui-button ai-btn-sm ${mapOpen ? "primary" : "secondary"}`}
@@ -569,8 +542,8 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
         </header>
 
         <div className={`ai-body-grid ${mapOpen ? "with-map" : "full-width"}`}>
-          <div className="ai-primary-col">
-            {workspaceTab === "chat" ? (
+          <div className="ai-primary-col" dir={ar ? "rtl" : "ltr"}>
+
               <div className="ai-chat-column">
                 <div className="ai-thread" ref={threadRef}>
                   {turns.length === 0 ? (
@@ -580,13 +553,13 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                       </div>
                       <h2>
                         {ar
-                          ? "المساعد التنفيذي المدعوم بالتحقق العددي الصارم ومحرك OR-Tools"
-                          : "Deterministic GIS Analyst · Hallucination-Guarded · Google OR-Tools"}
+                          ? "مساعد الأراضي والمستندات"
+                          : "Parcel and Document Assistant"}
                       </h2>
                       <p>
                         {ar
-                          ? "اسأل بالعربية الفصحى أو العامية المصرية أو الإنجليزية، استخرج كشوف Excel وملفات PDF، قارن المطورين، اطبع لوحات هندسية، وشغّل خطط الطرح المثلى."
-                          : "Ask in Arabic, Egyptian dialect, or English — inspect parcels, search deeds, compare developers, print custom architectural overlays, export SAX Excel, and optimize land release."}
+                          ? "اسأل بالعربية الفصحى أو العامية المصرية أو الإنجليزية، استخرج كشوف Excel وملفات PDF، قارن المطورين، اطبع لوحات هندسية."
+                          : "Ask in Arabic, Egyptian dialect, or English — inspect parcels, search deeds, compare developers, print custom architectural overlays, export SAX Excel."}
                       </p>
                       <div className="ai-quick-grid">
                         {QUICK_PROMPTS[locale].map(q => (
@@ -621,10 +594,6 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                         }}
                         onOpenDocument={setPreviewDoc}
                         onOpenLayout={setPreviewLayout}
-                        onOpenInOrStudio={plan => {
-                          setHandoffPlan(plan);
-                          setWorkspaceTab("or");
-                        }}
                         onRegenerate={old => void askQuestion(old.question, old.parcelHint)}
                         onExportBriefPdf={tItem => void handleExportBriefPdf(tItem)}
                       />
@@ -654,7 +623,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                       placeholder={
                         ar
                           ? "اكتب سؤالك هنا… (مثال: قارن طلعت مصطفى وبالم هيلز أو هات قطع الحي السابع R7)"
-                          : "Ask anything… (e.g., Compare TMG vs Palm Hills or optimize portfolio)"
+                          : "Ask anything… (e.g., Compare TMG vs Palm Hills or show parcels in R7)"
                       }
                       aria-label={ar ? "سؤال المساعد" : "Assistant question"}
                     />
@@ -676,29 +645,10 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                   </div>
                 </form>
               </div>
-            ) : (
-              <div className="ai-or-scroll">
-                <OrCommandPanel
-                  locale={locale}
-                  externalPlan={handoffPlan}
-                  onHighlightParcels={(ids, reason) => {
-                    setHighlightFeatureIds(ids);
-                    setHighlightReason(reason);
-                    setMapOpen(true);
-                  }}
-                  onUpdateHealthOverlay={setHealthOverlay}
-                  showHealthOverlay={showHealthOverlay}
-                  onToggleHealthOverlay={() => {
-                    setShowHealthOverlay(v => !v);
-                    setMapOpen(true);
-                  }}
-                />
-              </div>
-            )}
           </div>
 
           {mapOpen && (
-            <aside className="ai-map-pane" aria-label={ar ? "الخريطة المتزامنة" : "Synced Spatial Map"}>
+            <aside className="ai-map-pane" dir={ar ? "rtl" : "ltr"} aria-label={ar ? "الخريطة المتزامنة" : "Synced Spatial Map"}>
               <WorkspaceMap
                 features={mapFeatures}
                 highlightFeatureIds={highlightFeatureIds}
@@ -707,8 +657,6 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                   setHighlightFeatureIds([]);
                   setHighlightReason(null);
                 }}
-                healthOverlay={healthOverlay}
-                showHealthOverlay={showHealthOverlay}
               />
             </aside>
           )}

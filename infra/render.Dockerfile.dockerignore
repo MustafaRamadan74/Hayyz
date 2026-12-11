@@ -12,11 +12,6 @@
 !infra/shapefile/
 !infra/shapefile/reader.py
 !infra/shapefile/cad.py
-!infra/or-engine/
-!infra/or-engine/app.py
-!infra/or-engine/requirements.txt
-!infra/or-engine/solvers/
-!infra/or-engine/solvers/*.py
 **/.env*
 **/.local/
 **/bin/

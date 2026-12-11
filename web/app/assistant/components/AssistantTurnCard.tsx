@@ -7,7 +7,7 @@ import { Icon } from "../../icons";
 import type {
   AssistantDocumentItem,
   AssistantLayoutResult,
-  AssistantOrPayload,
+
   AssistantSuggestedAction,
   ConversationTurn,
 } from "../types";
@@ -37,7 +37,6 @@ export default function AssistantTurnCard({
   onHighlightParcels,
   onOpenDocument,
   onOpenLayout,
-  onOpenInOrStudio,
   onRegenerate,
   onExportBriefPdf,
 }: {
@@ -49,7 +48,6 @@ export default function AssistantTurnCard({
   onHighlightParcels: (ids: string[], reason?: string | null) => void;
   onOpenDocument: (doc: AssistantDocumentItem) => void;
   onOpenLayout: (layout: AssistantLayoutResult) => void;
-  onOpenInOrStudio: (plan: AssistantOrPayload) => void;
   onRegenerate: (turn: ConversationTurn) => void;
   onExportBriefPdf: (turn: ConversationTurn) => void;
 }) {
@@ -57,7 +55,6 @@ export default function AssistantTurnCard({
   const inspectRole = primaryParcelRole(roles);
   const { reply } = turn;
   const answer = ar ? (reply.answerAr || reply.answerEn || "") : (reply.answerEn || reply.answerAr || "");
-  const [openWhyIds, setOpenWhyIds] = useState<Record<string, boolean>>({});
 
   async function copyNarrative() {
     if (!answer) return;
@@ -307,6 +304,12 @@ export default function AssistantTurnCard({
                       <Icon name="eye" size={13} />
                       {ar ? "معاينة" : "Preview"}
                     </button>
+                    {doc.downloadUrl && (
+                      <a href={doc.downloadUrl} className="ui-button secondary ai-btn-sm" download>
+                        <Icon name="download" size={13} />
+                        {ar ? "تحميل الملف" : "Download file"}
+                      </a>
+                    )}
                     {doc.inspectUrl && (
                       <Link href={doc.inspectUrl} className="ui-button secondary ai-btn-sm">
                         <Icon name="external" size={13} />
@@ -338,46 +341,6 @@ export default function AssistantTurnCard({
           </div>
         )}
 
-        {/* OR-Tools Optimization Summary Card */}
-        {reply.optimization && (
-          <div className="ai-card-panel">
-            <div className="ai-panel-title">
-              <strong>{ar ? "خطة الإدارة المثلى للمحفظة (OR-Tools HiGHS)" : "OR-Tools Optimal Portfolio Plan"}</strong>
-              <button type="button" className="ui-button primary ai-btn-sm" onClick={() => onOpenInOrStudio(reply.optimization!)}>
-                <Icon name="sliders" size={14} />
-                {ar ? "تخصيص السيناريو والمقارنة (What-If)" : "Open What-If Studio & Adopt"}
-              </button>
-            </div>
-            <div className="ai-or-summary-strip">
-              <div><small>{ar ? "متابعة" : "Track"}</small><strong>{reply.optimization.summary.trackedCount}</strong></div>
-              <div><small>{ar ? "طرح" : "Release"}</small><strong>{reply.optimization.summary.releasedCount}</strong></div>
-              <div><small>{ar ? "خدمات" : "Service"}</small><strong>{reply.optimization.summary.serviceCount}</strong></div>
-              <div><small>{ar ? "السكان المخدومون" : "Pop. Covered"}</small><strong dir="ltr">{reply.optimization.summary.populationCovered.toLocaleString()}</strong></div>
-            </div>
-            <div className="ai-or-mini-rows">
-              {reply.optimization.assignments.filter(a => a.action !== "hold").slice(0, 6).map(a => {
-                const open = !!openWhyIds[a.featureId];
-                return (
-                  <div key={a.featureId} className="ai-or-mini-row">
-                    <div>
-                      <strong>{a.parcelNumber}</strong> · <span className={`ai-action-tag action-${a.action}`}>{a.action.toUpperCase()}</span>
-                      {open && <p className="ai-why-text">{ar ? a.whySelectedAr : a.whySelectedEn}</p>}
-                    </div>
-                    <button
-                      type="button"
-                      className="ai-why-btn"
-                      onClick={() => setOpenWhyIds(prev => ({ ...prev, [a.featureId]: !prev[a.featureId] }))}
-                    >
-                      {ar ? "لماذا؟" : "Why?"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Server-Paginated Exportable Data Table */}
         {reply.table && (
           <ServerPaginatedTable
             initialTable={reply.table}
@@ -401,7 +364,7 @@ export default function AssistantTurnCard({
         {/* 2-4 Smart Follow-Up Chips */}
         {!turn.streaming && reply.followups && reply.followups.length > 0 && (
           <div className="ai-followup-chips">
-            {reply.followups.slice(0, 4).map((f, i) => (
+            {reply.followups.filter(f => f.toolHint !== "optimize_land_portfolio").slice(0, 4).map((f, i) => (
               <button key={i} type="button" className="ai-chip" onClick={() => onFollowupClick(f)}>
                 <Icon name="sparkles" size={13} />
                 <span>{ar ? f.labelAr : f.labelEn}</span>

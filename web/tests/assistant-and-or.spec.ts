@@ -31,12 +31,12 @@ async function signIn(page: Page, username: string, workspace: string) {
   await expect(page).toHaveURL(`/workspace/${workspace}`, { timeout: 60_000 });
 }
 
-test.describe("ACUD Enterprise AI & Advanced OR Master Plan E2E", () => {
+test.describe("ACUD Assistant Master Plan E2E", () => {
   test.skip(Boolean(skipReason), skipReason);
   test.setTimeout(180_000);
   test.use({ actionTimeout: 12_000, navigationTimeout: 30_000 });
 
-  test("Assistant streaming, sessions, layouts, exports and portfolio scenarios", async ({ page }, testInfo) => {
+  test("Assistant streaming, sessions, layouts, and exports", async ({ page }, testInfo) => {
     await signIn(page, "board01", "board");
 
     // 1. Navigate to /workspace/assistant & verify map + Arabic workspace
@@ -194,42 +194,6 @@ test.describe("ACUD Enterprise AI & Advanced OR Master Plan E2E", () => {
       .toMatchObject({ xPct: 10.5, maskBackgroundColor: "#d6e3ef" });
     await layoutDialog.getByLabel(/Close|إغلاق/i).click();
 
-    // 7. OR Portfolio Studio: Health Bands + What-If + Scenario A vs B Compare + Why Selected? + Adopt + Sync
-    await page.getByRole("tab", { name: /OR Portfolio|تحسين المحفظة/i }).click();
-    await expect(page.locator(".ai-band-grid")).toBeVisible({ timeout: 20_000 });
-
-    // Overlay Health Bands on Map
-    await page.getByRole("button", { name: /Overlay Health|عرض ألوان الصحة/i }).click();
-
-    // Run Scenario A Optimization (HiGHS MILP)
-    const runOrBtn = page.getByRole("button", { name: /Run Optimization|تشغيل المحسن/i });
-    await runOrBtn.click();
-    await expect(page.locator(".ai-or-result")).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator(".ai-or-meta-bar")).toContainText(/HIGHS/i);
-
-    // Run Scenario B Optimization with different sliders
-    await page.locator(".ai-slider-grid input[type='range']").nth(3).fill("6");
-    await runOrBtn.click();
-    await expect(page.locator(".ai-or-compare-bar")).toBeVisible({ timeout: 30_000 });
-
-    // Compare A vs B & expand Why Selected?
-    await page.getByRole("button", { name: /Compare A vs B|مقارنة الفروق/i }).click();
-    await expect(page.locator(".ai-compare-box")).toBeVisible({ timeout: 15_000 });
-
-    await page.locator(".ai-why-btn").first().click();
-    await expect(page.locator(".ai-why-text").first()).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("04-or-studio-compare.png"), fullPage: true });
-
-    // Board can adopt a feasible plan, while global sync is restricted to administrators.
-    const adoption = page.waitForResponse(response => response.request().method() === "POST" && /\/or\/portfolio-plan\/[^/]+\/adopt$/.test(response.url()));
-    await page.getByRole("button", { name: /Adopt Plan|اعتماد الخطة/i }).click();
-    const adopted = await adoption;
-    expect(adopted.ok()).toBeTruthy();
-    expect((await adopted.json()).followupsCreated).toBeGreaterThan(0);
-    await expect(page.getByRole("button", { name: /Sync with Live|مزامنة تلقائية/i })).toHaveCount(0);
-
-    // Confirm archive from the chat workspace.
-    await page.getByRole("tab", { name: /AI Analyst|المساعد الذكي/i }).click();
     const sideRow = page.locator(".ai-session-row").first();
     await sideRow.hover();
     const [archived] = await Promise.all([

@@ -3,24 +3,24 @@
 import { useEffect, useRef, useState } from "react";
 import OlMap from "ol/Map";
 import View from "ol/View";
-import Projection from "ol/proj/Projection";
 import GeoJSON from "ol/format/GeoJSON";
 import VectorLayer from "ol/layer/Vector";
+import TileLayer from "ol/layer/Tile";
+import OSM from "ol/source/OSM";
 import VectorSource from "ol/source/Vector";
 import Feature from "ol/Feature";
 import LineString from "ol/geom/LineString";
 import Point from "ol/geom/Point";
 import { Fill, Stroke, Style, Circle as CircleStyle } from "ol/style";
-import { ScaleLine } from "ol/control";
-import { boundingExtent, isEmpty } from "ol/extent";
+import { Attribution, ScaleLine } from "ol/control";
+import { createEmpty, extend, isEmpty } from "ol/extent";
 import type { Extent } from "ol/extent";
 import type { Geometry } from "ol/geom";
 import type { ParcelMapFeature, Theme } from "./lib/workspace";
 import { Icon } from "./icons";
-import { createMapInteractions, middleMouseMapHandlers } from "./lib/basemaps";
+import { createMapInteractions, ensureRedBeltProjection, middleMouseMapHandlers } from "./lib/basemaps";
 import { usePreferences } from "./preferences";
 
-const projection = new Projection({ code: "EPSG:22992", units: "m" });
 const mapLayers = ["approved", "cad", "proposed", "snap", "highlight"] as const;
 type LayerKey = typeof mapLayers[number];
 type MapState = { map: OlMap; layers: Record<LayerKey, VectorLayer<VectorSource<Feature<Geometry>>>>; extent: Extent | null };
@@ -57,7 +57,7 @@ function healthBandStroke(band: string): string {
   }
 }
 
-function styles(theme: Theme, highlightPulse: boolean) {
+function styles(theme: Theme) {
   const dark = theme === "dark";
   return {
     approved: new Style({
@@ -74,8 +74,8 @@ function styles(theme: Theme, highlightPulse: boolean) {
       }),
     }),
     highlight: new Style({
-      fill: new Fill({ color: highlightPulse ? "rgba(220, 31, 38, 0.36)" : "rgba(245, 158, 11, 0.28)" }),
-      stroke: new Stroke({ color: highlightPulse ? "#dc1f26" : "#f59e0b", width: highlightPulse ? 3.8 : 2.8 }),
+      fill: new Fill({ color: "rgba(237, 73, 38, 0.46)" }),
+      stroke: new Stroke({ color: "#a82010", width: 4 }),
     }),
   };
 }
@@ -104,18 +104,12 @@ export default function WorkspaceMap({
   const state = useRef<MapState | null>(null);
   const [visible, setVisible] = useState({ approved: true, cad: true, proposed: true, snap: true, highlight: true });
   const [coordinates, setCoordinates] = useState<string | null>(null);
-  const [pulsePhase, setPulsePhase] = useState(true);
+  const [basemapReady, setBasemapReady] = useState(false);
   const available = sample ? (["approved", "cad", "proposed", "snap"] as const) : (["approved"] as const);
-  const highlightSet = new Set((highlightFeatureIds ?? []).map(x => x.toLowerCase()));
-
-  useEffect(() => {
-    if (!highlightFeatureIds || highlightFeatureIds.length === 0) return;
-    const timer = window.setInterval(() => setPulsePhase(v => !v), 750);
-    return () => window.clearInterval(timer);
-  }, [highlightFeatureIds]);
 
   useEffect(() => {
     if (!target.current) return;
+    const projection = ensureRedBeltProjection();
     const container = target.current;
     const formatter = new GeoJSON();
     const approved = features.flatMap(item => {
@@ -146,12 +140,14 @@ export default function WorkspaceMap({
     };
     const approvedExtent = layers.approved.getSource()!.getExtent();
     const view = new View({ projection, center: [686300, 811350], zoom: 17, minZoom: 12, maxZoom: 24, enableRotation: false });
+    const streets = new OSM();
+    streets.once("tileloadend", () => setBasemapReady(true));
     const map = new OlMap({
       target: container,
       view,
-      layers: Object.values(layers),
+      layers: [new TileLayer({ source: streets, className: "acud-assistant-basemap" }), ...Object.values(layers)],
       interactions: createMapInteractions(),
-      controls: [new ScaleLine({ units: "metric" })],
+      controls: [new ScaleLine({ units: "metric" }), new Attribution({ collapsible: false })],
     });
     state.current = { map, layers, extent: approvedExtent };
     if (approvedExtent && !isEmpty(approvedExtent)) {
@@ -169,7 +165,7 @@ export default function WorkspaceMap({
   useEffect(() => {
     const current = state.current;
     if (!current) return;
-    const palette = styles(theme, pulsePhase);
+    const palette = styles(theme);
     const dark = theme === "dark";
     const healthMap = new Map<string, MapHealthBand>(
       (healthOverlay ?? []).map(h => [h.featureId.toLowerCase(), h]),
@@ -197,7 +193,7 @@ export default function WorkspaceMap({
     for (const key of mapLayers) {
       current.layers[key].setVisible(visible[key]);
     }
-  }, [features, selected, sample, theme, visible, pulsePhase, showHealthOverlay, healthOverlay]);
+  }, [features, selected, sample, theme, visible, showHealthOverlay, healthOverlay]);
 
   useEffect(() => {
     const current = state.current;
@@ -207,6 +203,7 @@ export default function WorkspaceMap({
     hlSource.clear();
 
     if (!highlightFeatureIds || highlightFeatureIds.length === 0) return;
+    const highlightSet = new Set(highlightFeatureIds.map(id => id.toLowerCase()));
     const allFeatures = current.layers.approved.getSource()?.getFeatures() ?? [];
     const matched = allFeatures.filter(f => highlightSet.has(String(f.getId() ?? "").toLowerCase()));
     if (matched.length === 0) return;
@@ -218,7 +215,8 @@ export default function WorkspaceMap({
     });
     hlSource.addFeatures(clones);
 
-    const ext = boundingExtent(clones.map(c => c.getGeometry()!.getExtent()));
+    const ext = createEmpty();
+    for (const clone of clones) extend(ext, clone.getGeometry()!.getExtent());
     if (ext && !isEmpty(ext)) {
       current.map.getView().fit(ext, { padding: [52, 52, 52, 52], maxZoom: 21, duration: 600 });
     }
@@ -237,7 +235,7 @@ export default function WorkspaceMap({
   }
 
   return (
-    <section className="workspace-map" aria-label={copy.mapRegion}>
+    <section className="workspace-map" aria-label={copy.mapRegion} data-basemap-ready={basemapReady}>
       <div className="map-strip">
         <h2><Icon name="layers" />{sample ? copy.sample : copy.map}</h2>
         <bdi className="technical" dir="ltr">EPSG:22992</bdi>

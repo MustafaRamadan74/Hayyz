@@ -182,7 +182,6 @@ public sealed class SearchParcelsTool(ACUDDbContext db) : IAssistantTool
             : new AssistantSuggestedAction[]
             {
                 new("Compare Top Two", "مقارنة أول قطعتين", $"Compare {items[0].ParcelNumber} and {items[Math.Min(1, items.Length - 1)].ParcelNumber}", "compare_entities"),
-                new("Optimize Subset (OR)", "تحسين المحفظة بالـ OR", $"Run portfolio optimization for {district ?? items[0].District}", "optimize_land_portfolio"),
                 new("Open Full Filter Table", "عرض في جدول التصدير", "Show matching parcels in paginated table", "query_filtered_table")
             };
 

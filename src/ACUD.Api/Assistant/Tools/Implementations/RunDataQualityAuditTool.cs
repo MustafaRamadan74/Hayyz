@@ -71,7 +71,6 @@ public sealed class RunDataQualityAuditTool(ACUDDbContext db) : IAssistantTool
             HighlightReasonAr = $"تظليل {highlightIds.Length} قطعة ذات نواقص في فحص الجودة",
             Followups =
             [
-                new("Run OR Priority Action", "توليد خطة المتابعة (OR)", "Optimize land portfolio prioritizing risk tracking", "optimize_land_portfolio"),
                 new("Executive Quality Brief", "تقرير موجز تنفيذي", "Generate executive brief for portfolio", "generate_executive_brief")
             ],
             ContextDistrict = district ?? context.ActiveDistrict

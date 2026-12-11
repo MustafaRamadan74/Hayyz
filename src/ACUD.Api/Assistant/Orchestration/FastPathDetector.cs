@@ -28,9 +28,7 @@ public sealed partial class FastPathDetector
             if (normalizedAction is "dashboard_metrics" or "get_dashboard_metrics")
                 return Route("get_dashboard_metrics", new { district = context.ActiveDistrict, landuse = (string?)null, date_from = (string?)null, date_to = (string?)null }, "ui_action");
             if (normalizedAction is "data_quality_audit" or "run_data_quality_audit")
-                return Route("run_data_quality_audit", new { district = context.ActiveDistrict, category = (string?)null, threshold_days = 7 }, "ui_action");
-            if (normalizedAction is "optimize_portfolio" or "optimize_land_portfolio")
-                return Route("optimize_land_portfolio", new { district = context.ActiveDistrict, w_risk = 0.40, w_release = 0.35, w_service = 0.25, max_tracking_capacity = 10, anti_cannibalization_dist = 100.0 }, "ui_action");
+                return Route("run_data_quality_audit", new { district = (string?)null, category = (string?)null, threshold_days = 7 }, "ui_action");
             if (normalizedAction is "all_parcels_table" or "query_filtered_table")
                 return Route("query_filtered_table", new { filters = EmptyFilters(), sort_by = "parcel_number", sort_order = "asc", page = 1, page_size = 50 }, "ui_action");
             if (normalizedAction is "executive_brief" or "generate_executive_brief")
@@ -88,8 +86,7 @@ public sealed partial class FastPathDetector
             && !DocumentsWords().IsMatch(normalized)
             && !CompareWords().IsMatch(normalized)
             && !BriefWords().IsMatch(normalized)
-            && !AuditWords().IsMatch(normalized)
-            && !OptimizeWords().IsMatch(normalized))
+            && !AuditWords().IsMatch(normalized))
         {
             var codeMatch = ParcelCodePattern().Match(normalized);
             if (codeMatch.Success && normalized.Length <= 80 && !ComparisonJoinPattern().IsMatch(normalized))
@@ -183,8 +180,6 @@ public sealed partial class FastPathDetector
     [GeneratedRegex(@"\b(?:quality|نواقص|جودة|تدقيق|مشاكل)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AuditWords();
 
-    [GeneratedRegex(@"\b(?:optimize|optimization|or-tools|خطة|تحسين|الطرح|محفظة)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex OptimizeWords();
 
     [GeneratedRegex(@"(?:\bvs\b|\band\b|مع قطعة|وقطعة|و NAC|بـ)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ComparisonJoinPattern();

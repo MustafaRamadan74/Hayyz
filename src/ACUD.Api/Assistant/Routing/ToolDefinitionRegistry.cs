@@ -172,24 +172,6 @@ public static class ToolDefinitionRegistry
               },
               "required": ["level","target_id","language"]
             }
-            """),
-        Define(
-            "optimize_land_portfolio",
-            "Run isolated Google OR-Tools MILP engine to compute mathematically optimal land portfolio actions (follow-up tracking, release without cannibalization, 800m MCLP service placement).",
-            """
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "district": { "type": ["string", "null"] },
-                "w_risk": { "type": ["number", "null"] },
-                "w_release": { "type": ["number", "null"] },
-                "w_service": { "type": ["number", "null"] },
-                "max_tracking_capacity": { "type": ["integer", "null"] },
-                "anti_cannibalization_dist": { "type": ["number", "null"] }
-              },
-              "required": ["district","w_risk","w_release","w_service","max_tracking_capacity","anti_cannibalization_dist"]
-            }
             """)
     ];
 

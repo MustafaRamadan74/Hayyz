@@ -25,9 +25,9 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
 
         var templateName = GetString(args, "template_name")?.Trim();
         var orientationHint = context.RawQuestion is { Length: > 0 } q
-            && (q.Contains("landscape", StringComparison.OrdinalIgnoreCase) || q.Contains("عرضي") || q.Contains("افقي"))
-            ? "landscape"
-            : "portrait";
+            && (q.Contains("portrait", StringComparison.OrdinalIgnoreCase) || q.Contains("طولي") || q.Contains("رأسي"))
+            ? "portrait"
+            : "landscape";
 
         if (string.IsNullOrWhiteSpace(parcelId))
         {

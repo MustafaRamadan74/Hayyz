@@ -241,7 +241,7 @@ public sealed class LayoutTemplatesController(
     public async Task<IActionResult> RenderParcel(
         [FromQuery] string parcelId,
         [FromQuery] Guid? templateId = null,
-        [FromQuery] string orientation = "portrait",
+        [FromQuery] string orientation = "landscape",
         [FromQuery] string format = "pdf",
         [FromQuery] string lang = "ar",
         CancellationToken token = default)

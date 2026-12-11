@@ -6,6 +6,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ACUD.Api.Assistant.Layouts;
 
+public sealed record ClassifiedMapParcel(string Code, string Path, string Classification, double X, double Y, bool Target);
+
 public sealed record SvgParcelGeometryResult(
     Guid FeatureId,
     string ParcelNumber,
@@ -21,7 +23,9 @@ public sealed record SvgParcelGeometryResult(
     double MaxX,
     double MaxY,
     string TargetSvgPath,
-    string[] NeighborSvgPaths);
+    string[] NeighborSvgPaths,
+    ClassifiedMapParcel[]? ClassifiedParcels = null,
+    double? GeometricAreaSqM = null);
 
 /// <summary>
 /// Extracts true EPSG:22992 PostGIS vector geometries via ST_AsSVG and renders scale-accurate
@@ -35,7 +39,7 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
         var isGuid = Guid.TryParse(q, out var parsedId);
 
         var row = await db.Database.SqlQuery<ParcelSvgRow>($"""
-            WITH target AS (
+            WITH scored AS MATERIALIZED (SELECT * FROM gis.parcel_health_scores({actor})), target AS (
                 SELECT p.feature_id,
                        coalesce(nullif(btrim(p.label), ''), p."OBJECTID"::text) AS parcel_number,
                        coalesce(nullif(btrim(p.district), ''), 'غير محدد') AS district,
@@ -59,6 +63,18 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                 ORDER BY CASE WHEN catalog.normalize_ar(p.label) = catalog.normalize_ar({q}) THEN 0 ELSE 1 END,
                          length(p.label) ASC, p.feature_id
                 LIMIT 1
+            ), map_parcels AS MATERIALIZED (
+                SELECT n.feature_id, coalesce(n.label, n."OBJECTID"::text) AS code, n.shape,
+                       CASE WHEN s.category='utility' THEN 'utility'
+                            WHEN coalesce((n.attributes->>'status_id')::int, 0)=3 OR s.violation_status>0 THEN 'issue'
+                            WHEN s.category='untransacted' THEN 'untransacted'
+                            ELSE 'transacted' END AS classification
+                FROM catalog.feature_read n JOIN scored s USING(feature_id) CROSS JOIN target t
+                WHERE n.shape IS NOT NULL AND NOT public.ST_IsEmpty(n.shape)
+                  AND (n.feature_id=t.feature_id OR (t.district <> 'غير محدد' AND n.district=t.district)
+                       OR (t.district = 'غير محدد' AND n.shape && t.view_box))
+            ), map_bounds AS (
+                SELECT public.ST_Expand(public.ST_Extent(shape)::geometry, 18) AS extent FROM map_parcels
             )
             SELECT t.feature_id AS "FeatureId",
                    t.parcel_number AS "ParcelNumber",
@@ -67,28 +83,26 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                    t.developer_name AS "Developer",
                    t.land_use AS "LandUse",
                    t.area_sqm AS "AreaSqM",
+                   public.ST_Area(t.shape)::double precision AS "GeometricAreaSqM",
                    t.license_status AS "LicenseStatus",
-                   public.ST_XMin(t.view_box)::double precision AS "MinX",
-                   public.ST_YMin(t.view_box)::double precision AS "MinY",
-                   public.ST_XMax(t.view_box)::double precision AS "MaxX",
-                   public.ST_YMax(t.view_box)::double precision AS "MaxY",
+                   public.ST_XMin(coalesce(b.extent,t.view_box))::double precision AS "MinX",
+                   public.ST_YMin(coalesce(b.extent,t.view_box))::double precision AS "MinY",
+                   public.ST_XMax(coalesce(b.extent,t.view_box))::double precision AS "MaxX",
+                   public.ST_YMax(coalesce(b.extent,t.view_box))::double precision AS "MaxY",
                    public.ST_AsSVG(t.shape, 0, 2) AS "TargetSvgPath",
                    coalesce((
-                       SELECT jsonb_agg(public.ST_AsSVG(n.shape, 0, 2))::text
-                       FROM catalog.feature_read n
-                       JOIN gis.feature_registry nr USING (feature_id)
-                       WHERE NOT nr.archived AND n.layer_id = 'cp_parcel'
-                         AND n.feature_id <> t.feature_id
-                         AND docs.feature_has_grant(n.feature_id, {actor}, 'View')
-                         AND n.shape && t.view_box
+                       SELECT jsonb_agg(jsonb_build_object(
+                           'Code', n.code, 'Path', public.ST_AsSVG(n.shape,0,2), 'Classification', n.classification,
+                           'X', public.ST_X(public.ST_PointOnSurface(n.shape)), 'Y', public.ST_Y(public.ST_PointOnSurface(n.shape)),
+                           'Target', n.feature_id=t.feature_id) ORDER BY n.code)::text FROM map_parcels n
                    ), '[]') AS "NeighborsJson"
-            FROM target t
+            FROM target t CROSS JOIN map_bounds b
             """).SingleOrDefaultAsync(token);
 
         if (row is null || string.IsNullOrWhiteSpace(row.TargetSvgPath))
             return null;
 
-        var neighbors = System.Text.Json.JsonSerializer.Deserialize<string[]>(row.NeighborsJson) ?? [];
+        var classified = System.Text.Json.JsonSerializer.Deserialize<ClassifiedMapParcel[]>(row.NeighborsJson) ?? [];
         return new SvgParcelGeometryResult(
             row.FeatureId,
             row.ParcelNumber,
@@ -104,8 +118,13 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
             row.MaxX,
             row.MaxY,
             row.TargetSvgPath,
-            neighbors.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray());
+            classified.Where(p => !p.Target).Select(p => p.Path).ToArray(), classified, row.GeometricAreaSqM);
     }
+
+    public static string ClassificationColor(string code) => code switch
+    {
+        "utility" => "#ed9a35", "issue" => "#bf353c", "untransacted" => "#5caa56", _ => "#2e75a8"
+    };
 
     public static string RenderMapViewportSvg(SvgParcelGeometryResult g, double width, double height, string elementId = "acud-vector-map")
     {
@@ -155,18 +174,24 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
         }
 
         // Neighboring parcels
-        foreach (var np in g.NeighborSvgPaths)
+        var shapes = g.ClassifiedParcels ?? [];
+        if (shapes.Length > 0)
         {
-            sb.Append($"""<path d="{WebUtility.HtmlEncode(np)}" fill="#e2e8f0" fill-opacity="0.45" stroke="#94a3b8" stroke-width="{strokeNeighbor}" fill-rule="evenodd"/>""");
+            foreach (var p in shapes.OrderBy(p => p.Target))
+            {
+                var fill = ClassificationColor(p.Classification);
+                var path = WebUtility.HtmlEncode(p.Path);
+                var code = WebUtility.HtmlEncode(p.Code);
+                sb.Append($"""<path d="{path}" fill="{fill}" stroke="{(p.Target ? "#102537" : "#ffffff")}" stroke-width="{(p.Target ? strokePrimary : strokeNeighbor)}" fill-rule="evenodd"><title>{code}</title></path>""");
+                sb.Append($"""<text x="{F(p.X)}" y="{F(-p.Y)}" text-anchor="middle" dominant-baseline="central" font-size="{F(Math.Clamp(vbWidth * (p.Target ? .018 : .011), 2.0, 8.0))}" font-weight="700" fill="white">{code}</text>""");
+            }
         }
-
-        // Target parcel polygon highlighted in ACUD Red
-        sb.Append($"""<path d="{WebUtility.HtmlEncode(g.TargetSvgPath)}" fill="#dc1f26" fill-opacity="0.22" stroke="#dc1f26" stroke-width="{strokePrimary}" fill-rule="evenodd"/>""");
-
-        // Label at parcel centroid
-        var cx = g.MinX + spanX / 2.0;
-        var cy = -(g.MinY + spanY / 2.0);
-        sb.Append($"""<text x="{F(cx)}" y="{F(cy)}" text-anchor="middle" font-size="{F(Math.Max(3.0, vbWidth * 0.042))}" font-weight="800" fill="#7f1d1d" font-family="sans-serif">{WebUtility.HtmlEncode(g.ParcelNumber)}</text>""");
+        else
+        {
+            foreach (var np in g.NeighborSvgPaths)
+                sb.Append($"""<path d="{WebUtility.HtmlEncode(np)}" fill="#e2e8f0" stroke="#94a3b8" stroke-width="{strokeNeighbor}" fill-rule="evenodd"/>""");
+            sb.Append($"""<path d="{WebUtility.HtmlEncode(g.TargetSvgPath)}" fill="#2e75a8" stroke="#102537" stroke-width="{strokePrimary}" fill-rule="evenodd"/>""");
+        }
         sb.Append("</svg>");
 
         // Overlay crisp UI HUD controls (North Arrow + Metric Scale Bar + CRS tag) cleanly inside a relative SVG wrapper!
@@ -216,6 +241,7 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
         string? Developer,
         string LandUse,
         double AreaSqM,
+        double GeometricAreaSqM,
         int LicenseStatus,
         double MinX,
         double MinY,

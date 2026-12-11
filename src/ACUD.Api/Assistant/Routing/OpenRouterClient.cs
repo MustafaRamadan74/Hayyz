@@ -66,8 +66,6 @@ public sealed class OpenRouterClient
            - "ايه تاريخ تعديلات الحدود على قطعة NAC-A-01؟" -> get_parcel_history(parcel_id="NAC-A-01", include_drafts=true)
            - "افحص جودة البيانات والنواقص للمطورين المتصرف فيها" -> run_data_quality_audit(district=null, category="transacted", threshold_days=7)
            - "اكتب موجز تنفيذي لمجلس الإدارة عن الحي الحكومي" -> generate_executive_brief(level="district", target_id="Ministries", language="ar")
-           - "شغل محرك التحسين OR لإدارة المحفظة وطرح الأراضي بأقصى عائد ومنع التآكل" -> optimize_land_portfolio(district=null, w_risk=0.35, w_release=0.40, w_service=0.25, max_tracking_capacity=10, anti_cannibalization_dist=100)
-           - "خطة متابعة عاجلة للمخالفات والتعثرات في R8" -> optimize_land_portfolio(district="R8", w_risk=0.65, w_release=0.20, w_service=0.15, max_tracking_capacity=12, anti_cannibalization_dist=100)
         """;
 
     private static readonly string StaticNarratorSystemPrompt = """
@@ -278,7 +276,6 @@ public sealed class OpenRouterClient
             factsMap = toolResult.Facts,
             comparison = toolResult.Comparison,
             qualityAudit = toolResult.QualityAudit,
-            optimizationSummary = toolResult.Optimization?.Summary,
             citedParcels = toolResult.Sources.Take(6).Select(s => new { s.Title, s.District, s.AreaSqM, s.Category })
         });
 

@@ -120,7 +120,6 @@ public sealed class GetDashboardMetricsTool(ACUDDbContext db) : IAssistantTool
             Sources = sources,
             Followups =
             [
-                new("Run Portfolio OR Plan", "توليد خطة التحسين (OR)", "Optimize land portfolio using OR-Tools", "optimize_land_portfolio"),
                 new("Audit Data Quality", "فحص جودة البيانات", "Run data quality audit on transacted parcels", "run_data_quality_audit"),
                 new("Open Full Table & Excel", "تصدير جدول المحفظة Excel", "Show all parcels in paginated export table", "query_filtered_table")
             ],

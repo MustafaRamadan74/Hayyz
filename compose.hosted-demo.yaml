@@ -34,7 +34,6 @@ services:
       ACUD__KeyDirectory: /app/keys
       ACUD__PdfOrigin: http://pdf:8090
       ACUD__ShapefileOrigin: http://shapefile:8091
-      ACUD__OrEngine__Origin: http://or-engine:8092
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       ACUD__AttachmentMaxBytes: ${ACUD_DEMO_MAX_FILE_BYTES:-2097152}
       ACUD__Storage__DefaultRootId: hosted-demo
@@ -46,8 +45,8 @@ services:
       ACUD__Storage__ObjectRoots__hosted-demo__SecretKey: ${ACUD_DEMO_S3_SECRET_KEY:?Set a storage secret key}
     volumes:
       - api-keys:/app/keys
-    networks: [application,render,shapes,optimization]
-    depends_on: [pdf,shapefile,or-engine]
+    networks: [application,render,shapes]
+    depends_on: [pdf,shapefile]
     restart: unless-stopped
   pdf:
     build: ./infra/pdf
@@ -62,14 +61,6 @@ services:
     networks: [shapes]
     read_only: true
     tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=134217728"]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    restart: unless-stopped
-  or-engine:
-    build: ./infra/or-engine
-    networks: [optimization]
-    read_only: true
-    tmpfs: ["/tmp:rw,nosuid,nodev,size=134217728"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
@@ -106,6 +97,4 @@ networks:
   render:
     internal: true
   shapes:
-    internal: true
-  optimization:
     internal: true

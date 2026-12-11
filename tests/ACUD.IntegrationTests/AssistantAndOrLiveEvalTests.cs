@@ -6,7 +6,6 @@ using ACUD.Api.Assistant.Orchestration;
 using ACUD.Api.Assistant.Routing;
 using ACUD.Api.Assistant.Tools.Common;
 using ACUD.Api.Assistant.Tools.Implementations;
-using ACUD.Api.Optimization.Services;
 using ACUD.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -59,12 +58,11 @@ internal static class LiveEnvHelper
 
 public sealed class AssistantAndOrLiveEvalTests
 {
-    private static ServiceProvider BuildProvider(string conn, string? openRouterKey, string orOrigin)
+    private static ServiceProvider BuildProvider(string conn, string? openRouterKey)
     {
         var cfgDict = new Dictionary<string, string?>
         {
             ["ConnectionStrings:ACUD"] = conn,
-            ["ACUD:OrEngine:Origin"] = orOrigin,
             ["ACUD:Assistant:Model"] = "openai/gpt-4o-mini",
             ["ACUD:Assistant:ApiKey"] = openRouterKey ?? "",
             ["OPENROUTER_API_KEY"] = openRouterKey ?? ""
@@ -76,11 +74,6 @@ public sealed class AssistantAndOrLiveEvalTests
         services.AddLogging(b => b.AddConsole().SetMinimumLevel(LogLevel.Warning));
         services.AddDbContext<ACUDDbContext>(o => o.UseNpgsql(conn, p => p.UseNetTopologySuite()));
         services.AddHttpClient("openrouter", c => c.Timeout = TimeSpan.FromSeconds(30));
-        services.AddHttpClient("or-engine", c =>
-        {
-            c.BaseAddress = new Uri(orOrigin, UriKind.Absolute);
-            c.Timeout = TimeSpan.FromSeconds(20);
-        });
         services.AddHttpClient("parcel-pdf", c => c.Timeout = TimeSpan.FromSeconds(30));
 
         services.AddScoped<SessionContextBuilder>();
@@ -91,8 +84,9 @@ public sealed class AssistantAndOrLiveEvalTests
         services.AddScoped<UsageTelemetryService>();
         services.AddScoped<ExportTokenManager>();
         services.AddScoped<SvgMapBuilder>();
-        services.AddScoped<OrEngineClient>();
         services.AddScoped<IAssistantTool, SearchParcelsTool>();
+        services.AddScoped<DocumentStore>();
+        services.AddScoped<DocumentEvidence>();
         services.AddScoped<IAssistantTool, SearchDocumentsTool>();
         services.AddScoped<IAssistantTool, GetDashboardMetricsTool>();
         services.AddScoped<IAssistantTool, GenerateParcelLayoutTool>();
@@ -101,7 +95,6 @@ public sealed class AssistantAndOrLiveEvalTests
         services.AddScoped<IAssistantTool, GetParcelHistoryTool>();
         services.AddScoped<IAssistantTool, RunDataQualityAuditTool>();
         services.AddScoped<IAssistantTool, GenerateExecutiveBriefTool>();
-        services.AddScoped<IAssistantTool, OptimizeLandPortfolioTool>();
         services.AddScoped<AssistantOrchestrator>();
         return services.BuildServiceProvider();
     }
@@ -115,8 +108,7 @@ public sealed class AssistantAndOrLiveEvalTests
     public async Task SessionPersistenceIsolationPronounAndRollingSummaryWorkEndToEnd()
     {
         var conn = LiveEnvHelper.ResolveConnection()!;
-        var orOrigin = Environment.GetEnvironmentVariable("ACUD_OR_ENGINE_ORIGIN") ?? "http://127.0.0.1:8092";
-        await using var sp = BuildProvider(conn, null, orOrigin);
+        await using var sp = BuildProvider(conn, null);
         await using var scope = sp.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ACUDDbContext>();
         var orchestrator = scope.ServiceProvider.GetRequiredService<AssistantOrchestrator>();
@@ -177,8 +169,7 @@ public sealed class AssistantAndOrLiveEvalTests
     public async Task AllTenToolsPlusOverlayRendererAuditAndHistoryGatingDeliverRealValue()
     {
         var conn = LiveEnvHelper.ResolveConnection()!;
-        var orOrigin = Environment.GetEnvironmentVariable("ACUD_OR_ENGINE_ORIGIN") ?? "http://127.0.0.1:8092";
-        await using var sp = BuildProvider(conn, null, orOrigin);
+        await using var sp = BuildProvider(conn, null);
         await using var scope = sp.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ACUDDbContext>();
         var orchestrator = scope.ServiceProvider.GetRequiredService<AssistantOrchestrator>();
@@ -253,8 +244,7 @@ public sealed class AssistantAndOrLiveEvalTests
         var openRouterKey = LiveEnvHelper.ResolveOpenRouterKey();
         Assert.False(string.IsNullOrWhiteSpace(openRouterKey), "Set OPENROUTER_API_KEY for the isolated synthetic live LLM fixture.");
 
-        var orOrigin = Environment.GetEnvironmentVariable("ACUD_OR_ENGINE_ORIGIN") ?? "http://127.0.0.1:8092";
-        await using var sp = BuildProvider(conn, openRouterKey, orOrigin);
+        await using var sp = BuildProvider(conn, openRouterKey);
         await using var scope = sp.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ACUDDbContext>();
         var orchestrator = scope.ServiceProvider.GetRequiredService<AssistantOrchestrator>();
@@ -286,69 +276,6 @@ public sealed class AssistantAndOrLiveEvalTests
             }
         }
         Assert.True(liveLlmHits >= 2, $"Expected real OpenRouter completions, got {liveLlmHits}");
-    }
-
-    [LiveMasterPlanFact]
-    public async Task LiveOrToolsEngineEnforcesSeparationAndReportsAnyCoverageRelaxation()
-    {
-        var conn = LiveEnvHelper.ResolveConnection()!;
-        var orOrigin = Environment.GetEnvironmentVariable("ACUD_OR_ENGINE_ORIGIN") ?? "http://127.0.0.1:8092";
-
-        using var healthHttp = new HttpClient { BaseAddress = new Uri(orOrigin), Timeout = TimeSpan.FromSeconds(4) };
-        var health = await healthHttp.GetAsync("/health");
-        health.EnsureSuccessStatusCode();
-
-        await using var sp = BuildProvider(conn, null, orOrigin);
-        await using var scope = sp.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ACUDDbContext>();
-        var orClient = scope.ServiceProvider.GetRequiredService<OrEngineClient>();
-        var boardId = await GetUserIdAsync(db, "board01");
-
-        // 1. Standard realistic run on live 51 NAC parcels
-        var plan = await orClient.OptimizeAsync(boardId, new OrSolveParams(
-            District: null,
-            WRisk: 0.40,
-            WRelease: 0.35,
-            WService: 0.25,
-            MaxTrackingCapacity: 8,
-            AntiCannibalizationDist: 100.0,
-            ServiceRadiusMetres: 800.0,
-            MinServiceCoverageRatio: 0.0), CancellationToken.None);
-
-        Assert.Contains(plan.Status, new[] { "OPTIMAL", "FEASIBLE" });
-        Assert.Equal("HIGHS", plan.SolverBackend);
-        Assert.True(plan.Summary.TrackedCount <= 8);
-        Assert.True(plan.Assignments.Length >= 40);
-        Assert.All(plan.Assignments.Where(a => a.Action != "hold"), a => Assert.False(string.IsNullOrWhiteSpace(a.WhySelectedAr)));
-
-        // Measure separation through the same restricted read surface used by the API.
-        var releasedIds = plan.Assignments.Where(a => a.Action == "release").Select(a => a.FeatureId).ToArray();
-        if (releasedIds.Length >= 2)
-        {
-            var minDist = await db.Database.SqlQuery<double?>($"""
-                SELECT min(public.ST_Distance(public.ST_Centroid(a.shape), public.ST_Centroid(b.shape))) AS "Value"
-                FROM catalog.feature_read a
-                JOIN catalog.feature_read b ON a.feature_id < b.feature_id
-                WHERE a.layer_id = 'cp_parcel' AND b.layer_id = 'cp_parcel'
-                  AND a.feature_id = ANY({releasedIds}) AND b.feature_id = ANY({releasedIds})
-                """).SingleAsync();
-            Assert.True(minDist is null || minDist.Value >= 99.5, $"Anti-cannibalization violated! Min pair dist={minDist}");
-        }
-
-        // City50's actual geometry determines whether the high coverage target needs relaxation.
-        var relaxedPlan = await orClient.OptimizeAsync(boardId, new OrSolveParams(
-            District: null,
-            WRisk: 0.1,
-            WRelease: 0.1,
-            WService: 0.8,
-            MaxTrackingCapacity: 5,
-            AntiCannibalizationDist: 500.0,
-            ServiceRadiusMetres: 50.0,
-            MinServiceCoverageRatio: 0.99), CancellationToken.None);
-
-        Assert.Contains(relaxedPlan.Status, new[] { "OPTIMAL", "FEASIBLE" });
-        if (relaxedPlan.Summary.ClustersCoveredCount < Math.Ceiling(0.99 * relaxedPlan.Summary.ClustersTotalCount))
-            Assert.Contains("service_coverage_relaxed", relaxedPlan.RelaxedConstraints);
     }
 
     public static IEnumerable<object[]> GoldenEvalCases()
@@ -413,10 +340,6 @@ public sealed class AssistantAndOrLiveEvalTests
             ("generate executive brief report for board", "en", "generate_executive_brief", false),
             ("ملخص قيادي للمحفظة العقارية", "ar", "generate_executive_brief", false),
 
-            ("شغل محرك التحسين OR لطرح الأراضي والمتابعة", "ar", "optimize_land_portfolio", false),
-            ("optimize land portfolio with MILP and service coverage", "en", "optimize_land_portfolio", false),
-            ("اقترح خطة المتابعة والطرح المثلى بدون تزاحم", "ar", "optimize_land_portfolio", false),
-            ("ما هي القطع المثلى للطرح وتغطية الخدمات؟", "ar", "optimize_land_portfolio", false),
         };
 
         foreach (var c in cases)
@@ -430,8 +353,7 @@ public sealed class AssistantAndOrLiveEvalTests
     {
         var conn = LiveEnvHelper.ResolveConnection()!;
         var openRouterKey = LiveEnvHelper.ResolveOpenRouterKey();
-        var orOrigin = Environment.GetEnvironmentVariable("ACUD_OR_ENGINE_ORIGIN") ?? "http://127.0.0.1:8092";
-        await using var sp = BuildProvider(conn, openRouterKey, orOrigin);
+        await using var sp = BuildProvider(conn, openRouterKey);
         await using var scope = sp.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ACUDDbContext>();
         var orchestrator = scope.ServiceProvider.GetRequiredService<AssistantOrchestrator>();

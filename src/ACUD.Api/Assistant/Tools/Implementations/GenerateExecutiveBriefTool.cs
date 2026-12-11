@@ -137,7 +137,6 @@ public sealed class GenerateExecutiveBriefTool(ACUDDbContext db) : IAssistantToo
             HighlightReasonAr = "تظليل القطع ذات الأولوية (الصفراء والحمراء) في الموجز التنفيذي",
             Followups =
             [
-                new("Optimize Portfolio (OR)", "تشغيل محرك OR لأفضل خطة", $"Optimize land portfolio {(level == "district" && targetId != null ? "for " + targetId : "")}", "optimize_land_portfolio"),
                 new("Audit Quality Gaps", "تفاصيل نواقص البيانات", "Run data quality audit", "run_data_quality_audit")
             ]
         };

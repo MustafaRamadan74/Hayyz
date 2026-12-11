@@ -11,86 +11,86 @@ namespace ACUD.Api.Assistant.Layouts;
 public static class StandardLayoutRenderer
 {
     public static (string SvgMarkup, int WidthPx, int HeightPx) BuildSvg(
-        SvgParcelGeometryResult parcel,
-        string orientation,
-        bool arabic)
+        SvgParcelGeometryResult parcel, string orientation, bool arabic)
     {
         var landscape = string.Equals(orientation, "landscape", StringComparison.OrdinalIgnoreCase);
-        int width = landscape ? 1120 : 794;
-        int height = landscape ? 794 : 1120;
-        static string enc(string? v) => WebUtility.HtmlEncode(v) ?? string.Empty;
-
-        var mapX = landscape ? 28 : 28;
-        var mapY = landscape ? 104 : 112;
-        var mapW = landscape ? 690 : 738;
-        var mapH = landscape ? 610 : 540;
-
-        var panelX = landscape ? 738 : 28;
-        var panelY = landscape ? 104 : 672;
-        var panelW = landscape ? 354 : 738;
-        var panelH = landscape ? 610 : 388;
-
-        var innerMap = SvgMapBuilder.RenderMapViewportSvg(parcel, mapW, mapH);
-        var licText = parcel.LicenseStatus switch
+        var width = landscape ? 1440 : 1000;
+        var height = landscape ? 900 : 1420;
+        var mapWidth = landscape ? 1090 : 936;
+        var mapHeight = landscape ? 724 : 848;
+        var panelX = landscape ? 1140 : 32;
+        var panelY = landscape ? 28 : 1030;
+        var panelWidth = landscape ? 268 : 936;
+        var panelHeight = landscape ? 820 : 358;
+        var center = panelX + panelWidth / 2;
+        var bodyDir = arabic ? "rtl" : "ltr";
+        var map = SvgMapBuilder.RenderMapViewportSvg(parcel, mapWidth, mapHeight);
+        var pieces = parcel.ClassifiedParcels ?? [];
+        var legend = new[]
         {
-            1 => arabic ? "مرخصة (1)" : "Licensed (1)",
-            2 => arabic ? "قيد المراجعة (2)" : "Pending Review (2)",
-            3 => arabic ? "مجددة وسارية (3)" : "Renewed Active (3)",
-            _ => arabic ? "غير مرخصة (0)" : "Unlicensed (0)"
+            (Key: "transacted", Label: arabic ? "متعامل عليها" : "Transacted"),
+            (Key: "untransacted", Label: arabic ? "لم يتم التعامل عليها" : "Untransacted"),
+            (Key: "issue", Label: arabic ? "تعثر أو مخالفة مسجلة" : "Recorded issue"),
+            (Key: "utility", Label: arabic ? "خدمات ومرافق" : "Utilities and services")
         };
-
-        var autoTitleSize = parcel.ParcelNumber.Length > 18 ? 19 : 24;
-        var devText = parcel.Developer ?? (arabic ? "غير مخصص" : "Unassigned");
-        var devFontSize = devText.Length > 34 ? 11 : 13.5;
-
-        var svg = $$"""
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{width}} {{height}}" width="100%" style="background:#ffffff;font-family:'Cairo','Noto Sans','Noto Sans Arabic',sans-serif;border:1px solid #cbd5e1;border-radius:8px">
-              <rect x="0" y="0" width="{{width}}" height="{{height}}" fill="#ffffff"/>
-              <rect x="0" y="0" width="{{width}}" height="84" fill="#0f172a"/>
-              <rect x="0" y="80" width="{{width}}" height="4" fill="#dc1f26"/>
-              <text x="28" y="34" font-size="12" font-weight="700" fill="#fca5a5">ACUD · Administrative Capital for Urban Development</text>
-              <text x="28" y="64" font-size="{{autoTitleSize}}" font-weight="800" fill="#ffffff">{{enc(arabic ? $"اللوحة الهندسية للقطعة {parcel.ParcelNumber}" : $"Official Parcel Layout — {parcel.ParcelNumber}")}}</text>
-              <text x="{{width - 28}}" y="54" text-anchor="end" font-size="12" fill="#cbd5e1" font-family="monospace">EPSG:22992 · {{DateTimeOffset.UtcNow:yyyy-MM-dd}}</text>
-
-              <svg x="{{mapX}}" y="{{mapY}}" width="{{mapW}}" height="{{mapH}}">{{innerMap}}</svg>
-
-              <rect x="{{panelX}}" y="{{panelY}}" width="{{panelW}}" height="{{panelH}}" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
-              <text x="{{panelX + 20}}" y="{{panelY + 32}}" font-size="15" font-weight="800" fill="#dc1f26">{{enc(arabic ? "البيانات الهندسية والمساحية" : "Parcel Specifications & Legend")}}</text>
-              <line x1="{{panelX + 18}}" y1="{{panelY + 44}}" x2="{{panelX + panelW - 18}}" y2="{{panelY + 44}}" stroke="#cbd5e1"/>
-
-              <text x="{{panelX + 20}}" y="{{panelY + 72}}" font-size="11.5" fill="#64748b">{{enc(arabic ? "كود القطعة:" : "Parcel Code:")}}</text>
-              <text x="{{panelX + 150}}" y="{{panelY + 72}}" font-size="14" font-weight="800" fill="#0f172a" font-family="monospace">{{enc(parcel.ParcelNumber)}}</text>
-
-              <text x="{{panelX + 20}}" y="{{panelY + 104}}" font-size="11.5" fill="#64748b">{{enc(arabic ? "الحي / القطاع:" : "District:")}}</text>
-              <text x="{{panelX + 150}}" y="{{panelY + 104}}" font-size="13" font-weight="700" fill="#0f172a">{{enc(parcel.District ?? "—")}}</text>
-
-              <text x="{{panelX + 20}}" y="{{panelY + 136}}" font-size="11.5" fill="#64748b">{{enc(arabic ? "المساحة (م²):" : "Total Area:")}}</text>
-              <text x="{{panelX + 150}}" y="{{panelY + 136}}" font-size="14" font-weight="800" fill="#dc1f26" font-family="monospace">{{parcel.AreaSqM:N2}} m²</text>
-
-              <text x="{{panelX + 20}}" y="{{panelY + 168}}" font-size="11.5" fill="#64748b">{{enc(arabic ? "المساحة بالفدان:" : "Area (Feddan):")}}</text>
-              <text x="{{panelX + 150}}" y="{{panelY + 168}}" font-size="13.5" font-weight="700" fill="#0f172a" font-family="monospace">{{parcel.AreaFeddan:0.####}} Feddan</text>
-
-              <text x="{{panelX + 20}}" y="{{panelY + 200}}" font-size="11.5" fill="#64748b">{{enc(arabic ? "الاستخدام:" : "Land Use:")}}</text>
-              <text x="{{panelX + 150}}" y="{{panelY + 200}}" font-size="13" font-weight="700" fill="#0f172a">{{enc(parcel.LandUse ?? "—")}}</text>
-
-              <text x="{{panelX + 20}}" y="{{panelY + 232}}" font-size="11.5" fill="#64748b">{{enc(arabic ? "المطور:" : "Developer:")}}</text>
-              <text x="{{panelX + 150}}" y="{{panelY + 232}}" font-size="{{devFontSize.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}}" font-weight="600" fill="#0f172a">{{enc(devText)}}</text>
-
-              <text x="{{panelX + 20}}" y="{{panelY + 264}}" font-size="11.5" fill="#64748b">{{enc(arabic ? "موقف التراخيص:" : "License Status:")}}</text>
-              <text x="{{panelX + 150}}" y="{{panelY + 264}}" font-size="13" font-weight="700" fill="#0f172a">{{enc(licText)}}</text>
-
-              <g transform="translate({{panelX + 20}}, {{panelY + 296}})">
-                <rect x="0" y="0" width="16" height="12" fill="#dc1f26" fill-opacity="0.25" stroke="#dc1f26" stroke-width="1.5"/>
-                <text x="24" y="10" font-size="11" fill="#334155">{{enc(arabic ? "القطعة المستهدفة" : "Target Parcel")}}</text>
-                <rect x="150" y="0" width="16" height="12" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
-                <text x="174" y="10" font-size="11" fill="#334155">{{enc(arabic ? "القطع المجاورة" : "Adjacent Parcels")}}</text>
+        var details = new StringBuilder();
+        var pie = new StringBuilder();
+        var offset = 0.0;
+        const double circumference = 2 * Math.PI * 38;
+        var pieX = landscape ? center : panelX + 370;
+        var pieY = panelY + (landscape ? 423 : 156);
+        for (var i = 0; i < legend.Length; i++)
+        {
+            var (key, label) = legend[i];
+            var count = pieces.Count(item => item.Classification == key);
+            var percentage = pieces.Length == 0 ? 0.0 : 100.0 * count / pieces.Length;
+            var color = SvgMapBuilder.ClassificationColor(key);
+            var y = panelY + 188 + i * 29;
+            details.Append($"""<rect x="{panelX + 21}" y="{y - 13}" width="20" height="15" fill="{color}"/><text x="{panelX + 49}" y="{y}" font-size="13" fill="#111827"><tspan direction="{bodyDir}">{Enc(label)}</tspan><tspan> · {count} ({percentage:0.#}%)</tspan></text>""");
+            var length = circumference * percentage / 100;
+            if (length > 0)
+            {
+                pie.Append($"""<circle cx="{pieX}" cy="{pieY}" r="38" fill="none" stroke="{color}" stroke-width="24" stroke-dasharray="{F(length)} {F(circumference-length)}" stroke-dashoffset="{F(-offset)}" transform="rotate(-90 {pieX} {pieY})"/>""");
+                offset += length;
+            }
+        }
+        var metaX = landscape ? panelX + 20 : panelX + 520;
+        var metaY = panelY + (landscape ? 523 : 125);
+        var observedArea = parcel.GeometricAreaSqM is double measured ? $"{measured:N2} m²" : "—";
+        var markup = $$"""
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{width}} {{height}}" width="100%" style="background:#fff;font-family:'Cairo','Noto Sans Arabic',sans-serif;color:#111827">
+              <rect x="10" y="10" width="{{width-20}}" height="{{height-20}}" fill="white" stroke="#151515" stroke-width="2"/>
+              <rect x="20" y="20" width="{{width-40}}" height="{{height-40}}" fill="none" stroke="#151515"/>
+              <rect x="32" y="28" width="{{mapWidth}}" height="94" fill="#fafafa" stroke="#151515"/>
+              <text x="{{32+mapWidth/2}}" y="66" text-anchor="middle" direction="{{bodyDir}}" font-size="26" font-weight="800">{{Enc(arabic ? "خريطة تصنيف الأراضي وموقفها بالمشروع" : "Land classification and parcel status")}}</text>
+              <text x="{{32+mapWidth/2}}" y="98" text-anchor="middle" direction="{{bodyDir}}" font-size="15" font-weight="600">{{Enc(parcel.District ?? "")}} · {{Enc(parcel.ParcelNumber)}} · EPSG:22992</text>
+              <svg x="32" y="140" width="{{mapWidth}}" height="{{mapHeight}}">{{map}}</svg>
+              <rect x="32" y="140" width="{{mapWidth}}" height="{{mapHeight}}" fill="none" stroke="#151515"/>
+              <rect x="{{panelX}}" y="{{panelY}}" width="{{panelWidth}}" height="{{panelHeight}}" fill="#fcfcfc" stroke="#151515"/>
+              <text x="{{center}}" y="{{panelY+35}}" text-anchor="middle" font-size="23" font-weight="800" fill="#971f25">ACUD</text>
+              <text x="{{center}}" y="{{panelY+60}}" text-anchor="middle" direction="{{bodyDir}}" font-size="12">{{Enc(arabic ? "شركة العاصمة الإدارية للتنمية العمرانية" : "Administrative Capital for Urban Development")}}</text>
+              <line x1="{{panelX}}" y1="{{panelY+77}}" x2="{{panelX+panelWidth}}" y2="{{panelY+77}}" stroke="#333"/>
+              <text x="{{center}}" y="{{panelY+105}}" text-anchor="middle" font-size="13" font-weight="700">{{Enc(arabic ? "شمال" : "North")}}</text>
+              <path d="M {{center}} {{panelY+113}} l -8 23 8 -6 8 6 Z" fill="#111827"/>
+              <text x="{{panelX+21}}" y="{{panelY+157}}" font-size="17" font-weight="750">{{Enc(arabic ? "مفتاح الخريطة" : "Map legend")}}</text>
+              {{details}}
+              {{pie}}
+              <text x="{{pieX}}" y="{{pieY+5}}" text-anchor="middle" font-size="15" font-weight="750">{{pieces.Length}}</text>
+              <g transform="translate({{metaX}},{{metaY}})">
+                <text x="0" y="0" font-size="17" font-weight="750">{{Enc(arabic ? "بيانات اللوحة" : "Sheet information")}}</text>
+                <text x="0" y="30" font-size="13">{{Enc(parcel.ParcelNumber)}}</text>
+                <text x="0" y="55" font-size="12">{{Enc(arabic ? "المساحة المسجّلة" : "Recorded area")}} · {{parcel.AreaSqM:N2}} m²</text>
+                <text x="0" y="80" font-size="12">{{Enc(arabic ? "مساحة الشكل" : "Geometry area")}} · {{Enc(observedArea)}}</text>
+                <text x="0" y="105" font-size="12">EPSG:22992 · {{DateTimeOffset.UtcNow:yyyy-MM-dd}}</text>
               </g>
-              <text x="{{panelX + 20}}" y="{{panelY + panelH - 18}}" font-size="10" fill="#64748b" font-family="monospace">1 Feddan = 4200.8335 m² · CRS EPSG:22992 Egypt Red Belt</text>
             </svg>
             """;
-
-        return (svg, width, height);
+        return (markup, width, height);
     }
+
+    private static string Enc(string value) => WebUtility.HtmlEncode(value);
+    private static string F(double value) => value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
 
     public static string WrapPrintHtml(string svgMarkup, string orientation, bool arabic)
     {

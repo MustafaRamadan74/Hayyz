@@ -79,13 +79,6 @@ services:
     tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=134217728"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-  or-engine:
-    build: ./infra/or-engine
-    networks: [optimization]
-    read_only: true
-    tmpfs: ["/tmp:rw,nosuid,nodev,size=134217728"]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
   api:
     build:
       context: .
@@ -95,7 +88,6 @@ services:
       - ACUD__KeyDirectory=/app/keys
       - ACUD__PdfOrigin=http://pdf:8090
       - ACUD__ShapefileOrigin=http://shapefile:8091
-      - ACUD__OrEngine__Origin=http://or-engine:8092
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - ACUD__Storage__DefaultRootId=${ACUD_SHARE_ROOT_ID:-local-development}
       - ACUD__Storage__FileRoots__${ACUD_SHARE_ROOT_ID:-local-development}__Path=/app/official-share
@@ -109,15 +101,13 @@ services:
         target: /app/official-share
         bind:
           create_host_path: false
-    networks: [default, render, shapes, optimization]
+    networks: [default, render, shapes]
     depends_on:
       provision-dev:
         condition: service_completed_successfully
       pdf:
         condition: service_started
       shapefile:
-        condition: service_started
-      or-engine:
         condition: service_started
   web:
     build: ./web
@@ -142,6 +132,4 @@ networks:
   render:
     internal: true
   shapes:
-    internal: true
-  optimization:
     internal: true

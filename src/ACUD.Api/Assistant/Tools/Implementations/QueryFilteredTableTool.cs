@@ -78,7 +78,6 @@ public sealed class QueryFilteredTableTool(ExportTokenManager exporter) : IAssis
             Followups =
             [
                 new("Run Data Quality Audit", "فحص جودة بيانات المحفظة", "Run data quality audit across portfolio", "run_data_quality_audit", ExportToken: exportId),
-                new("Run Portfolio OR Plan", "تحسين خطة المحفظة (OR)", "Optimize land portfolio with OR-Tools", "optimize_land_portfolio", ExportToken: exportId)
             ],
             ContextExportId = exportId,
             ContextDistrict = filters.District ?? context.ActiveDistrict

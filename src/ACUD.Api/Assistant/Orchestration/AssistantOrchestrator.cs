@@ -5,8 +5,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using ACUD.Api.Assistant.Routing;
 using ACUD.Api.Assistant.Tools.Common;
+using ACUD.Api.Assistant.Tools.Implementations;
 using ACUD.Api.Controllers;
 using ACUD.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace ACUD.Api.Assistant.Orchestration;
 
@@ -39,6 +41,7 @@ public sealed record OrchestratorResponse(
 /// Deterministic Typed Tool -> Sentence-Buffered NumericFactVerifier -> Persistence & Telemetry.
 /// </summary>
 public sealed partial class AssistantOrchestrator(
+    ACUDDbContext db,
     SessionContextBuilder sessions,
     FastPathDetector fastPath,
     OpenRouterClient openRouter,
@@ -81,7 +84,10 @@ public sealed partial class AssistantOrchestrator(
             request.ActorId, request.SessionId, request.Question, lang, token);
 
         // Layer 3: Fast-Path Regex / UI Action Trigger (< 100ms, $0)
-        var fastRoute = fastPath.TryDetect(request.Question, request.Parcel, request.FeatureId, request.ActionOverride, execContext);
+        var documentQuestion = DocumentEvidence.IsContentQuestion(request.Question);
+        var fastRoute = documentQuestion
+            ? BuildDeterministicFallbackRoute(request.Question, request.Parcel, execContext)
+            : fastPath.TryDetect(request.Question, request.Parcel, request.FeatureId, request.ActionOverride, execContext);
 
         string toolName;
         JsonElement toolArgs;
@@ -128,9 +134,7 @@ public sealed partial class AssistantOrchestrator(
             {
                 step = "executing",
                 toolName,
-                message = toolName == "optimize_land_portfolio"
-                    ? (isArabic ? "جارٍ تشغيل محرك بحوث العمليات OR-Tools..." : "Running OR-Tools MILP optimization engine...")
-                    : (isArabic ? "جارٍ الاستعلام الحتمي من قاعدة بيانات ACUD..." : "Executing deterministic query on ACUD database...")
+                message = (isArabic ? "جارٍ الاستعلام الحتمي من قاعدة بيانات ACUD..." : "Executing deterministic query on ACUD database...")
             });
         }
 
@@ -146,6 +150,7 @@ public sealed partial class AssistantOrchestrator(
                 AnswerAr = "حدد القطعة أو الحي أو العناصر اللي عايز تحللها عشان أقدر أرجع للسجلات الصحيحة."
             };
         var fallbackNarrative = isArabic ? result.AnswerAr : result.AnswerEn;
+        await ApplyExplicitMapFocusAsync(request, result, token);
 
         var sessionTitle = session.MessageCount == 0 ? SessionContextBuilder.AutoTitle(request.Question) : session.Title;
         // Emit structured data immediately (typically < 150ms for SQL tools!) BEFORE narration
@@ -159,7 +164,7 @@ public sealed partial class AssistantOrchestrator(
         bool guardIntercepted = false;
         bool verifierPassed = true;
 
-        if (!isFastPath && openRouter.IsConfigured && result.Status == "Answered")
+        if (!isFastPath && openRouter.IsConfigured && result.Status == "Answered" && result.Mode != "document_content")
         {
             if (emitSse is not null)
             {
@@ -396,6 +401,13 @@ public sealed partial class AssistantOrchestrator(
         var q = FastPathDetector.NormalizeDigits(question);
         var pMatches = ParcelHintRegex().Matches(q);
 
+        if (DocumentEvidence.IsContentQuestion(q))
+        {
+            var target = pMatches.FirstOrDefault()?.Value ?? parcel ?? context.ActiveParcelLabel;
+            var type = DocumentFormatRegex().Match(q).Value.ToLowerInvariant();
+            return JsonRoute("search_documents", new { query = target ?? "", parcel_id = target, file_type = type.Length == 0 ? null : type, include_unapproved = true });
+        }
+
         if (CompareRegex().IsMatch(q))
         {
             var ids = pMatches.Count >= 2
@@ -423,7 +435,15 @@ public sealed partial class AssistantOrchestrator(
         }
 
         if (AuditRegex().IsMatch(q))
-            return JsonRoute("run_data_quality_audit", new { district = context.ActiveDistrict, category = q.Contains("متعامل") || q.Contains("متصرف") || q.Contains("transacted") ? "transacted" : (string?)null, threshold_days = 7 });
+        {
+            var category = Regex.IsMatch(q, @"غير\s+(?:ال)?(?:متعامل|متصرف)|untransacted", RegexOptions.IgnoreCase)
+                ? "untransacted"
+                : Regex.IsMatch(q, @"(?:متعامل|متصرف|transacted)", RegexOptions.IgnoreCase) ? "transacted" : null;
+            var days = Regex.Match(q, @"(\d{1,3})\s*(?:يوم|أيام|ايام|days?)", RegexOptions.IgnoreCase);
+            var threshold = days.Success && int.TryParse(days.Groups[1].Value, out var parsedDays)
+                ? Math.Clamp(parsedDays, 1, 365) : 7;
+            return JsonRoute("run_data_quality_audit", new { district = ExtractDistrict(q) ?? context.ActiveDistrict, category, threshold_days = threshold });
+        }
 
         if (DocRegex().IsMatch(q))
         {
@@ -439,8 +459,6 @@ public sealed partial class AssistantOrchestrator(
         if (BriefRegex().IsMatch(q))
             return JsonRoute("generate_executive_brief", new { level = !string.IsNullOrWhiteSpace(context.ActiveParcelLabel) && pMatches.Count > 0 ? "parcel" : "portfolio", target_id = pMatches.FirstOrDefault()?.Value, language = context.Language });
 
-        if (OrRegex().IsMatch(q))
-            return JsonRoute("optimize_land_portfolio", new { district = context.ActiveDistrict, w_risk = 0.40, w_release = 0.35, w_service = 0.25, max_tracking_capacity = 10, anti_cannibalization_dist = 100.0 });
 
         if (TableRegex().IsMatch(q))
         {
@@ -451,7 +469,7 @@ public sealed partial class AssistantOrchestrator(
         }
 
         var district = ExtractDistrict(q);
-        var developer = ExtractDistrictOrDevPair(q).FirstOrDefault(value => value is not ("R7" or "R8" or "CBD" or "Ministries"));
+        var developer = ExtractDistrictOrDevPair(q).FirstOrDefault(value => !IsKnownDistrict(value));
         var landuse = q.Contains("تجاري", StringComparison.Ordinal) ? "تجاري" : q.Contains("المرافق", StringComparison.Ordinal) ? "مرافق" : null;
         var unlicensed = q.Contains("غير المرخص", StringComparison.Ordinal) || q.Contains("unlicensed", StringComparison.OrdinalIgnoreCase);
         var limit = MinimumFeddansRegex().Match(q);
@@ -462,12 +480,43 @@ public sealed partial class AssistantOrchestrator(
         return null;
     }
 
+    private static bool IsKnownDistrict(string value) => value is "R7" or "R8" or "CBD" or "Ministries" or "Bin Zayed";
+
     private static string? ExtractDistrict(string question) =>
-        ExtractDistrictOrDevPair(question).FirstOrDefault(value => value is "R7" or "R8" or "CBD" or "Ministries");
+        ExtractDistrictOrDevPair(question).FirstOrDefault(IsKnownDistrict);
+
+    private async Task ApplyExplicitMapFocusAsync(OrchestratorRequest request, ToolExecutionResult result, CancellationToken token)
+    {
+        var question = FastPathDetector.NormalizeDigits(request.Question);
+        var parcels = ParcelHintRegex().Matches(question).Select(match => match.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (parcels.Length == 0 && request.Parcel is { Length: > 0 } hint && !string.IsNullOrWhiteSpace(hint)) parcels = [hint.Trim()];
+        var districts = ExtractDistrictOrDevPair(question).Where(IsKnownDistrict).ToArray();
+        if (parcels.Length == 0 && districts.Length == 0) return;
+
+        var ids = await db.Database.SqlQuery<Guid>($"""
+            SELECT p.feature_id AS "Value" FROM catalog.feature_read p JOIN gis.feature_registry r USING(feature_id)
+            WHERE p.layer_id='cp_parcel' AND NOT r.archived AND p.shape IS NOT NULL
+              AND docs.feature_has_grant(p.feature_id, {request.ActorId}, 'View')
+              AND CASE WHEN cardinality({parcels}) > 0 THEN EXISTS (
+                  SELECT FROM unnest({parcels}) AS code
+                  WHERE catalog.normalize_ar(p.label)=catalog.normalize_ar(code)
+              ) ELSE EXISTS (
+                  SELECT FROM unnest({districts}) AS district
+                  WHERE catalog.normalize_ar(p.district) LIKE '%' || catalog.normalize_ar(catalog.resolve_alias('district',district)) || '%'
+              ) END
+            ORDER BY p.feature_id LIMIT 1000
+            """).ToArrayAsync(token);
+        if (ids.Length == 0) return;
+        var requested = string.Join(" · ", parcels.Length > 0 ? parcels : districts);
+        result.HighlightFeatureIds = ids;
+        result.HighlightReasonAr = $"تحديد {requested} · {ids.Length} قطعة";
+        result.HighlightReasonEn = $"{requested} highlighted · {ids.Length} parcel(s)";
+    }
 
     private static string[] ExtractDistrictOrDevPair(string q)
     {
         var list = new List<string>();
+        if (q.Contains("بن زايد", StringComparison.Ordinal) || q.Contains("Bin Zayed", StringComparison.OrdinalIgnoreCase)) list.Add("Bin Zayed");
         if (R7Regex().IsMatch(q) || q.Contains("السابع")) list.Add("R7");
         if (R8Regex().IsMatch(q) || q.Contains("الثامن")) list.Add("R8");
         if (q.Contains("CBD", StringComparison.OrdinalIgnoreCase) || q.Contains("المال")) list.Add("CBD");
@@ -490,12 +539,11 @@ public sealed partial class AssistantOrchestrator(
     [GeneratedRegex(@"(?:compare|قارن|مقارنة|مقابل|\bvs\b)", RegexOptions.IgnoreCase)] private static partial Regex CompareRegex();
     [GeneratedRegex(@"(?:layout|قالب|لوحة|اسقاط|رسم)", RegexOptions.IgnoreCase)] private static partial Regex LayoutRegex();
     [GeneratedRegex(@"(?:history|timeline|geometry diff|audit trail|سجل|تاريخ|تعديلات|تغير)", RegexOptions.IgnoreCase)] private static partial Regex HistoryRegex();
-    [GeneratedRegex(@"(?:documents|files|pdf|cad|dwg|dxf|shapefile|مستندات|ملفات)", RegexOptions.IgnoreCase)] private static partial Regex DocRegex();
+    [GeneratedRegex(@"(?:documents?|files?|pdf|cad|dwg|dxf|shapefile|مستند|ملف|عقد|مرفق)", RegexOptions.IgnoreCase)] private static partial Regex DocRegex();
     [GeneratedRegex(@"\b(?:pdf|cad|dwg|dxf|shapefile|gdb|xlsx|csv)\b", RegexOptions.IgnoreCase)] private static partial Regex DocumentFormatRegex();
     [GeneratedRegex(@"(?:quality|audit|missing|overdue|ينقصها|نواقص|جودة|تدقيق|الفجوات|المتأخرة)", RegexOptions.IgnoreCase)] private static partial Regex AuditRegex();
     [GeneratedRegex(@"(?:dashboard|metrics|kpi|statistics|داشبورد|مؤشرات|نسب الإنجاز|المراجعة المعلقة)", RegexOptions.IgnoreCase)] private static partial Regex MetricsRegex();
     [GeneratedRegex(@"(?:brief|executive|موجز|تنفيذي|ملخص قيادي)", RegexOptions.IgnoreCase)] private static partial Regex BriefRegex();
-    [GeneratedRegex(@"(?:optimize|optimization|or-tools|تحسين|خطة|محفظة|طرح)", RegexOptions.IgnoreCase)] private static partial Regex OrRegex();
     [GeneratedRegex(@"(?:excel|xlsx|spreadsheet|table|جميع الأراضي|كل الأراضي|جدول|إكسيل|شيت)", RegexOptions.IgnoreCase)] private static partial Regex TableRegex();
     [GeneratedRegex(@"(?:طلعت|بالم|إعمار|اعمار|حسن علام|ماونتن|سيتي|developer|مطور)", RegexOptions.IgnoreCase)] private static partial Regex DevRegex();
     [GeneratedRegex(@"\bR7\b", RegexOptions.IgnoreCase)] private static partial Regex R7Regex();
