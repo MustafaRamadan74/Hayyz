@@ -201,7 +201,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         {
             var matches = new List<(AssistantDocumentItem File, DocumentEvidence.Passage Passage)>();
             foreach (var file in items.Where(i => i.SourceType == "feature_document" && i.CanOpen && i.FeatureId.HasValue && i.SizeBytes <= 5 * 1024 * 1024)
-                .DistinctBy(i => i.DocumentId).Take(8))
+                .DistinctBy(i => (i.DocumentId, i.VersionNo)).Take(8))
             {
                 try
                 {

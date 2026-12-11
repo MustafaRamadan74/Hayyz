@@ -11,6 +11,7 @@ using ACUD.Api.Assistant.Orchestration;
 using ACUD.Api.Security;
 using ACUD.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace ACUD.Api.Controllers;
 
@@ -63,6 +64,7 @@ public sealed record AssistantPdfRequest(
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AssistantController(
     AccessCatalog access,
+    ACUDDbContext db,
     AssistantOrchestrator orchestrator,
     ExportTokenManager exports,
     StreamingExcelExporter excelExporter,
@@ -190,6 +192,25 @@ public sealed class AssistantController(
             logger.LogError(ex, "Unhandled error during assistant SSE stream.");
             await EmitAsync("error", new { code = 500, message = "Stream interrupted" });
         }
+    }
+
+    [HttpPost("map-features")]
+    public async Task<IActionResult> MapFeatures([FromBody] Guid[] featureIds, CancellationToken token)
+    {
+        var actor = SessionAuthentication.UserId(User);
+        if (!await CanUseAssistantAsync(actor, token)) return Forbid();
+        if (featureIds.Length is < 1 or > 1000) return BadRequest();
+
+        var geometry = await db.Database.SqlQuery<string>($"""
+            SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'featureId', p.feature_id, 'label', p.label, 'geometry', public.ST_AsGeoJSON(p.shape, 9)::jsonb
+            )), '[]'::jsonb)::text AS "Value"
+            FROM catalog.feature_read p JOIN gis.feature_registry r USING(feature_id)
+            WHERE p.feature_id = ANY({featureIds}) AND p.layer_id='cp_parcel'
+                AND NOT r.archived AND p.shape IS NOT NULL
+                AND docs.feature_has_grant(p.feature_id, {actor}, 'View')
+            """).SingleAsync(token);
+        return Content(geometry, "application/json");
     }
 
     [HttpGet("export/{id:guid}/rows")]

@@ -24,7 +24,7 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
         ["ترخيص"] = "license", ["رخصه"] = "license", ["license"] = "license", ["licence"] = "license"
     };
 
-    public static bool IsContentQuestion(string question) => Reference().IsMatch(question) && Intent().IsMatch(question);
+    public static bool IsContentQuestion(string question) => Reference().IsMatch(question) && (ContentLocation().IsMatch(question) || FileAttribute().IsMatch(question));
 
     internal sealed record Passage(string Location, string Text);
 
@@ -115,7 +115,8 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
         .Select(word => FieldNames.GetValueOrDefault(word, word));
 
     [GeneratedRegex(@"(?:ملف|مستند|مرفق|عقد|رخصة|خطاب|pdf|excel|xlsx|csv|docx|document|file|attachment|contract)", RegexOptions.IgnoreCase)] private static partial Regex Reference();
-    [GeneratedRegex(@"(?:جوه|جوة|داخل|مذكور|مكتوب|ما هو|ما هي|كام|كم |ايه|إيه|بند|معلومة|اقرا|اقرأ|نص|بيانات|مدة|ميعاد|موعد|تاريخ|قيمة|رقم|اسم|شرط|what|inside|according to|quote|stated|extract|amount|date|deadline|clause)", RegexOptions.IgnoreCase)] private static partial Regex Intent();
+    [GeneratedRegex(@"(?:جوه|جوة|داخل|مذكور|مكتوب|اقرا|اقرأ|استشهد|نص\s+(?:الملف|البند|السطر|العقد)|inside|according to|quote|stated|extract)", RegexOptions.IgnoreCase)] private static partial Regex ContentLocation();
+    [GeneratedRegex(@"(?:مساح[هة]|مد[هة]|ميعاد|موعد|تاريخ|قيم[هة]|مبلغ|رقم|اسم|شرط|بند)\b[^؟.]{0,60}\b(?:في|بـ|حسب|من)\s+(?:ال)?(?:ملف|مستند|مرفق|عقد|رخص[هة]|خطاب)|(?:amount|date|deadline|clause|area)\b[^?.]{0,60}\b(?:in|from)\s+(?:the\s+)?(?:file|document|contract)", RegexOptions.IgnoreCase)] private static partial Regex FileAttribute();
     [GeneratedRegex(@"\b[A-Z]{1,8}(?:-[A-Z0-9]+)+\b", RegexOptions.IgnoreCase)] private static partial Regex ReferenceCode();
     [GeneratedRegex(@"\p{L}{2,}")] private static partial Regex Word();
     [GeneratedRegex(@"[\u064B-\u065F\u0670\u0640]")] private static partial Regex Diacritics();

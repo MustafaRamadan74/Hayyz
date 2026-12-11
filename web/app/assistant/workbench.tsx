@@ -104,7 +104,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
   const [highlightFeatureIds, setHighlightFeatureIds] = useState<string[]>([]);
   const [highlightReason, setHighlightReason] = useState<string | null>(null);
 
-  // Modals & OR Hand-off
+  // Document and layout previews
   const [previewDoc, setPreviewDoc] = useState<AssistantDocumentItem | null>(null);
   const [previewLayout, setPreviewLayout] = useState<AssistantLayoutResult | null>(null);
 
@@ -192,6 +192,28 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
       }
     })();
   }, []);
+
+  useEffect(() => {
+    const known = new Set(mapFeatures.map(feature => feature.featureId));
+    const missing = highlightFeatureIds.filter(id => !known.has(id));
+    if (missing.length === 0) return;
+
+    const controller = new AbortController();
+    void apiJson<ParcelMapFeature[]>("assistant/map-features", {
+      method: "POST",
+      body: missing,
+      signal: controller.signal,
+    }).then(features => {
+      if (features.length > 0 && !controller.signal.aborted) {
+        setMapFeatures(current => {
+          const existing = new Set(current.map(feature => feature.featureId));
+          const additional = features.filter(feature => !existing.has(feature.featureId));
+          return additional.length ? [...current, ...additional] : current;
+        });
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [highlightFeatureIds, mapFeatures]);
 
   useEffect(() => {
     const thread = threadRef.current;

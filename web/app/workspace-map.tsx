@@ -25,38 +25,6 @@ const mapLayers = ["approved", "cad", "proposed", "snap", "highlight"] as const;
 type LayerKey = typeof mapLayers[number];
 type MapState = { map: OlMap; layers: Record<LayerKey, VectorLayer<VectorSource<Feature<Geometry>>>>; extent: Extent | null };
 
-export type MapHealthBand = {
-  featureId: string;
-  colorBand: string;
-  action?: string;
-  score?: number;
-};
-
-function healthBandFill(band: string, dark: boolean): string {
-  switch (band.toLowerCase()) {
-    case "green":
-      return dark ? "rgba(16, 185, 129, 0.42)" : "rgba(22, 163, 74, 0.28)";
-    case "blue":
-      return dark ? "rgba(59, 130, 246, 0.42)" : "rgba(37, 99, 235, 0.28)";
-    case "yellow":
-      return dark ? "rgba(245, 158, 11, 0.45)" : "rgba(217, 119, 6, 0.30)";
-    case "red":
-      return dark ? "rgba(239, 68, 68, 0.50)" : "rgba(220, 38, 38, 0.34)";
-    default:
-      return dark ? "rgba(148, 163, 184, 0.3)" : "rgba(100, 116, 139, 0.22)";
-  }
-}
-
-function healthBandStroke(band: string): string {
-  switch (band.toLowerCase()) {
-    case "green": return "#10b981";
-    case "blue": return "#3b82f6";
-    case "yellow": return "#f59e0b";
-    case "red": return "#ef4444";
-    default: return "#94a3b8";
-  }
-}
-
 function styles(theme: Theme) {
   const dark = theme === "dark";
   return {
@@ -87,8 +55,6 @@ export default function WorkspaceMap({
   highlightFeatureIds,
   highlightReason,
   onClearHighlight,
-  healthOverlay,
-  showHealthOverlay = false,
 }: {
   features: ParcelMapFeature[];
   selected?: string;
@@ -96,8 +62,6 @@ export default function WorkspaceMap({
   highlightFeatureIds?: string[];
   highlightReason?: string | null;
   onClearHighlight?: () => void;
-  healthOverlay?: MapHealthBand[];
-  showHealthOverlay?: boolean;
 }) {
   const { copy, theme, locale } = usePreferences();
   const target = useRef<HTMLDivElement>(null);
@@ -161,30 +125,12 @@ export default function WorkspaceMap({
     return () => { observer.disconnect(); map.dispose(); state.current = null; };
   }, [features, selected, sample]);
 
-  // Apply theme, health band coloring, and highlight pulse + fly-to
+  // Apply the current theme and layer visibility
   useEffect(() => {
     const current = state.current;
     if (!current) return;
     const palette = styles(theme);
-    const dark = theme === "dark";
-    const healthMap = new Map<string, MapHealthBand>(
-      (healthOverlay ?? []).map(h => [h.featureId.toLowerCase(), h]),
-    );
-
-    if (showHealthOverlay && healthMap.size > 0) {
-      current.layers.approved.setStyle(feature => {
-        const fid = String(feature.getId() ?? "").toLowerCase();
-        const item = healthMap.get(fid);
-        if (!item) return palette.approved;
-        return new Style({
-          fill: new Fill({ color: healthBandFill(item.colorBand, dark) }),
-          stroke: new Stroke({ color: healthBandStroke(item.colorBand), width: 2.2 }),
-        });
-      });
-    } else {
-      current.layers.approved.setStyle(palette.approved);
-    }
-
+    current.layers.approved.setStyle(palette.approved);
     current.layers.cad.setStyle(palette.cad);
     current.layers.proposed.setStyle(palette.proposed);
     current.layers.snap.setStyle(palette.snap);
@@ -193,7 +139,7 @@ export default function WorkspaceMap({
     for (const key of mapLayers) {
       current.layers[key].setVisible(visible[key]);
     }
-  }, [features, selected, sample, theme, visible, showHealthOverlay, healthOverlay]);
+  }, [features, selected, sample, theme, visible]);
 
   useEffect(() => {
     const current = state.current;
@@ -282,14 +228,6 @@ export default function WorkspaceMap({
               <span className={"swatch " + key} aria-hidden="true" />{copy[key]}
             </button>
           ))}
-          {showHealthOverlay && (
-            <span className="map-health-pills" aria-label={locale === "ar" ? "أشرطة الحالة الصحية" : "Health bands"}>
-              <span className="health-dot green" title="Green" />
-              <span className="health-dot blue" title="Blue" />
-              <span className="health-dot yellow" title="Yellow" />
-              <span className="health-dot red" title="Red" />
-            </span>
-          )}
         </div>
         <bdi dir="ltr" className="technical map-coordinates" aria-label={copy.coordinates}>{coordinates ?? "X / Y"}</bdi>
       </div>
