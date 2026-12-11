@@ -14,7 +14,9 @@ import { OfficeValue } from "../office/presentation";
 import type { Layer, WorkspaceMapCatalog } from "../office/types";
 import "../office/office.css";
 import "../review/review.css";
+import "../assistant/assistant.css";
 import "./admin.css";
+import { LayoutTemplatesStudio } from "../assistant/components/LayoutPreviewModal";
 
 const roleOptions = Object.values(workspaceRoles);
 const roleActions: Record<string, readonly string[]> = {
@@ -281,6 +283,13 @@ export default function AdminWorkbench({ profile, catalog }: {
           </div>
         </OfficeDialog>
       )}
+
+      <details className="admin-card admin-section">
+        <summary>{locale === "ar" ? "إدارة قوالب اللوحات الهندسية (Visual Slot Studio)" : "Architectural Layout Templates & Slot Studio"}</summary>
+        <div style={{ marginTop: 12 }}>
+          <LayoutTemplatesStudio locale={locale} canEdit={true} />
+        </div>
+      </details>
     </div>
   );
 }

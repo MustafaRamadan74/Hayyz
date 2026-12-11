@@ -1,7 +1,14 @@
 using System.Threading.RateLimiting;
 using System.Net;
 using ACUD.Api;
+using ACUD.Api.Assistant.Exporting;
+using ACUD.Api.Assistant.Layouts;
+using ACUD.Api.Assistant.Orchestration;
+using ACUD.Api.Assistant.Routing;
+using ACUD.Api.Assistant.Tools.Common;
+using ACUD.Api.Assistant.Tools.Implementations;
 using ACUD.Api.Controllers;
+using ACUD.Api.Optimization.Services;
 using ACUD.Api.Security;
 using ACUD.Data;
 using Microsoft.AspNetCore.Authentication;
@@ -79,8 +86,40 @@ builder.Services.AddHttpClient("parcel-pdf", client =>
 {
     if (builder.Configuration["ACUD:PdfOrigin"] is { Length: > 0 } origin)
         client.BaseAddress = new Uri(origin, UriKind.Absolute);
-    client.Timeout = TimeSpan.FromSeconds(22);
+    client.Timeout = TimeSpan.FromSeconds(65);
 });
+builder.Services.AddHttpClient("openrouter", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddHttpClient("or-engine", client =>
+{
+    if (builder.Configuration["ACUD:OrEngine:Origin"] is { Length: > 0 } origin)
+        client.BaseAddress = new Uri(origin, UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(20);
+});
+builder.Services.AddScoped<SessionContextBuilder>();
+builder.Services.AddSingleton<FastPathDetector>();
+builder.Services.AddSingleton<NumericFactVerifier>();
+builder.Services.AddSingleton<OpenRouterClient>();
+builder.Services.AddSingleton<StreamingExcelExporter>();
+builder.Services.AddScoped<UsageTelemetryService>();
+builder.Services.AddScoped<ExportTokenManager>();
+builder.Services.AddScoped<SvgMapBuilder>();
+builder.Services.AddScoped<OrEngineClient>();
+builder.Services.AddSingleton<FollowupSyncWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FollowupSyncWorker>());
+builder.Services.AddScoped<IAssistantTool, SearchParcelsTool>();
+builder.Services.AddScoped<IAssistantTool, SearchDocumentsTool>();
+builder.Services.AddScoped<IAssistantTool, GetDashboardMetricsTool>();
+builder.Services.AddScoped<IAssistantTool, GenerateParcelLayoutTool>();
+builder.Services.AddScoped<IAssistantTool, CompareEntitiesTool>();
+builder.Services.AddScoped<IAssistantTool, QueryFilteredTableTool>();
+builder.Services.AddScoped<IAssistantTool, GetParcelHistoryTool>();
+builder.Services.AddScoped<IAssistantTool, RunDataQualityAuditTool>();
+builder.Services.AddScoped<IAssistantTool, GenerateExecutiveBriefTool>();
+builder.Services.AddScoped<IAssistantTool, OptimizeLandPortfolioTool>();
+builder.Services.AddScoped<AssistantOrchestrator>();
 builder.Services.AddScoped<ReviewPublication>();
 builder.Services.AddScoped<ReviewWorkflow>();
 builder.Services.AddScoped<SpatialEditing>();

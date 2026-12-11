@@ -1,0 +1,504 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using ACUD.Api.Assistant.Routing;
+using ACUD.Api.Assistant.Tools.Common;
+using ACUD.Api.Controllers;
+using ACUD.Data;
+
+namespace ACUD.Api.Assistant.Orchestration;
+
+public sealed record OrchestratorRequest(
+    Guid ActorId,
+    string Question,
+    string? Parcel,
+    Guid? FeatureId,
+    Guid? SessionId,
+    string Lang,
+    string? ActionOverride);
+
+public sealed record OrchestratorResponse(
+    Guid SessionId,
+    string SessionTitle,
+    string Provider,
+    bool FastPath,
+    int PromptTokens,
+    int CompletionTokens,
+    int CachedTokens,
+    decimal EstimatedCostUsd,
+    int LatencyMs,
+    bool VerifierPassed,
+    ToolExecutionResult Result,
+    string FinalNarrative);
+
+/// <summary>
+/// Central 7-Layer Deterministic Request Lifecycle Orchestrator:
+/// Security -> Session Context (3-Tier) -> FastPath ($0) -> OpenRouter Router (strict:true) ->
+/// Deterministic Typed Tool -> Sentence-Buffered NumericFactVerifier -> Persistence & Telemetry.
+/// </summary>
+public sealed partial class AssistantOrchestrator(
+    SessionContextBuilder sessions,
+    FastPathDetector fastPath,
+    OpenRouterClient openRouter,
+    IEnumerable<IAssistantTool> tools,
+    NumericFactVerifier verifier,
+    UsageTelemetryService telemetry,
+    ILogger<AssistantOrchestrator> logger)
+{
+    private readonly Dictionary<string, IAssistantTool> _toolMap =
+        tools.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+
+    public Task<OrchestratorResponse> ExecuteAsync(OrchestratorRequest request, CancellationToken token) =>
+        RunCoreAsync(request, emitSse: null, token);
+
+    public Task<OrchestratorResponse> StreamAsync(
+        OrchestratorRequest request,
+        Func<string, object, Task> emitSse,
+        CancellationToken token) =>
+        RunCoreAsync(request, emitSse, token);
+
+    private async Task<OrchestratorResponse> RunCoreAsync(
+        OrchestratorRequest request,
+        Func<string, object, Task>? emitSse,
+        CancellationToken token)
+    {
+        var sw = Stopwatch.StartNew();
+        var lang = string.Equals(request.Lang, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ar";
+        var isArabic = lang == "ar";
+
+        if (emitSse is not null)
+        {
+            await emitSse("status", new
+            {
+                step = "routing",
+                message = isArabic ? "جارٍ فهم السؤال وتحديد المسار..." : "Understanding request..."
+            });
+        }
+
+        var (session, execContext, sliding) = await sessions.LoadOrCreateContextAsync(
+            request.ActorId, request.SessionId, request.Question, lang, token);
+
+        // Layer 3: Fast-Path Regex / UI Action Trigger (< 100ms, $0)
+        var fastRoute = fastPath.TryDetect(request.Question, request.Parcel, request.FeatureId, request.ActionOverride, execContext);
+
+        string toolName;
+        JsonElement toolArgs;
+        bool isFastPath = fastRoute is not null;
+        int promptTokens = 0, completionTokens = 0, cachedTokens = 0;
+        string routeStatus = "fast_path";
+        string provider = "acud-db";
+
+        if (fastRoute is not null)
+        {
+            toolName = fastRoute.ToolName;
+            toolArgs = fastRoute.Arguments;
+        }
+        else
+        {
+            // Layer 4: OpenRouter Router (openai/gpt-4o-mini, strict: true, temperature: 0.0)
+            var decision = await openRouter.RouteAsync(
+                request.Question, request.Parcel, execContext, sliding, session.RollingSummary, token);
+
+            promptTokens += decision.PromptTokens;
+            completionTokens += decision.CompletionTokens;
+            cachedTokens += decision.CachedTokens;
+            routeStatus = decision.Status;
+
+            if (decision.Succeeded && !string.IsNullOrWhiteSpace(decision.ToolName) && _toolMap.ContainsKey(decision.ToolName))
+            {
+                toolName = decision.ToolName!;
+                toolArgs = decision.Arguments;
+                provider = "OpenRouter (openai/gpt-4o-mini)";
+            }
+            else
+            {
+                // Layer 2.3 Offline / Circuit Breaker Deterministic Routing Fallback
+                var fallback = BuildDeterministicFallbackRoute(request.Question, request.Parcel, execContext);
+                toolName = fallback?.ToolName ?? "clarify_request";
+                toolArgs = fallback?.Arguments ?? default;
+                provider = "acud-db";
+            }
+        }
+
+        if (emitSse is not null)
+        {
+            await emitSse("status", new
+            {
+                step = "executing",
+                toolName,
+                message = toolName == "optimize_land_portfolio"
+                    ? (isArabic ? "جارٍ تشغيل محرك بحوث العمليات OR-Tools..." : "Running OR-Tools MILP optimization engine...")
+                    : (isArabic ? "جارٍ الاستعلام الحتمي من قاعدة بيانات ACUD..." : "Executing deterministic query on ACUD database...")
+            });
+        }
+
+        // Layer 5: Execute Deterministic Tool strictly under actor's effective grants
+        var result = _toolMap.TryGetValue(toolName, out var tool)
+            ? await tool.ExecuteAsync(request.ActorId, toolArgs, execContext, token)
+            : new ToolExecutionResult
+            {
+                Status = "NoEvidence",
+                ToolName = toolName,
+                SummaryFacts = new { },
+                AnswerEn = "Specify the parcel, district, or entities you want to analyze so I can look up the right records.",
+                AnswerAr = "حدد القطعة أو الحي أو العناصر اللي عايز تحللها عشان أقدر أرجع للسجلات الصحيحة."
+            };
+        var fallbackNarrative = isArabic ? result.AnswerAr : result.AnswerEn;
+
+        var sessionTitle = session.MessageCount == 0 ? SessionContextBuilder.AutoTitle(request.Question) : session.Title;
+        // Emit structured data immediately (typically < 150ms for SQL tools!) BEFORE narration
+        if (emitSse is not null)
+        {
+            await emitSse("data", BuildUiPayload(session.SessionId, sessionTitle, provider, result, isArabic, includeNarrative: false));
+        }
+
+        // Layer 6: Narration + Sentence-Buffered Hallucination Guard
+        string finalNarrative = fallbackNarrative;
+        bool guardIntercepted = false;
+        bool verifierPassed = true;
+
+        if (!isFastPath && openRouter.IsConfigured && result.Status == "Answered")
+        {
+            if (emitSse is not null)
+            {
+                await emitSse("status", new
+                {
+                    step = "narrating",
+                    message = isArabic ? "جارٍ صياغة الملخص التحليلي الموثق..." : "Synthesizing grounded executive summary..."
+                });
+            }
+
+            var accumulated = new StringBuilder();
+            var sentenceBuffer = new StringBuilder();
+            bool abortedForHallucination = false;
+            bool streamCompleted = false;
+
+            using var llmCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            try
+            {
+                await foreach (var chunk in openRouter.StreamNarrateAsync(request.Question, result, lang, llmCts.Token))
+                {
+                    if (chunk.Completed)
+                    {
+                        streamCompleted = true;
+                        promptTokens += chunk.PromptTokens;
+                        completionTokens += chunk.CompletionTokens;
+                        cachedTokens += chunk.CachedTokens;
+                        break;
+                    }
+
+                    if (!string.IsNullOrEmpty(chunk.Delta))
+                    {
+                        sentenceBuffer.Append(chunk.Delta);
+                        var completeSentences = NumericFactVerifier.DrainCompleteSentences(sentenceBuffer, flushAll: false);
+                        foreach (var sent in completeSentences)
+                        {
+                            var outcome = verifier.VerifyText(sent, result);
+                            if (!outcome.Passed)
+                            {
+                                abortedForHallucination = true;
+                                guardIntercepted = true;
+                                verifierPassed = false;
+                                logger.LogWarning("Hallucination Guard intercepted ungrounded number(s) [{Violations}] in streamed sentence; switching to deterministic template.",
+                                    string.Join(", ", outcome.Violations));
+                                await llmCts.CancelAsync();
+                                break;
+                            }
+                            accumulated.Append(sent);
+                            if (emitSse is not null)
+                            {
+                                await emitSse("delta", new { text = sent });
+                            }
+                        }
+                        if (abortedForHallucination) break;
+                    }
+                }
+
+                // Flush remaining buffered tail
+                if (streamCompleted && !abortedForHallucination && sentenceBuffer.Length > 0)
+                {
+                    var tailSentences = NumericFactVerifier.DrainCompleteSentences(sentenceBuffer, flushAll: true);
+                    foreach (var tail in tailSentences)
+                    {
+                        var outcome = verifier.VerifyText(tail, result);
+                        if (!outcome.Passed)
+                        {
+                            abortedForHallucination = true;
+                            guardIntercepted = true;
+                            verifierPassed = false;
+                            break;
+                        }
+                        accumulated.Append(tail);
+                        if (emitSse is not null)
+                        {
+                            await emitSse("delta", new { text = tail });
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (abortedForHallucination)
+            {
+                // Expected cancellation triggered cleanly by Hallucination Guard
+            }
+            catch (Exception exception) when (!token.IsCancellationRequested &&
+                exception is IOException or HttpRequestException or OperationCanceledException)
+            {
+                logger.LogWarning("OpenRouter narration ended before completion ({ErrorType}).", exception.GetType().Name);
+                streamCompleted = false;
+            }
+
+            if (!streamCompleted || abortedForHallucination || accumulated.Length < 10)
+            {
+                finalNarrative = fallbackNarrative;
+                provider = guardIntercepted ? "acud-db (Verified Guard Fallback)" : "acud-db";
+                if (accumulated.Length > 0 && emitSse is not null)
+                {
+                    await emitSse("reset_narrative", new
+                    {
+                        text = finalNarrative,
+                        reason = guardIntercepted ? "Unverified narration was replaced." : "Incomplete narration was replaced."
+                    });
+                }
+                else if (emitSse is not null)
+                {
+                    await emitSse("delta", new { text = finalNarrative });
+                }
+            }
+            else
+            {
+                finalNarrative = accumulated.ToString().Trim();
+                provider = "OpenRouter (openai/gpt-4o-mini)";
+            }
+        }
+        else if (emitSse is not null)
+        {
+            await emitSse("delta", new { text = finalNarrative });
+        }
+
+        // Persist message exchange & update 3-Tier Context (Tier 1 entity pointers + Tier 3 rolling summary)
+        var effectiveResult = new ToolExecutionResult
+        {
+            Status = result.Status,
+            ToolName = result.ToolName,
+            Mode = result.Mode,
+            SummaryFacts = result.SummaryFacts,
+            AnswerEn = isArabic ? result.AnswerEn : finalNarrative,
+            AnswerAr = isArabic ? finalNarrative : result.AnswerAr,
+            Kpis = result.Kpis,
+            Breakdown = result.Breakdown,
+            Facts = result.Facts,
+            Sources = result.Sources,
+            HighlightFeatureIds = result.HighlightFeatureIds,
+            HighlightExtent = result.HighlightExtent,
+            HighlightReasonEn = result.HighlightReasonEn,
+            HighlightReasonAr = result.HighlightReasonAr,
+            ExportToken = result.ExportToken,
+            Table = result.Table,
+            Documents = result.Documents,
+            Comparison = result.Comparison,
+            History = result.History,
+            QualityAudit = result.QualityAudit,
+            Layout = result.Layout,
+            Optimization = result.Optimization,
+            Followups = result.Followups,
+            Matches = result.Matches,
+            ContextFeatureIds = result.ContextFeatureIds,
+            ContextParcelLabel = result.ContextParcelLabel,
+            ContextDistrict = result.ContextDistrict,
+            ContextDeveloper = result.ContextDeveloper,
+            ContextExportId = result.ContextExportId,
+            ContextPlanId = result.ContextPlanId
+        };
+
+        var savedPayload = BuildUiPayload(session.SessionId, sessionTitle, provider, effectiveResult, isArabic);
+        await sessions.SaveTurnAsync(
+            session,
+            request.Question,
+            finalNarrative,
+            effectiveResult,
+            savedPayload,
+            toolArgs.ValueKind != JsonValueKind.Undefined ? toolArgs.GetRawText() : "{}",
+            token);
+
+        sw.Stop();
+        var latencyMs = (int)sw.ElapsedMilliseconds;
+        var deliveredVerified = !guardIntercepted ? verifierPassed : verifier.VerifyText(finalNarrative, effectiveResult).Passed;
+        var costUsd = await telemetry.RecordAsync(new UsageTelemetryRecord(
+            request.ActorId,
+            toolName,
+            isFastPath,
+            promptTokens,
+            completionTokens,
+            cachedTokens,
+            latencyMs,
+            !guardIntercepted,
+            !guardIntercepted ? routeStatus : "hallucination_blocked"), token);
+
+        if (emitSse is not null)
+        {
+            await emitSse("done", new
+            {
+                sessionId = session.SessionId,
+                sessionTitle = session.Title,
+                provider,
+                fastPath = isFastPath,
+                promptTokens,
+                completionTokens,
+                cachedTokens,
+                estimatedCostUsd = costUsd,
+                latencyMs,
+                verifierPassed = deliveredVerified,
+                hallucinationBlocked = guardIntercepted
+            });
+        }
+
+        return new OrchestratorResponse(
+            session.SessionId, session.Title, provider, isFastPath,
+            promptTokens, completionTokens, cachedTokens, costUsd, latencyMs, deliveredVerified,
+            effectiveResult, finalNarrative);
+    }
+
+    private static object BuildUiPayload(Guid sessionId, string sessionTitle, string provider, ToolExecutionResult r, bool isArabic, bool includeNarrative = true) => new
+    {
+        sessionId,
+        sessionTitle,
+        status = r.Status,
+        toolName = r.ToolName,
+        mode = r.Mode,
+        provider,
+        answerEn = includeNarrative ? r.AnswerEn : null,
+        answerAr = includeNarrative ? r.AnswerAr : null,
+        kpis = r.Kpis,
+        breakdown = r.Breakdown,
+        facts = r.Facts,
+        sources = r.Sources,
+        highlightFeatureIds = r.HighlightFeatureIds,
+        highlightExtent = r.HighlightExtent,
+        highlightReasonEn = r.HighlightReasonEn,
+        highlightReasonAr = r.HighlightReasonAr,
+        exportToken = r.ExportToken,
+        table = r.Table,
+        documents = r.Documents,
+        comparison = r.Comparison,
+        history = r.History,
+        qualityAudit = r.QualityAudit,
+        layout = r.Layout,
+        optimization = r.Optimization,
+        followups = r.Followups,
+        matches = r.Matches,
+        lang = isArabic ? "ar" : "en"
+    };
+
+    private static FastPathRoute? BuildDeterministicFallbackRoute(string question, string? parcel, ToolExecutionContext context)
+    {
+        var q = FastPathDetector.NormalizeDigits(question);
+        var pMatches = ParcelHintRegex().Matches(q);
+
+        if (CompareRegex().IsMatch(q))
+        {
+            var ids = pMatches.Count >= 2
+                ? pMatches.Select(m => m.Value).Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToArray()
+                : pMatches.Count == 1 && !string.IsNullOrWhiteSpace(context.ActiveParcelLabel)
+                    ? [context.ActiveParcelLabel!, pMatches[0].Value]
+                    : ExtractDistrictOrDevPair(q);
+            var eType = pMatches.Count >= 1 ? "parcel" : (DevRegex().IsMatch(q) ? "developer" : "district");
+            if (ids.Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2) return null;
+            return JsonRoute("compare_entities", new { entity_type = eType, entity_ids = ids });
+        }
+
+        if (LayoutRegex().IsMatch(q))
+        {
+            var pid = !string.IsNullOrWhiteSpace(parcel) ? parcel : pMatches.FirstOrDefault()?.Value ?? context.ActiveParcelLabel;
+            if (string.IsNullOrWhiteSpace(pid)) return null;
+            return JsonRoute("generate_parcel_layout", new { parcel_id = pid, template_name = (string?)null, format = "pdf" });
+        }
+
+        if (HistoryRegex().IsMatch(q))
+        {
+            var pid = !string.IsNullOrWhiteSpace(parcel) ? parcel : pMatches.FirstOrDefault()?.Value ?? context.ActiveParcelLabel;
+            if (string.IsNullOrWhiteSpace(pid)) return null;
+            return JsonRoute("get_parcel_history", new { parcel_id = pid, include_drafts = true });
+        }
+
+        if (AuditRegex().IsMatch(q))
+            return JsonRoute("run_data_quality_audit", new { district = context.ActiveDistrict, category = q.Contains("متعامل") || q.Contains("متصرف") || q.Contains("transacted") ? "transacted" : (string?)null, threshold_days = 7 });
+
+        if (DocRegex().IsMatch(q))
+        {
+            var pid = !string.IsNullOrWhiteSpace(parcel) ? parcel : (pMatches.FirstOrDefault()?.Value ?? context.ActiveParcelLabel);
+            var format = DocumentFormatRegex().Match(q).Value.ToLowerInvariant();
+            var fileType = format.Length == 0 ? null : format;
+            return JsonRoute("search_documents", new { query = pid ?? (fileType is null ? q : ""), parcel_id = pid, file_type = fileType, include_unapproved = true });
+        }
+
+        if (MetricsRegex().IsMatch(q) && !q.Contains("موجز", StringComparison.Ordinal))
+            return JsonRoute("get_dashboard_metrics", new { district = ExtractDistrict(q), landuse = (string?)null, date_from = (string?)null, date_to = (string?)null });
+
+        if (BriefRegex().IsMatch(q))
+            return JsonRoute("generate_executive_brief", new { level = !string.IsNullOrWhiteSpace(context.ActiveParcelLabel) && pMatches.Count > 0 ? "parcel" : "portfolio", target_id = pMatches.FirstOrDefault()?.Value, language = context.Language });
+
+        if (OrRegex().IsMatch(q))
+            return JsonRoute("optimize_land_portfolio", new { district = context.ActiveDistrict, w_risk = 0.40, w_release = 0.35, w_service = 0.25, max_tracking_capacity = 10, anti_cannibalization_dist = 100.0 });
+
+        if (TableRegex().IsMatch(q))
+        {
+            var category = q.Contains("غير المتصرف", StringComparison.Ordinal) ? "untransacted" :
+                q.Contains("المتصرف", StringComparison.Ordinal) ? "transacted" : null;
+            var sortBy = q.Contains("بالمساحة", StringComparison.Ordinal) ? "area_sqm" : "parcel_number";
+            return JsonRoute("query_filtered_table", new { filters = new { district = ExtractDistrict(q), developer = (string?)null, landuse = (string?)null, category, license_status = (string?)null, min_area_m2 = (double?)null, max_area_m2 = (double?)null, min_area_feddan = (double?)null, max_area_feddan = (double?)null, search = (string?)null }, sort_by = sortBy, sort_order = "asc", page = 1, page_size = 50 });
+        }
+
+        var district = ExtractDistrict(q);
+        var developer = ExtractDistrictOrDevPair(q).FirstOrDefault(value => value is not ("R7" or "R8" or "CBD" or "Ministries"));
+        var landuse = q.Contains("تجاري", StringComparison.Ordinal) ? "تجاري" : q.Contains("المرافق", StringComparison.Ordinal) ? "مرافق" : null;
+        var unlicensed = q.Contains("غير المرخص", StringComparison.Ordinal) || q.Contains("unlicensed", StringComparison.OrdinalIgnoreCase);
+        var limit = MinimumFeddansRegex().Match(q);
+        double? minimumFeddans = limit.Success && double.TryParse(limit.Groups[1].Value, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+        if (pMatches.Count > 0 || !string.IsNullOrWhiteSpace(parcel) || district is not null || developer is not null || landuse is not null || unlicensed)
+            return JsonRoute("search_parcels", new { query = parcel ?? pMatches.FirstOrDefault()?.Value, district, developer, landuse, min_area_m2 = (double?)null, max_area_m2 = (double?)null, min_area_feddan = minimumFeddans, max_area_feddan = (double?)null, license_status = unlicensed ? "unlicensed" : null, is_all_parcels = false });
+
+        return null;
+    }
+
+    private static string? ExtractDistrict(string question) =>
+        ExtractDistrictOrDevPair(question).FirstOrDefault(value => value is "R7" or "R8" or "CBD" or "Ministries");
+
+    private static string[] ExtractDistrictOrDevPair(string q)
+    {
+        var list = new List<string>();
+        if (R7Regex().IsMatch(q) || q.Contains("السابع")) list.Add("R7");
+        if (R8Regex().IsMatch(q) || q.Contains("الثامن")) list.Add("R8");
+        if (q.Contains("CBD", StringComparison.OrdinalIgnoreCase) || q.Contains("المال")) list.Add("CBD");
+        if (q.Contains("الحكومي") || q.Contains("Ministries", StringComparison.OrdinalIgnoreCase)) list.Add("Ministries");
+        if (q.Contains("طلعت") || q.Contains("TMG", StringComparison.OrdinalIgnoreCase)) list.Add("طلعت مصطفى");
+        if (q.Contains("بالم")) list.Add("بالم هيلز");
+        if (q.Contains("إعمار") || q.Contains("اعمار") || q.Contains("Emaar", StringComparison.OrdinalIgnoreCase)) list.Add("إعمار مصر");
+        if (q.Contains("سيتي إيدج") || q.Contains("City Edge", StringComparison.OrdinalIgnoreCase)) list.Add("سيتي إيدج");
+        return list.Distinct().ToArray();
+    }
+
+    private static FastPathRoute JsonRoute(string name, object args)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(args));
+        return new FastPathRoute(name, doc.RootElement.Clone(), "deterministic_fallback");
+    }
+
+    [GeneratedRegex(@"\b(?:NAC-[A-Z0-9]+-\d{1,3}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3})\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ParcelHintRegex();
+    [GeneratedRegex(@"(?:compare|قارن|مقارنة|مقابل|\bvs\b)", RegexOptions.IgnoreCase)] private static partial Regex CompareRegex();
+    [GeneratedRegex(@"(?:layout|قالب|لوحة|اسقاط|رسم)", RegexOptions.IgnoreCase)] private static partial Regex LayoutRegex();
+    [GeneratedRegex(@"(?:history|timeline|geometry diff|audit trail|سجل|تاريخ|تعديلات|تغير)", RegexOptions.IgnoreCase)] private static partial Regex HistoryRegex();
+    [GeneratedRegex(@"(?:documents|files|pdf|cad|dwg|dxf|shapefile|مستندات|ملفات)", RegexOptions.IgnoreCase)] private static partial Regex DocRegex();
+    [GeneratedRegex(@"\b(?:pdf|cad|dwg|dxf|shapefile|gdb|xlsx|csv)\b", RegexOptions.IgnoreCase)] private static partial Regex DocumentFormatRegex();
+    [GeneratedRegex(@"(?:quality|audit|missing|overdue|ينقصها|نواقص|جودة|تدقيق|الفجوات|المتأخرة)", RegexOptions.IgnoreCase)] private static partial Regex AuditRegex();
+    [GeneratedRegex(@"(?:dashboard|metrics|kpi|statistics|داشبورد|مؤشرات|نسب الإنجاز|المراجعة المعلقة)", RegexOptions.IgnoreCase)] private static partial Regex MetricsRegex();
+    [GeneratedRegex(@"(?:brief|executive|موجز|تنفيذي|ملخص قيادي)", RegexOptions.IgnoreCase)] private static partial Regex BriefRegex();
+    [GeneratedRegex(@"(?:optimize|optimization|or-tools|تحسين|خطة|محفظة|طرح)", RegexOptions.IgnoreCase)] private static partial Regex OrRegex();
+    [GeneratedRegex(@"(?:excel|xlsx|spreadsheet|table|جميع الأراضي|كل الأراضي|جدول|إكسيل|شيت)", RegexOptions.IgnoreCase)] private static partial Regex TableRegex();
+    [GeneratedRegex(@"(?:طلعت|بالم|إعمار|اعمار|حسن علام|ماونتن|سيتي|developer|مطور)", RegexOptions.IgnoreCase)] private static partial Regex DevRegex();
+    [GeneratedRegex(@"\bR7\b", RegexOptions.IgnoreCase)] private static partial Regex R7Regex();
+    [GeneratedRegex(@"\bR8\b", RegexOptions.IgnoreCase)] private static partial Regex R8Regex();
+    [GeneratedRegex(@"(?:above|over|أكبر من|اكثر من|أكثر من)\s*(\d+(?:\.\d+)?)\s*(?:feddans?|فدان)", RegexOptions.IgnoreCase)] private static partial Regex MinimumFeddansRegex();
+}

@@ -8,6 +8,14 @@ namespace ACUD.Data;
 public sealed class ACUDDbContext(DbContextOptions<ACUDDbContext> options)
     : IdentityDbContext<ACUDUser, IdentityRole<Guid>, Guid>(options)
 {
+    public DbSet<AssistantSessionEntity> AssistantSessions => Set<AssistantSessionEntity>();
+    public DbSet<AssistantMessageEntity> AssistantMessages => Set<AssistantMessageEntity>();
+    public DbSet<LayoutTemplateEntity> LayoutTemplates => Set<LayoutTemplateEntity>();
+    public DbSet<AssistantExportEntity> AssistantExports => Set<AssistantExportEntity>();
+    public DbSet<AssistantUsageLogEntity> AssistantUsageLogs => Set<AssistantUsageLogEntity>();
+    public DbSet<PortfolioPlanEntity> PortfolioPlans => Set<PortfolioPlanEntity>();
+    public DbSet<ParcelFollowupEntity> ParcelFollowups => Set<ParcelFollowupEntity>();
+
     protected override void OnModelCreating(ModelBuilder model)
     {
         base.OnModelCreating(model);
@@ -19,6 +27,7 @@ public sealed class ACUDDbContext(DbContextOptions<ACUDDbContext> options)
         model.Entity<IdentityUserToken<Guid>>().ToTable("user_tokens", "auth");
         model.Entity<IdentityRoleClaim<Guid>>().ToTable("role_claims", "auth");
         SourceModel.Configure(model);
+        AssistantModel.Configure(model);
     }
 
     public Task<string> PostgisVersionAsync(CancellationToken cancellationToken) =>

@@ -1,0 +1,31 @@
+# Stage 21 · Assistant and portfolio optimization acceptance
+
+Mustafa requested implementation and local acceptance of the ACUD PDF master plan, including live OpenRouter verification. Acceptance uses disposable synthetic data. The live provider check sends invented identifiers and counts and takes its credential from the process environment.
+
+## Acceptance evidence
+
+| Area | Local evidence |
+| --- | --- |
+| PostGIS | Applied migrations from an empty database. A normalized Arabic search on 100,000 synthetic rows used the trigram index and took 0.127 ms of PostgreSQL execution time. |
+| Assistant | Verified 52 Arabic and English routing cases. The live OpenRouter probe selected the parcel search tool and streamed the fixture counts 17 and 9. Separate tests cover invalid tool arguments, interrupted streams, and unsupported or split numerical facts. |
+| Browser | Verified sign-in, scoped map highlights, district comparison, a pronoun follow-up, restored conversations, pinning and archiving, downloads, saved template edits, two HiGHS scenarios, and Board adoption with follow-up creation. |
+| Exports | Inspected workbook XML, row totals, parcel codes, right-to-left layout, and formula-like string handling. The Chromium stress fixture rendered 10,000 ordered parcel identifiers over 480 PDF pages in 45.30 s. |
+| Layouts | Verified seeded portrait and landscape templates, uploaded a synthetic colored template, detected a slot border and background color, and checked the saved geometry and mask. |
+
+## Reproducing the checks
+
+Run `./scripts/Verify-Stage07.ps1 -AssistantMasterPlan` with Docker Desktop and loopback PDF and OR workers configured through `ACUD__PdfOrigin` and `ACUD__OrEngine__Origin`. The script seeds a disposable City50 PostGIS database, launches the API and web app, and runs the Playwright acceptance flow. The assistant integration suite uses `ACUD_LIVE_TEST_CONNECTION` for an isolated synthetic database. Set `ACUD_RUN_SYNTHETIC_OPENROUTER=1` and provide `OPENROUTER_API_KEY` through the environment to enable `OpenRouterSyntheticTests`.
+
+If Windows reserves port `55439`, set `ACUD_TEST_DB_PORT` to an available loopback port before running the verification script.
+
+Release and risk values are prioritization scores calculated from recorded attributes. District release limits use modeled area caps. Validation with company-approved source data, financial values, infrastructure capacity, and official template artwork requires those inputs. Hosted deployment is a separate release decision.
+
+The .NET Release and Next.js production builds compiled. Docker Desktop reported a storage I/O error during the combined image export as the host system drive filled. The subsequent browser run lost its database connection during sign-in. Combined-image startup and constrained-resource verification remain pending.
+
+A subsequent check passed TypeScript, the .NET solution build, 46 Docker-independent assistant and export tests, and four HiGHS tests. After PostGIS restarted, a fresh database accepted the migrations and demo accounts. The Docker engine then disconnected during City50 seeding. The verification script now continues to remove generated credentials and logs when Docker is unavailable during teardown.
+
+After disk space was restored, the complete Render image built locally. Windows had reserved the default test port, so the test database ran on an available loopback port. A new forward migration gave exact parcel codes and feature IDs priority over fuzzy matches while preserving scope checks. The SQL probe returned exactly one `NAC-A-01` row. Playwright passed on the updated build, and all 101 selected .NET tests passed on City50.
+
+The final Render image, `acud-render:master-plan-qa`, passed the complete Playwright flow against a disposable PostGIS database under a 512 MiB memory cap. The same image exported a 10,050-row Arabic portfolio through the authenticated API in 42 seconds. The 369-page result contained all 10,000 numbered stress records in order. Peak memory touched the 512 MiB ceiling during the single-export stress check, and the kernel recorded zero out-of-memory events and kills. Separate read tests verified GeoJSON coordinates and typed attributes and decoded a DXF line in the same image.
+
+The export API compresses one HTML batch at a time and streams the response. The PDF worker completes Chromium rendering before merging the temporary PDFs. The hosted runtime releases each optimization process after a solve and loads GDAL when a spatial file is decoded. Hosted resource verification used one export at a time on local Docker. Production workload and concurrent export capacity remain release considerations.

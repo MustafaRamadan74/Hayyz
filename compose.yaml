@@ -79,6 +79,13 @@ services:
     tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=134217728"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+  or-engine:
+    build: ./infra/or-engine
+    networks: [optimization]
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=134217728"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
   api:
     build:
       context: .
@@ -88,6 +95,8 @@ services:
       - ACUD__KeyDirectory=/app/keys
       - ACUD__PdfOrigin=http://pdf:8090
       - ACUD__ShapefileOrigin=http://shapefile:8091
+      - ACUD__OrEngine__Origin=http://or-engine:8092
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - ACUD__Storage__DefaultRootId=${ACUD_SHARE_ROOT_ID:-local-development}
       - ACUD__Storage__FileRoots__${ACUD_SHARE_ROOT_ID:-local-development}__Path=/app/official-share
       - ACUD__Storage__FileRoots__${ACUD_SHARE_ROOT_ID:-local-development}__Identity=${ACUD_SHARE_IDENTITY:-acud-local-development-v1}
@@ -100,13 +109,15 @@ services:
         target: /app/official-share
         bind:
           create_host_path: false
-    networks: [default, render, shapes]
+    networks: [default, render, shapes, optimization]
     depends_on:
       provision-dev:
         condition: service_completed_successfully
       pdf:
         condition: service_started
       shapefile:
+        condition: service_started
+      or-engine:
         condition: service_started
   web:
     build: ./web
@@ -121,7 +132,7 @@ services:
       POSTGRES_DB: hayyiz_spatial_test
       POSTGRES_USER: probe_owner
       POSTGRES_PASSWORD: ${DB_TEST_PASSWORD:?Run Initialize-Local.ps1}
-    ports: ["127.0.0.1:55439:5432"]
+    ports: ["127.0.0.1:${ACUD_TEST_DB_PORT:-55439}:5432"]
     volumes: [spatial-test:/var/lib/postgresql/data]
 volumes:
   api-keys:
@@ -131,4 +142,6 @@ networks:
   render:
     internal: true
   shapes:
+    internal: true
+  optimization:
     internal: true

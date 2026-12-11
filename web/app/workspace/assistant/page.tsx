@@ -6,7 +6,7 @@ import AssistantWorkbench from "../../assistant/workbench";
 
 export default async function AssistantPage() {
   const { profile, roles } = await requireWorkspace();
-  if (!canUseAssistant(roles, profile)) {
+  if (!canUseAssistant(profile)) {
     redirect("/workspace");
   }
   return (

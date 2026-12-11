@@ -43,8 +43,9 @@ export const permittedRoles = (profile: Profile) =>
   workspaceOrder.filter(role => profile.roles.includes(workspaceRoles[role]));
 export const rolePath = (role: WorkspaceRole) => "/workspace/" + role;
 export const canOpenDashboard = (roles: WorkspaceRole[]) => roles.some(r => r !== "editor" && r !== "admin");
-export const canUseAssistant = (roles: WorkspaceRole[], profile?: Profile) =>
-  roles.some(r => r !== "admin") || Boolean(profile?.grants.some(g => g.action === "UseAssistant"));
+export const canUseAssistant = (profile: Profile) => profile.grants.some(allowed =>
+  allowed.action === "UseAssistant" && profile.grants.some(visible =>
+    visible.action === "View" && visible.layerId === allowed.layerId && visible.scopeId === allowed.scopeId));
 export const primaryParcelRole = (roles: WorkspaceRole[]): WorkspaceRole =>
   roles.find(r => r === "office" || r === "planning" || r === "board" || r === "editor") ?? roles[0];
 

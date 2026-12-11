@@ -10,13 +10,13 @@ import stat
 import struct
 import subprocess
 import sys
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 from urllib.parse import parse_qs, urlsplit
 from zipfile import BadZipFile, ZipFile
 
-from osgeo import gdal, ogr
 from cad import DWG_VERSIONS, MAX_CAD_UPLOAD, UNIT_METRES, convert_dwg_to_dxf
 
 MAX_UPLOAD = 100 * 1024 * 1024
@@ -39,20 +39,25 @@ GEOMETRIES = {
     11: "Point", 13: "MultiLineString", 15: "MultiPolygon", 18: "MultiPoint",
     21: "Point", 23: "MultiLineString", 25: "MultiPolygon", 28: "MultiPoint",
 }
-FIELD_TYPES = {
-    ogr.OFTInteger: "integer",
-    ogr.OFTInteger64: "integer",
-    ogr.OFTReal: "number",
-    ogr.OFTDate: "date",
-    ogr.OFTDateTime: "date",
-    ogr.OFTString: "text",
-}
 SLOTS = BoundedSemaphore(2)
 CAD_SLOTS = BoundedSemaphore(2)
 
-gdal.UseExceptions()
-gdal.SetConfigOption("SHAPE_RESTORE_SHX", "NO")
-gdal.SetConfigOption("OGR_ORGANIZE_POLYGONS", "ONLY_CCW")
+
+@cache
+def vector_modules():
+    from osgeo import gdal, ogr
+
+    gdal.UseExceptions()
+    gdal.SetConfigOption("SHAPE_RESTORE_SHX", "NO")
+    gdal.SetConfigOption("OGR_ORGANIZE_POLYGONS", "ONLY_CCW")
+    return gdal, ogr, {
+        ogr.OFTInteger: "integer",
+        ogr.OFTInteger64: "integer",
+        ogr.OFTReal: "number",
+        ogr.OFTDate: "date",
+        ogr.OFTDateTime: "date",
+        ogr.OFTString: "text",
+    }
 
 
 def is_ignored_member(raw: str) -> bool:
@@ -329,6 +334,7 @@ def epsg_of(layer):
 
 
 def ogr_geom_kind(geom_type):
+    _, ogr, _ = vector_modules()
     flat = ogr.GT_Flatten(geom_type)
     dropped = bool(ogr.GT_HasZ(geom_type) or ogr.GT_HasM(geom_type))
     if flat == ogr.wkbPoint:
@@ -387,6 +393,7 @@ def format_field_value(feature, position: int, ftype: str):
 
 
 def extract_features_from_layer(layer, result, count_limit=MAX_ROWS):
+    _, ogr, field_types = vector_modules()
     definition = layer.GetLayerDefn()
     if definition.GetFieldCount() > MAX_FIELDS:
         raise ValueError(f"Use a layer with at most {MAX_FIELDS} attribute fields.")
@@ -400,7 +407,7 @@ def extract_features_from_layer(layer, result, count_limit=MAX_ROWS):
             suffix += 1
             candidate = f"{raw_name[:58]}_{suffix}"
         names.add(candidate.casefold())
-        result["fields"].append({"name": candidate, "type": FIELD_TYPES.get(field.GetType(), "text"), "pos": index})
+        result["fields"].append({"name": candidate, "type": field_types.get(field.GetType(), "text"), "pos": index})
 
     used = 0
     layer.ResetReading()
@@ -436,6 +443,7 @@ def extract_features_from_layer(layer, result, count_limit=MAX_ROWS):
 
 
 def decode_cad_import(kind: str, target_path: Path, folder: Path, override_srid, override_encoding):
+    gdal, ogr, _ = vector_modules()
     raw_bytes = target_path.read_bytes()
     if len(raw_bytes) > MAX_CAD_UPLOAD:
         raise ValueError(f"Upload a CAD drawing of at most {MAX_CAD_UPLOAD // (1024 * 1024)} MiB.")
@@ -531,6 +539,7 @@ def decode_cad_import(kind: str, target_path: Path, folder: Path, override_srid,
 
 
 def decode(payload, override_srid, override_encoding, requested_layer="", filename=""):
+    gdal, ogr, _ = vector_modules()
     with TemporaryDirectory(prefix="acud-shape-") as scratch:
         folder = Path(scratch)
         kind, target_path = unpack(payload, folder, filename)

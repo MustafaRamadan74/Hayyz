@@ -1,609 +1,696 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Icon } from "../icons";
-import { sessionPost } from "../lib/session-client";
-import { primaryParcelRole, rolePath, textDirection, type Profile, type WorkspaceRole } from "../lib/workspace";
+import type { ParcelMapFeature, Profile, WorkspaceRole } from "../lib/workspace";
+import { primaryParcelRole, rolePath, textDirection } from "../lib/workspace";
 import { usePreferences } from "../preferences";
+import type { MapHealthBand } from "../workspace-map";
+import AssistantTurnCard from "./components/AssistantTurnCard";
+import DocumentPreviewModal from "./components/DocumentPreviewModal";
+import LayoutPreviewModal from "./components/LayoutPreviewModal";
+import OrCommandPanel from "./components/OrCommandPanel";
+import SessionSidebar from "./components/SessionSidebar";
+import { apiJson, fetchCsrfToken } from "./components/api";
+import type {
+  AssistantDocumentItem,
+  AssistantLayoutResult,
+  AssistantOrPayload,
+  AssistantReplyPayload,
+  AssistantSuggestedAction,
+  ConversationTurn,
+  SessionDetailDto,
+  SessionSummaryDto,
+} from "./types";
 import "./assistant.css";
 
-type AssistantKpi = {
-  key: string;
-  labelEn: string;
-  labelAr: string;
-  value: string;
-  subtextEn: string;
-  subtextAr: string;
-  accent: string;
-};
+const WorkspaceMap = dynamic(() => import("../workspace-map"), { ssr: false });
 
-type AssistantBreakdown = {
-  labelEn: string;
-  labelAr: string;
-  percent: number;
-  count: number;
-  detailEn: string;
-  detailAr: string;
-};
-
-type AssistantSource = {
-  featureId: string;
-  featureVersion: number;
-  title: string;
-  district: string | null;
-  areaSqM: number;
-  category: string;
-  path: string;
-};
-
-type MatchCandidate = {
-  featureId: string;
-  label: string;
-  district: string | null;
-  project: string | null;
-};
-
-type AssistantReplyPayload = {
-  status: "Answered" | "ChooseParcel" | "NoEvidence";
-  mode?: "portfolio" | "parcel";
-  provider?: string;
-  answerEn?: string;
-  answerAr?: string;
-  kpis?: AssistantKpi[];
-  breakdown?: AssistantBreakdown[];
-  facts?: Record<string, string>;
-  sources?: AssistantSource[];
-  matches?: MatchCandidate[];
-};
-
-type ConversationTurn = {
-  id: string;
-  question: string;
-  parcelHint?: string;
-  reply: AssistantReplyPayload;
-};
-
-type ChatSession = {
-  id: string;
-  title: string;
-  createdAt: string;
-  turns: ConversationTurn[];
-};
-
-const quickPrompts = {
-  en: [
-    { label: "Portfolio Land Summary", question: "Summarize all transacted, untransacted, and service utility parcels across districts with area totals and completion metrics." },
-    { label: "Service Utilities & Kiosks", question: "Analyze service utility parcels including electrical kiosks and infrastructure allocations." },
-    { label: "Untransacted Land Reserve", question: "Show available untransacted reserve land inventory by district and cite key parcels." },
-    { label: "Parcel NAC-A-01 Inspection", question: "Summarize parcel NAC-A-01 ownership, land use, documents, and area.", parcel: "NAC-A-01" },
-  ],
+const QUICK_PROMPTS = {
   ar: [
-    { label: "ملخص محفظة الأراضي", question: "اعرض ملخص الأراضي التي تم التصرف بها والأراضي المتاحة وأراضي الخدمات والمرافق حسب الأحياء مع المساحات ونسب الإنجاز." },
-    { label: "أراضي الخدمات والمرافق", question: "حلل أراضي الخدمات والمرافق بما فيها أكشاك الكهرباء وتوزيعها على القطع." },
-    { label: "مخزون الأراضي غير المتصرف بها", question: "اعرض الأراضي غير المتصرف بها والمتاحة للتخصيص مع أبرز القطع في النطاق." },
-    { label: "فحص القطعة NAC-A-01", question: "لخّص بيانات القطعة NAC-A-01 والاستخدام والمستندات والمساحة.", parcel: "NAC-A-01" },
+    { label: "ملخص المحفظة القيادي", question: "اعرض ملخص محفظة الأراضي في العاصمة الإدارية مع المساحات ونسب الإنجاز." },
+    { label: "أراضي الحي السابع R7", question: "هات كل قطع الحي السابع R7 مع تصدير جدول البيانات." },
+    { label: "مقارنة المطورين", question: "قارن بين شركة طلعت مصطفى وبالم هيلز في المحفظة." },
+    { label: "فحص جودة البيانات", question: "اعمل فحص جودة البيانات للقطع التي ينقصها ترخيص أو ملفات." },
+    { label: "تحسين المحفظة (OR)", question: "اقترح خطة تحسين المحفظة وطرح الأراضي بالمتابعة والخدمات." },
+    { label: "لوحة قطعة NAC-A-01", question: "اعرض اللوحة الهندسية للقطعة NAC-A-01 جاهزة للطباعة.", parcel: "NAC-A-01" },
+  ],
+  en: [
+    { label: "Portfolio Summary", question: "Summarize all transacted, untransacted, and utility parcels with area in feddans." },
+    { label: "District R7 Parcels", question: "List all parcels in District R7 with exportable table metrics." },
+    { label: "Compare Developers", question: "Compare TMG and Palm Hills across parcel count, area, and licensing." },
+    { label: "Data Quality Audit", question: "Run a data quality audit highlighting missing licenses, attachments, or overdue follow-ups." },
+    { label: "OR-Tools Plan", question: "Optimize the land portfolio balancing tracking risk, revenue release, and service coverage." },
+    { label: "Parcel Sheet NAC-A-01", question: "Generate the architectural parcel layout sheet for NAC-A-01.", parcel: "NAC-A-01" },
   ],
 };
 
-function renderFormattedText(text: string) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={idx}>{part.slice(2, -2)}</strong>;
-    }
-    return <Fragment key={idx}>{part}</Fragment>;
-  });
+function mapDetailToTurns(detail: SessionDetailDto): ConversationTurn[] {
+  const turns: ConversationTurn[] = [];
+  const msgs = detail.messages ?? [];
+  for (let i = 0; i < msgs.length; i++) {
+    const m = msgs[i];
+    if (m.role !== "user") continue;
+    const next = msgs[i + 1]?.role === "assistant" ? msgs[i + 1] : null;
+    if (next) i++;
+    const structured = (next?.structuredPayload ?? null) as AssistantReplyPayload | null;
+    const reply: AssistantReplyPayload = structured
+      ? { ...structured }
+      : {
+          status: "Answered",
+          toolName: next?.toolName ?? undefined,
+          answerAr: next?.contentText,
+          answerEn: next?.contentText,
+        };
+    turns.push({
+      id: next?.messageId || m.messageId,
+      question: m.contentText,
+      reply,
+    });
+  }
+  return turns;
 }
 
 export default function AssistantWorkbench({ profile, roles }: { profile: Profile; roles: WorkspaceRole[] }) {
-  const { locale, copy } = usePreferences();
-  const storageKey = `acud_assistant_sessions_${profile.id}`;
-  const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [activeId, setActiveId] = useState<string>("");
+  const { locale } = usePreferences();
+  const ar = locale === "ar";
+  const inspectRole = primaryParcelRole(roles);
+  const canEditTemplates =
+    profile.grants.some(g => g.action === "ManageUsers" || g.action === "ManageLayout" || g.action === "PublishLayout") ||
+    roles.some(r => r === "board" || r === "planning" || r === "editor" || r === "review" || r === "admin");
+
+  // Navigation & Panels
+  const [workspaceTab, setWorkspaceTab] = useState<"chat" | "or">(() => {
+    if (typeof window === "undefined") return "chat";
+    return new URLSearchParams(window.location.search).get("tab") === "or" ? "or" : "chat";
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mapOpen, setMapOpen] = useState(true);
+
+  // Persistent DB Sessions
+  const [sessions, setSessions] = useState<SessionSummaryDto[]>([]);
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [turns, setTurns] = useState<ConversationTurn[]>([]);
+
+  // Composer & SSE Stream
   const [question, setQuestion] = useState("");
   const [parcel, setParcel] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [exportingPdf, setExportingPdf] = useState(false);
-  const [reportTurnId, setReportTurnId] = useState<string | null>(null);
-  const threadEndRef = useRef<HTMLDivElement>(null);
+  const [streaming, setStreaming] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
 
-  const inspectRole = primaryParcelRole(roles);
+  // Map Features & Highlighting
+  const [mapFeatures, setMapFeatures] = useState<ParcelMapFeature[]>([]);
+  const [highlightFeatureIds, setHighlightFeatureIds] = useState<string[]>([]);
+  const [highlightReason, setHighlightReason] = useState<string | null>(null);
+  const [healthOverlay, setHealthOverlay] = useState<MapHealthBand[]>([]);
+  const [showHealthOverlay, setShowHealthOverlay] = useState(false);
+
+  // Modals & OR Hand-off
+  const [previewDoc, setPreviewDoc] = useState<AssistantDocumentItem | null>(null);
+  const [previewLayout, setPreviewLayout] = useState<AssistantLayoutResult | null>(null);
+  const [handoffPlan, setHandoffPlan] = useState<AssistantOrPayload | null>(null);
+
+  const loadSessions = useCallback(async (q?: string) => {
+    setSessionsLoading(true);
+    try {
+      const qs = new URLSearchParams({ page: "1", pageSize: "40" });
+      if (q?.trim()) qs.set("q", q.trim());
+      const list = await apiJson<SessionSummaryDto[]>(`assistant/sessions?${qs.toString()}`);
+      setSessions(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
+  const openSession = useCallback(async (sessionId: string) => {
+    setActiveSessionId(sessionId);
+    try {
+      const detail = await apiJson<SessionDetailDto>(`assistant/sessions/${sessionId}`);
+      setTurns(mapDetailToTurns(detail));
+      const ctxIds = detail.session.activeContext?.activeFeatureIds ?? [];
+      if (ctxIds.length > 0) {
+        setHighlightFeatureIds(ctxIds);
+        setHighlightReason(detail.session.activeContext?.activeParcelLabel || detail.session.title);
+      }
+      if (detail.session.activeContext?.activeParcelLabel) {
+        setParcel(detail.session.activeContext.activeParcelLabel);
+      }
+    } catch {
+      toast.error(ar ? "تعذر تحميل سجل الجلسة." : "Failed to load session history.");
+    }
+  }, [ar]);
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved) as ChatSession[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setSessions(parsed);
-          setActiveId(parsed[0].id);
-          return;
-        }
+    void (async () => {
+      const list = await loadSessions();
+      if (list.length > 0) {
+        await openSession(list[0].sessionId);
       }
-    } catch { /* ignore storage errors */ }
-    const fresh: ChatSession = {
-      id: crypto.randomUUID(),
-      title: locale === "ar" ? "جلسة جديدة" : "New analysis session",
-      createdAt: new Date().toISOString(),
-      turns: [],
-    };
-    setSessions([fresh]);
-    setActiveId(fresh.id);
-  }, [storageKey, locale]);
+    })();
+  }, [loadSessions, openSession]);
 
-  function persistSessions(next: ChatSession[]) {
-    setSessions(next);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadSessions(sessionSearch);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [sessionSearch, loadSessions]);
+
+  // Load NAC map parcels once for OpenLayers spatial sync
+  useEffect(() => {
+    void (async () => {
+      try {
+        const summary = await apiJson<{ parcels: { featureId: string; label: string; district?: string; category: string; geometry: unknown }[] }>("dashboard/summary");
+        const mapped: ParcelMapFeature[] = (summary.parcels ?? [])
+          .filter(p => Boolean(p.geometry))
+          .map(p => ({
+            featureId: p.featureId,
+            label: p.label,
+            geometry: p.geometry as ParcelMapFeature["geometry"],
+          }));
+        setMapFeatures(mapped);
+      } catch {
+        // Non-blocking if map catalog fails
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (thread) thread.scrollTo({ top: thread.scrollHeight, behavior: "smooth" });
+  }, [turns.length]);
+
+  async function createNewSession() {
+    if (streaming) stopStreaming();
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(next.slice(0, 20)));
-    } catch { /* ignore */ }
-  }
-
-  function createSession() {
-    const fresh: ChatSession = {
-      id: crypto.randomUUID(),
-      title: locale === "ar" ? "جلسة تحليل جديدة" : "New executive session",
-      createdAt: new Date().toISOString(),
-      turns: [],
-    };
-    persistSessions([fresh, ...sessions]);
-    setActiveId(fresh.id);
-  }
-
-  const activeSession = sessions.find(s => s.id === activeId) ?? sessions[0];
-  const answeredTurns = (activeSession?.turns ?? []).filter(t => t.reply.status === "Answered");
-  const reportTurn = answeredTurns.find(t => t.id === reportTurnId) ?? answeredTurns[answeredTurns.length - 1] ?? null;
-
-  async function exportReportPdf(targetTurn?: ConversationTurn | null) {
-    const turn = targetTurn ?? reportTurn;
-    if (!turn || turn.reply.status !== "Answered") {
-      toast.info(locale === "ar" ? "أرسل سؤالاً أولاً لتصدير تقرير التحليل." : "Run a query first to export a structured PDF report.");
-      return;
-    }
-    setReportTurnId(turn.id);
-    const answerText = locale === "ar"
-      ? (turn.reply.answerAr ?? turn.reply.answerEn ?? "")
-      : (turn.reply.answerEn ?? turn.reply.answerAr ?? "");
-
-    setExportingPdf(true);
-    try {
-      const response = await sessionPost("assistant/export-pdf", {
-        title: turn.parcelHint ? `${turn.parcelHint} — ${turn.question}` : turn.question,
-        answer: answerText,
-        lang: locale,
-        provider: turn.reply.provider,
-        kpis: turn.reply.kpis,
-        breakdown: turn.reply.breakdown,
-        facts: turn.reply.facts,
-        sources: turn.reply.sources,
+      const created = await apiJson<SessionSummaryDto>("assistant/sessions", {
+        method: "POST",
+        body: { lang: locale },
       });
-      if (response.ok) {
-        const buffer = await response.arrayBuffer();
-        if (buffer.byteLength > 0) {
-          const url = URL.createObjectURL(new Blob([buffer], { type: "application/pdf" }));
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `acud-report-${turn.parcelHint || "summary"}.pdf`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 2000);
-          toast.success(locale === "ar" ? "تم تصدير تقرير PDF المنظم." : "Structured PDF report downloaded.");
-          return;
-        }
-      }
-      window.print();
+      setActiveSessionId(created.sessionId);
+      setTurns([]);
+      setParcel("");
+      setHighlightFeatureIds([]);
+      setHighlightReason(null);
+      await loadSessions(sessionSearch);
     } catch {
-      window.print();
-    } finally {
-      setExportingPdf(false);
+      setActiveSessionId(null);
+      setTurns([]);
     }
   }
 
-  async function askQuestion(text: string, parcelToken?: string, featureId?: string) {
+  function stopStreaming() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
+    setTurns(prev =>
+      prev.map((t, idx) =>
+        idx === prev.length - 1 && t.streaming
+          ? {
+              ...t,
+              streaming: false,
+              statusStep: undefined,
+              reply: { ...t.reply, status: t.reply.answerAr || t.reply.answerEn ? "Answered" : "Stopped" },
+            }
+          : t,
+      ),
+    );
+  }
+
+  async function askQuestion(text: string, parcelHint?: string, featureId?: string, actionOverride?: string) {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
-    setBusy(true);
+    if (!trimmed || streaming) return;
+
+    setWorkspaceTab("chat");
+    setQuestion("");
+    const activeParcel = parcelHint?.trim() || parcel.trim() || undefined;
+    const turnId = crypto.randomUUID();
+    const initialTurn: ConversationTurn = {
+      id: turnId,
+      question: trimmed,
+      parcelHint: activeParcel,
+      streaming: true,
+      statusStep: ar ? "جارٍ فهم السؤال وتنفيذ الأدوات..." : "Routing & running deterministic tools...",
+      reply: {
+        status: "Answered",
+        answerAr: "",
+        answerEn: "",
+      },
+    };
+    setTurns(prev => [...prev, initialTurn]);
+    setStreaming(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
-      const response = await sessionPost("assistant/ask", {
-        question: trimmed,
-        parcel: parcelToken?.trim() || undefined,
-        featureId: featureId || undefined,
-        lang: locale,
+      const csrf = await fetchCsrfToken(controller.signal);
+      const response = await fetch("/api/v1/assistant/ask/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          question: trimmed,
+          parcel: activeParcel,
+          featureId: featureId || undefined,
+          lang: locale,
+          sessionId: activeSessionId || undefined,
+          actionOverride: actionOverride || undefined,
+        }),
+        signal: controller.signal,
       });
-      if (!response.ok) {
-        toast.error(locale === "ar" ? "تعذر الوصول إلى المساعد الذكي." : "Could not reach AI Assistant.");
-        return;
+
+      if (!response.ok || !response.body) {
+        throw new Error(`HTTP ${response.status}`);
       }
-      const payload = (await response.json()) as AssistantReplyPayload;
-      const newTurn: ConversationTurn = {
-        id: crypto.randomUUID(),
-        question: trimmed,
-        parcelHint: parcelToken?.trim() || undefined,
-        reply: payload,
-      };
-      const updated = sessions.map(s => {
-        if (s.id !== (activeSession?.id ?? activeId)) return s;
-        const title = s.turns.length === 0 ? trimmed.slice(0, 40) : s.title;
-        return { ...s, title, turns: [...s.turns, newTurn] };
-      });
-      persistSessions(updated);
-      setQuestion("");
-      window.setTimeout(() => threadEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
-    } catch {
-      toast.error(locale === "ar" ? "حدث خطأ أثناء معالجة السؤال." : "Failed to query GIS Assistant.");
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+
+        let boundary: number;
+        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+          const rawEvent = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          if (!rawEvent.trim()) continue;
+
+          let eventName = "message";
+          const dataLines: string[] = [];
+          for (const line of rawEvent.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length === 0) continue;
+
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+
+          if (eventName === "status") {
+            const msg = String(parsed.message ?? "");
+            setTurns(prev => prev.map(t => (t.id === turnId ? { ...t, statusStep: msg } : t)));
+          } else if (eventName === "data") {
+            const payload = parsed as unknown as AssistantReplyPayload;
+            if (payload.sessionId) setActiveSessionId(payload.sessionId);
+            if (payload.highlightFeatureIds && payload.highlightFeatureIds.length > 0) {
+              setHighlightFeatureIds(payload.highlightFeatureIds);
+              setHighlightReason(ar ? (payload.highlightReasonAr || null) : (payload.highlightReasonEn || null));
+            }
+            setTurns(prev =>
+              prev.map(t =>
+                t.id === turnId
+                  ? { ...t, reply: { ...t.reply, ...payload } }
+                  : t,
+              ),
+            );
+          } else if (eventName === "delta") {
+            const delta = String(parsed.text ?? "");
+            if (delta) {
+              setTurns(prev =>
+                prev.map(t => {
+                  if (t.id !== turnId) return t;
+                  return {
+                    ...t,
+                    reply: {
+                      ...t.reply,
+                      answerAr: ar ? (t.reply.answerAr ?? "") + delta : t.reply.answerAr,
+                      answerEn: !ar ? (t.reply.answerEn ?? "") + delta : t.reply.answerEn,
+                    },
+                  };
+                }),
+              );
+            }
+          } else if (eventName === "reset_narrative") {
+            const replacement = String(parsed.text ?? "");
+            setTurns(prev =>
+              prev.map(t =>
+                t.id === turnId
+                  ? {
+                      ...t,
+                      reply: {
+                        ...t.reply,
+                        answerAr: ar ? replacement : t.reply.answerAr,
+                        answerEn: !ar ? replacement : t.reply.answerEn,
+                      },
+                    }
+                  : t,
+              ),
+            );
+          } else if (eventName === "done") {
+            if (typeof parsed.sessionId === "string") setActiveSessionId(parsed.sessionId);
+            setTurns(prev =>
+              prev.map(t =>
+                t.id === turnId
+                  ? {
+                      ...t,
+                      streaming: false,
+                      statusStep: undefined,
+                      reply: {
+                        ...t.reply,
+                        provider: typeof parsed.provider === "string" ? parsed.provider : t.reply.provider,
+                        fastPath: typeof parsed.fastPath === "boolean" ? parsed.fastPath : t.reply.fastPath,
+                        promptTokens: typeof parsed.promptTokens === "number" ? parsed.promptTokens : t.reply.promptTokens,
+                        completionTokens: typeof parsed.completionTokens === "number" ? parsed.completionTokens : t.reply.completionTokens,
+                        cachedTokens: typeof parsed.cachedTokens === "number" ? parsed.cachedTokens : t.reply.cachedTokens,
+                        estimatedCostUsd: typeof parsed.estimatedCostUsd === "number" ? parsed.estimatedCostUsd : t.reply.estimatedCostUsd,
+                        latencyMs: typeof parsed.latencyMs === "number" ? parsed.latencyMs : t.reply.latencyMs,
+                        verifierPassed: typeof parsed.verifierPassed === "boolean" ? parsed.verifierPassed : t.reply.verifierPassed,
+                      },
+                    }
+                  : t,
+              ),
+            );
+          } else if (eventName === "error") {
+            toast.error(String(parsed.message ?? (ar ? "حدث خطأ أثناء البث." : "Streaming error.")));
+          }
+        }
+      }
+
+      await loadSessions(sessionSearch);
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        toast.error(ar ? "تعذر إتمام الطلب للمساعد الذكي." : "Failed to complete AI Assistant request.");
+      }
     } finally {
-      setBusy(false);
+      abortRef.current = null;
+      setStreaming(false);
+      setTurns(prev => prev.map(t => (t.id === turnId ? { ...t, streaming: false, statusStep: undefined } : t)));
     }
   }
 
-  function submit(e: FormEvent<HTMLFormElement>) {
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    void askQuestion(question, parcel);
+    void askQuestion(question);
   }
 
-  const prompts = quickPrompts[locale];
+  function handleFollowup(action: AssistantSuggestedAction) {
+    if (action.featureId) {
+      void askQuestion(action.prompt, parcel, action.featureId, action.toolHint ?? undefined);
+    } else {
+      void askQuestion(action.prompt, parcel, undefined, action.toolHint ?? undefined);
+    }
+  }
+
+  async function handleExportBriefPdf(turn: ConversationTurn) {
+    const answerText = ar ? (turn.reply.answerAr || turn.reply.answerEn || "") : (turn.reply.answerEn || turn.reply.answerAr || "");
+    if (!answerText) return;
+    const token = await fetchCsrfToken();
+    const toastId = toast.loading(ar ? "جارٍ توليد تقرير PDF (Chromium)…" : "Rendering executive brief PDF…");
+    try {
+      const response = await fetch("/api/v1/assistant/export-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+        body: JSON.stringify({
+          title: turn.parcelHint ? `${turn.parcelHint} — ${turn.question}` : turn.question,
+          answer: answerText,
+          lang: locale,
+          provider: turn.reply.provider,
+          kpis: turn.reply.kpis,
+          breakdown: turn.reply.breakdown,
+          facts: turn.reply.facts,
+          sources: turn.reply.sources,
+        }),
+      });
+      if (!response.ok) throw new Error("PDF error");
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `acud-brief-${turn.parcelHint || "summary"}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2500);
+      toast.success(ar ? "تم تحميل التقرير التنفيذي (PDF)." : "Executive PDF brief downloaded.", { id: toastId });
+    } catch {
+      toast.error(ar ? "تعذر تصدير PDF." : "Failed to export PDF.", { id: toastId });
+    }
+  }
+
+  const activeSession = useMemo(() => sessions.find(s => s.sessionId === activeSessionId), [sessions, activeSessionId]);
+  const lastAnsweredTurn = useMemo(() => [...turns].reverse().find(t => !t.streaming), [turns]);
 
   return (
-    <div className="ai-layout">
-      <aside className="ai-sidebar">
-        <button type="button" className="ui-button primary" style={{ width: "100%" }} onClick={createSession}>
-          <Icon name="plus" size={17} />
-          {locale === "ar" ? "جلسة جديدة" : "New Session"}
-        </button>
+    <div className="ai-enterprise-shell" dir={ar ? "rtl" : "ltr"}>
+      <SessionSidebar
+        locale={locale}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        searchQuery={sessionSearch}
+        loading={sessionsLoading}
+        onSearchChange={setSessionSearch}
+        onSelectSession={id => void openSession(id)}
+        onNewSession={() => void createNewSession()}
+        onRefresh={() => void loadSessions(sessionSearch)}
+        open={sidebarOpen}
+        onCloseMobile={() => {
+          if (window.matchMedia("(max-width: 780px)").matches) setSidebarOpen(false);
+        }}
+      />
 
-        <div className="ai-sidebar-section">
-          <h2>{locale === "ar" ? "أوامر سريعة" : "Quick Prompts"}</h2>
-          <ul className="ai-prompt-list">
-            {prompts.map(item => (
-              <li key={item.label}>
-                <button
-                  type="button"
-                  className="ai-prompt-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    if (item.parcel) setParcel(item.parcel);
-                    void askQuestion(item.question, item.parcel);
-                  }}
-                >
-                  <Icon name="sparkles" size={15} />
-                  <span>{item.label}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="ai-sidebar-section" style={{ overflow: "auto" }}>
-          <h2>{locale === "ar" ? "الجلسات السابقة" : "Recent Sessions"}</h2>
-          <ul className="ai-session-list">
-            {sessions.map(s => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  className="ai-session-btn"
-                  aria-current={s.id === activeSession?.id ? "true" : undefined}
-                  onClick={() => setActiveId(s.id)}
-                >
-                  <Icon name="assistant" size={15} />
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.title}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="ai-status-foot">
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--success)", fontWeight: 650 }}>
-            ● {locale === "ar" ? "متصل بقاعدة بيانات ACUD" : "API Status: Active"}
-          </span>
-          <span>{locale === "ar" ? "مقيد بصلاحيات النطاق المصرح به" : "Scoped to authorized parcels"}</span>
-        </div>
-      </aside>
-
-      <section className="ai-main">
+      <main className="ai-main-pane">
         <header className="ai-topbar">
-          <div className="ai-topbar-title">
-            <span className="ai-bot-badge"><Icon name="assistant" size={19} /></span>
-            <div>
-              <h1 style={{ fontSize: "1.05rem" }}>{copy.assistantTitle}</h1>
-            </div>
-            <span className="ai-db-pill">{locale === "ar" ? "متصل ببيانات GIS" : "Connected to GIS DB"}</span>
-          </div>
-          <div className="ui-actions">
+          <div className="ai-topbar-left">
             <button
               type="button"
-              className="ui-button secondary"
-              disabled={!reportTurn || exportingPdf}
-              onClick={() => void exportReportPdf(reportTurn)}
+              className="icon-button"
+              onClick={() => setSidebarOpen(v => !v)}
+              title={ar ? "قائمة الجلسات" : "Toggle Sessions"}
+              aria-label={ar ? "قائمة الجلسات" : "Toggle Sessions"}
+              aria-expanded={sidebarOpen}
             >
-              <Icon name="printer" size={16} />
-              {exportingPdf
-                ? (locale === "ar" ? "جارٍ إعداد التقرير…" : "Preparing PDF…")
-                : (locale === "ar" ? "تصدير التقرير PDF" : "Export Report PDF")}
+              <Icon name="panel" size={17} />
             </button>
+            <div className="ai-title-wrap">
+              <h1>
+                <Icon name="assistant" size={18} />
+                {ar ? "مساعد ACUD الذكي وتحليلات المحفظة" : "ACUD Assistant & Portfolio Analysis"}
+              </h1>
+              <span className="ai-sub-status">
+                {activeSession ? activeSession.title : (ar ? "متصل ببيانات PostGIS الحية" : "Connected to live PostGIS DB")}
+              </span>
+            </div>
+          </div>
+
+          <div className="ai-topbar-actions">
+            <div className="ai-mode-switch" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceTab === "chat"}
+                className={workspaceTab === "chat" ? "is-active" : ""}
+                onClick={() => setWorkspaceTab("chat")}
+              >
+                <Icon name="assistant" size={14} />
+                {ar ? "المساعد الذكي" : "AI Analyst"}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceTab === "or"}
+                className={workspaceTab === "or" ? "is-active" : ""}
+                onClick={() => setWorkspaceTab("or")}
+              >
+                <Icon name="sliders" size={14} />
+                {ar ? "تحسين المحفظة (OR)" : "OR Portfolio Studio"}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className={`ui-button ai-btn-sm ${mapOpen ? "primary" : "secondary"}`}
+              onClick={() => setMapOpen(v => !v)}
+            >
+              <Icon name="layers" size={14} />
+              {mapOpen ? (ar ? "إخفاء الخريطة" : "Hide Map") : (ar ? "إظهار الخريطة" : "Show Map")}
+            </button>
+
+            {lastAnsweredTurn && (
+              <button
+                type="button"
+                className="ui-button secondary ai-btn-sm"
+                onClick={() => void handleExportBriefPdf(lastAnsweredTurn)}
+              >
+                <Icon name="printer" size={14} />
+                {ar ? "تصدير PDF" : "PDF Brief"}
+              </button>
+            )}
+
+            <Link href={rolePath(inspectRole)} className="ui-button secondary ai-btn-sm">
+              <Icon name="office" size={14} />
+              {ar ? "الخريطة التشغيلية" : "Parcels Workspace"}
+            </Link>
           </div>
         </header>
 
-        <div className="ai-thread">
-          {!activeSession || activeSession.turns.length === 0 ? (
-            <div className="ai-empty-hero">
-              <span className="ai-bot-badge" style={{ inlineSize: "52px", blockSize: "52px" }}>
-                <Icon name="sparkles" size={24} />
-              </span>
-              <h2>{copy.assistantTitle}</h2>
-              <p>
-                {locale === "ar"
-                  ? "اسأل عن إحصائيات الأراضي، المساحات المتصرف بها أو المتاحة، المرافق والخدمات، أو تفاصيل أي قطعة في نطاقك."
-                  : "Ask about transacted vs. untransacted land metrics, utility parcels, or any specific parcel code in your scope."}
-              </p>
-            </div>
-          ) : (
-            activeSession.turns.map(turn => {
-              const r = turn.reply;
-              const answerText = locale === "ar"
-                ? (r.answerAr ?? r.answerEn ?? "")
-                : (r.answerEn ?? r.answerAr ?? "");
-
-              return (
-                <Fragment key={turn.id}>
-                  <div className="ai-msg-user">
-                    {turn.parcelHint && <span className="ai-msg-user-parcel" dir="ltr">#{turn.parcelHint}</span>}
-                    <span dir={textDirection(turn.question)}>{turn.question}</span>
-                  </div>
-
-                  <div className="ai-msg-assistant">
-                    <div className="ai-msg-meta">
-                      <Icon name="sparkles" size={15} />
-                      <span>ACUD AI Assistant</span>
-                      {r.provider && <span className="record-state">{r.provider}</span>}
-                    </div>
-
-                    {r.status === "NoEvidence" && (
-                      <p className="ai-answer-text">
-                        {locale === "ar"
-                          ? "لا توجد بيانات كافية في نطاق صلاحياتك للإجابة على هذا الطلب."
-                          : "No evidence available inside your authorized scopes for this parcel."}
+        <div className={`ai-body-grid ${mapOpen ? "with-map" : "full-width"}`}>
+          <div className="ai-primary-col">
+            {workspaceTab === "chat" ? (
+              <div className="ai-chat-column">
+                <div className="ai-thread" ref={threadRef}>
+                  {turns.length === 0 ? (
+                    <div className="ai-welcome">
+                      <div className="ai-welcome-badge">
+                        <Icon name="sparkles" size={26} />
+                      </div>
+                      <h2>
+                        {ar
+                          ? "المساعد التنفيذي المدعوم بالتحقق العددي الصارم ومحرك OR-Tools"
+                          : "Deterministic GIS Analyst · Hallucination-Guarded · Google OR-Tools"}
+                      </h2>
+                      <p>
+                        {ar
+                          ? "اسأل بالعربية الفصحى أو العامية المصرية أو الإنجليزية، استخرج كشوف Excel وملفات PDF، قارن المطورين، اطبع لوحات هندسية، وشغّل خطط الطرح المثلى."
+                          : "Ask in Arabic, Egyptian dialect, or English — inspect parcels, search deeds, compare developers, print custom architectural overlays, export SAX Excel, and optimize land release."}
                       </p>
-                    )}
-
-                    {r.status === "ChooseParcel" && r.matches && (
-                      <>
-                        <p className="ai-answer-text">
-                          {locale === "ar" ? "تطابقت عدة قطع، اختر قطعة واحدة:" : "Multiple matching parcels found. Select one:"}
-                        </p>
-                        <div className="ai-citations">
-                          {r.matches.map(m => (
-                            <button
-                              key={m.featureId}
-                              type="button"
-                              className="ai-citation-chip"
-                              onClick={() => void askQuestion(turn.question, m.label, m.featureId)}
-                            >
-                              <Icon name="mapPin" size={14} />
-                              <bdi dir="ltr">{m.label}</bdi>
-                              {m.district && <span>· {m.district}</span>}
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-
-                    {r.status === "Answered" && (
-                      <>
-                        <p className="ai-answer-text">{renderFormattedText(answerText)}</p>
-
-                        {r.kpis && r.kpis.length > 0 && (
-                          <div className="ai-kpi-grid">
-                            {r.kpis.map(kpi => (
-                              <div key={kpi.key} className={`ai-kpi-card ${kpi.accent}`}>
-                                <span>{locale === "ar" ? kpi.labelAr : kpi.labelEn}</span>
-                                <strong dir="ltr">{kpi.value}</strong>
-                                <span>{locale === "ar" ? kpi.subtextAr : kpi.subtextEn}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {r.breakdown && r.breakdown.length > 0 && (
-                          <div className="ai-breakdown">
-                            {r.breakdown.map((b, idx) => (
-                              <div key={idx} className="ai-progress-row">
-                                <div className="ai-progress-head">
-                                  <strong>{locale === "ar" ? b.labelAr : b.labelEn}</strong>
-                                  <span dir="ltr">
-                                    {b.percent}% ({locale === "ar" ? b.detailAr : b.detailEn})
-                                  </span>
-                                </div>
-                                <div className="ai-progress-track">
-                                  <div className="ai-progress-fill" style={{ width: `${Math.min(100, Math.max(4, b.percent))}%` }} />
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {r.facts && Object.keys(r.facts).length > 0 && (
-                          <div className="ai-facts-box">
-                            <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBlockEnd: "6px" }}>
-                              {locale === "ar" ? "بيانات القطعة الموثقة" : "Verified Parcel Attributes"}
-                            </div>
-                            <dl className="ai-facts-grid">
-                              {Object.entries(r.facts).map(([k, v]) => (
-                                <div key={k}>
-                                  <dt dir="ltr">{k}</dt>
-                                  <dd dir="auto">{v}</dd>
-                                </div>
-                              ))}
-                            </dl>
-                          </div>
-                        )}
-
-                        {r.sources && r.sources.length > 0 && (
-                          <div>
-                            <div style={{ fontSize: "0.76rem", color: "var(--muted)", marginBlockEnd: "6px" }}>
-                              {locale === "ar" ? "القطع المرجعية (اضغط للفتح على الخريطة):" : "Referenced Parcels (Click to inspect on map):"}
-                            </div>
-                            <div className="ai-citations">
-                              {r.sources.map(src => (
-                                <Link
-                                  key={src.featureId}
-                                  href={rolePath(inspectRole) + "?feature=" + src.featureId}
-                                  className="ai-citation-chip"
-                                >
-                                  <Icon name="mapPin" size={14} />
-                                  <bdi dir="ltr">{src.title}</bdi>
-                                  <span>· {Math.round(src.areaSqM).toLocaleString(locale)} m²</span>
-                                </Link>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        <div style={{ display: "flex", justifyContent: "flex-end", marginBlockStart: "4px" }}>
+                      <div className="ai-quick-grid">
+                        {QUICK_PROMPTS[locale].map(q => (
                           <button
+                            key={q.label}
                             type="button"
-                            className="ui-button secondary"
-                            disabled={exportingPdf}
-                            onClick={() => void exportReportPdf(turn)}
+                            className="ai-quick-card"
+                            onClick={() => void askQuestion(q.question, "parcel" in q ? q.parcel : undefined)}
                           >
-                            <Icon name="download" size={14} />
-                            {locale === "ar" ? "تصدير هذا التقرير PDF" : "Export This Report PDF"}
+                            <strong>{q.label}</strong>
+                            <span>{q.question}</span>
                           </button>
-                        </div>
-                      </>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    turns.map(t => (
+                      <AssistantTurnCard
+                        key={t.id}
+                        turn={t}
+                        locale={locale}
+                        roles={roles}
+                        onSelectParcelChoice={(label, fid, origQ) => {
+                          setParcel(label);
+                          void askQuestion(origQ, label, fid);
+                        }}
+                        onFollowupClick={handleFollowup}
+                        onHighlightParcels={(ids, reason) => {
+                          setHighlightFeatureIds(ids);
+                          setHighlightReason(reason || null);
+                          setMapOpen(true);
+                        }}
+                        onOpenDocument={setPreviewDoc}
+                        onOpenLayout={setPreviewLayout}
+                        onOpenInOrStudio={plan => {
+                          setHandoffPlan(plan);
+                          setWorkspaceTab("or");
+                        }}
+                        onRegenerate={old => void askQuestion(old.question, old.parcelHint)}
+                        onExportBriefPdf={tItem => void handleExportBriefPdf(tItem)}
+                      />
+                    ))
+                  )}
+                </div>
+
+                <form className="ai-composer" onSubmit={handleSubmit}>
+                  <div className="ai-composer-inputs">
+                    <input
+                      type="text"
+                      className="ai-parcel-input"
+                      dir={textDirection(parcel)}
+                      value={parcel}
+                      onChange={e => setParcel(e.target.value)}
+                      placeholder={ar ? "كود قطعة اختياري (NAC-A-01)…" : "Optional parcel (NAC-A-01)…"}
+                      aria-label={ar ? "كود القطعة" : "Parcel Code"}
+                    />
+                    <input
+                      type="text"
+                      className="ai-question-input"
+                      dir={textDirection(question)}
+                      value={question}
+                      onChange={e => setQuestion(e.target.value)}
+                      placeholder={
+                        ar
+                          ? "اكتب سؤالك هنا… (مثال: قارن طلعت مصطفى وبالم هيلز أو هات قطع الحي السابع R7)"
+                          : "Ask anything… (e.g., Compare TMG vs Palm Hills or optimize portfolio)"
+                      }
+                      aria-label={ar ? "سؤال المساعد" : "Assistant question"}
+                    />
+                    {streaming ? (
+                      <button
+                        type="button"
+                        className="ui-button danger ai-stop-btn"
+                        onClick={stopStreaming}
+                      >
+                        <Icon name="stop" size={15} />
+                        {ar ? "إيقاف التوليد" : "Stop"}
+                      </button>
+                    ) : (
+                      <button type="submit" className="ui-button primary ai-send-btn" disabled={!question.trim()}>
+                        <Icon name="send" size={16} />
+                        {ar ? "إرسال" : "Send"}
+                      </button>
                     )}
                   </div>
-                </Fragment>
-              );
-            })
-          )}
-          <div ref={threadEndRef} />
-        </div>
-
-        <form className="ai-composer" onSubmit={submit} aria-busy={busy}>
-          <input
-            type="text"
-            aria-label={locale === "ar" ? "رقم القطعة (اختياري)" : "Parcel code (optional)"}
-            placeholder={locale === "ar" ? "رقم القطعة (اختياري)..." : "Parcel code (optional)..."}
-            value={parcel}
-            dir="ltr"
-            onChange={e => setParcel(e.target.value)}
-          />
-          <input
-            type="text"
-            required
-            aria-label={locale === "ar" ? "اكتب سؤالك هنا" : "Ask a question about land parcels"}
-            placeholder={locale === "ar" ? "اسأل المساعد الذكي عن الأراضي أو قطعة محددة…" : "Ask ACUD AI about land parcels, utilities, or areas…"}
-            value={question}
-            dir={textDirection(question)}
-            onChange={e => setQuestion(e.target.value)}
-          />
-          <button type="submit" className="ui-button primary" disabled={busy}>
-            <Icon name="send" size={16} />
-            {busy ? (locale === "ar" ? "جاري التحليل…" : "Analyzing…") : (locale === "ar" ? "إرسال" : "Ask AI")}
-          </button>
-        </form>
-      </section>
-
-      {reportTurn && reportTurn.reply.status === "Answered" && (
-        <section id="assistant-report-sheet" aria-label={locale === "ar" ? "تقرير المساعد الذكي للطباعة" : "Printable Executive Report"}>
-          <header className="report-sheet-head">
-            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-              <img src="/acud-logo-light.png" alt="ACUD" width={140} height={60} style={{ height: "44px", width: "auto" }} />
-              <div>
-                <p className="report-sheet-kicker">
-                  {locale === "ar" ? "التقرير التنفيذي لبيانات الأراضي — ACUD" : "ACUD Executive GIS Report"}
-                </p>
-                <h2>{reportTurn.parcelHint ? `${reportTurn.parcelHint} — ${reportTurn.question}` : reportTurn.question}</h2>
+                </form>
               </div>
-            </div>
-            <div className="report-sheet-date" dir="ltr">
-              {new Date().toISOString().slice(0, 16).replace("T", " ")} UTC
-              {reportTurn.reply.provider ? ` · ${reportTurn.reply.provider}` : ""}
-            </div>
-          </header>
-
-          <p className="report-sheet-summary">
-            {renderFormattedText(
-              locale === "ar"
-                ? (reportTurn.reply.answerAr ?? reportTurn.reply.answerEn ?? "")
-                : (reportTurn.reply.answerEn ?? reportTurn.reply.answerAr ?? ""),
+            ) : (
+              <div className="ai-or-scroll">
+                <OrCommandPanel
+                  locale={locale}
+                  externalPlan={handoffPlan}
+                  onHighlightParcels={(ids, reason) => {
+                    setHighlightFeatureIds(ids);
+                    setHighlightReason(reason);
+                    setMapOpen(true);
+                  }}
+                  onUpdateHealthOverlay={setHealthOverlay}
+                  showHealthOverlay={showHealthOverlay}
+                  onToggleHealthOverlay={() => {
+                    setShowHealthOverlay(v => !v);
+                    setMapOpen(true);
+                  }}
+                />
+              </div>
             )}
-          </p>
+          </div>
 
-          {reportTurn.reply.kpis && reportTurn.reply.kpis.length > 0 && (
-            <div className="report-sheet-kpis">
-              {reportTurn.reply.kpis.map(kpi => (
-                <div key={kpi.key} className="report-sheet-kpi">
-                  <span>{locale === "ar" ? kpi.labelAr : kpi.labelEn}</span>
-                  <strong dir="ltr">{kpi.value}</strong>
-                  <span>{locale === "ar" ? kpi.subtextAr : kpi.subtextEn}</span>
-                </div>
-              ))}
-            </div>
+          {mapOpen && (
+            <aside className="ai-map-pane" aria-label={ar ? "الخريطة المتزامنة" : "Synced Spatial Map"}>
+              <WorkspaceMap
+                features={mapFeatures}
+                highlightFeatureIds={highlightFeatureIds}
+                highlightReason={highlightReason}
+                onClearHighlight={() => {
+                  setHighlightFeatureIds([]);
+                  setHighlightReason(null);
+                }}
+                healthOverlay={healthOverlay}
+                showHealthOverlay={showHealthOverlay}
+              />
+            </aside>
           )}
+        </div>
+      </main>
 
-          {reportTurn.reply.facts && Object.keys(reportTurn.reply.facts).length > 0 && (
-            <div className="report-sheet-block">
-              <h3>{locale === "ar" ? "بيانات وخصائص القطعة" : "Parcel Attributes & Facts"}</h3>
-              <table>
-                <tbody>
-                  {Object.entries(reportTurn.reply.facts).map(([k, v]) => (
-                    <tr key={k}>
-                      <th dir="ltr">{k}</th>
-                      <td dir="auto">{v}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {reportTurn.reply.breakdown && reportTurn.reply.breakdown.length > 0 && (
-            <div className="report-sheet-block">
-              <h3>{locale === "ar" ? "التوزيع التفصيلي" : "Breakdown Summary"}</h3>
-              <table>
-                <tbody>
-                  {reportTurn.reply.breakdown.map((b, idx) => (
-                    <tr key={idx}>
-                      <th>{locale === "ar" ? b.labelAr : b.labelEn}</th>
-                      <td dir="ltr">{b.percent}% ({locale === "ar" ? b.detailAr : b.detailEn})</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {reportTurn.reply.sources && reportTurn.reply.sources.length > 0 && (
-            <div className="report-sheet-block">
-              <h3>{locale === "ar" ? "القطع المرجعية" : "Referenced Parcels"}</h3>
-              <table>
-                <thead>
-                  <tr>
-                    <th>{locale === "ar" ? "كود القطعة" : "Parcel"}</th>
-                    <th>{locale === "ar" ? "الحي" : "District"}</th>
-                    <th>{locale === "ar" ? "المساحة (م²)" : "Area (m²)"}</th>
-                    <th>{locale === "ar" ? "الإصدار" : "Version"}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reportTurn.reply.sources.map(src => (
-                    <tr key={src.featureId}>
-                      <td dir="ltr">{src.title}</td>
-                      <td>{src.district ?? "—"}</td>
-                      <td dir="ltr">{Math.round(src.areaSqM).toLocaleString(locale)} m²</td>
-                      <td dir="ltr">v{src.featureVersion}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
+      <DocumentPreviewModal doc={previewDoc} locale={locale} onClose={() => setPreviewDoc(null)} />
+      <LayoutPreviewModal
+        layout={previewLayout}
+        locale={locale}
+        canEditTemplates={canEditTemplates}
+        onClose={() => setPreviewLayout(null)}
+      />
     </div>
   );
 }

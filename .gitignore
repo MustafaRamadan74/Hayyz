@@ -8,6 +8,7 @@
 *.tsbuildinfo
 **/test-results/
 **/playwright-report/
+**/__pycache__/
 .vs/
 *.user
 *.dump

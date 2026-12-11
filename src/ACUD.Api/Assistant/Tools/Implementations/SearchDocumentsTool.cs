@@ -1,0 +1,264 @@
+using System.Text.Json;
+using ACUD.Api.Assistant.Tools.Common;
+using ACUD.Api.Controllers;
+using ACUD.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace ACUD.Api.Assistant.Tools.Implementations;
+
+/// <summary>
+/// Unified archive search across 4 real ACUD document stores:
+/// 1) docs.feature_document_versions (PDF, images, Excel, Office docs linked to parcels)
+/// 2) operations.ticket_sources (CAD / DWG / DXF / Planning universal intake)
+/// 3) imports.jobs (Shapefiles / GeoJSON / GPKG / FileGDB archives)
+/// 4) records.sheet_imports (Excel / CSV staged attribute sheets)
+/// </summary>
+public sealed class SearchDocumentsTool(ACUDDbContext db) : IAssistantTool
+{
+    public string Name => "search_documents";
+    public string Description => "Search across all 4 official archive stores with permission gating on unapproved versions.";
+    public JsonElement ParametersSchema => default;
+
+    public async Task<ToolExecutionResult> ExecuteAsync(Guid actor, JsonElement args, ToolExecutionContext context, CancellationToken token)
+    {
+        var rawQuery = (GetString(args, "query") ?? string.Empty).Trim();
+        var parcelId = GetString(args, "parcel_id");
+        var fileType = GetString(args, "file_type")?.Trim().ToLowerInvariant();
+        var includeUnapproved = GetBool(args, "include_unapproved") ?? true;
+
+        // Pronoun resolution: use context ActiveParcelLabel if user omitted parcel_id
+        if (string.IsNullOrWhiteSpace(parcelId) && !string.IsNullOrWhiteSpace(context.ActiveParcelLabel)
+            && (rawQuery.Contains("ملف", StringComparison.OrdinalIgnoreCase)
+                || rawQuery.Contains("file", StringComparison.OrdinalIgnoreCase)
+                || rawQuery.Contains("doc", StringComparison.OrdinalIgnoreCase)
+                || rawQuery.Length <= 4))
+        {
+            parcelId = context.ActiveParcelLabel;
+        }
+
+        var searchToken = string.IsNullOrWhiteSpace(parcelId) ? rawQuery : parcelId;
+        var normSearch = string.IsNullOrWhiteSpace(searchToken) ? null : searchToken;
+
+        var rows = await db.Database.SqlQuery<UnifiedDocRow>($"""
+            WITH all_docs AS (
+                -- 1. Feature documents & versions
+                SELECT
+                    'feature_document'::text AS source_type,
+                    v.document_id,
+                    v.version_no,
+                    v.feature_id::uuid AS feature_id,
+                    coalesce(nullif(btrim(p.label), ''), v.feature_id::text) AS parcel_label,
+                    v.title,
+                    v.original_filename,
+                    lower(coalesce(nullif(d.file_extension, ''), substring(v.original_filename FROM '\.[^.]+$'), '')) AS file_extension,
+                    v.content_type,
+                    v.size_bytes::bigint AS size_bytes,
+                    v.uploaded_at,
+                    EXISTS (SELECT 1 FROM operations.accepted_sources a WHERE a.document_id = v.document_id AND a.version_no = v.version_no)
+                        OR NOT EXISTS (SELECT 1 FROM operations.ticket_sources ts WHERE ts.document_id = v.document_id AND ts.version_no = v.version_no) AS approved,
+                    docs.can_open_feature_version(v.feature_id, v.document_id, v.version_no, {actor}) AS can_open,
+                    ('/api/v1/features/' || v.feature_id || '/documents/' || v.document_id || '/versions/' || v.version_no || '/preview') AS preview_url,
+                    ('/api/v1/features/' || v.feature_id || '/documents/' || v.document_id || '/versions/' || v.version_no || '/download') AS download_url,
+                    ('/api/v1/features/' || v.feature_id || '/documents/' || v.document_id || '/versions/' || v.version_no || '/inspect') AS inspect_url
+                FROM docs.feature_document_versions v
+                JOIN docs.documents d USING (document_id)
+                JOIN catalog.feature_read p USING (feature_id)
+                JOIN gis.feature_registry fr USING (feature_id)
+                WHERE NOT fr.archived
+                  AND docs.feature_has_grant(v.feature_id, {actor}, 'View')
+
+                UNION ALL
+
+                -- 2. Planning / Ticket CAD & Multi-Format Sources
+                SELECT
+                    'planning_cad_source'::text AS source_type,
+                    d.document_id,
+                    dv.version_no,
+                    tf.feature_id,
+                    coalesce(p.label, 'Master Plan') AS parcel_label,
+                    d.title,
+                    dv.original_filename,
+                    lower(coalesce(nullif(d.file_extension, ''), substring(dv.original_filename FROM '\.[^.]+$'), '')) AS file_extension,
+                    dv.content_type,
+                    dv.size_bytes::bigint AS size_bytes,
+                    dv.uploaded_at,
+                    EXISTS (SELECT 1 FROM operations.accepted_sources a WHERE a.document_id = d.document_id AND a.version_no = dv.version_no) AS approved,
+                    operations.can_open(ts.ticket_id, {actor}) OR (
+                        operations.covers(ts.ticket_id, {actor}, 'View')
+                        AND EXISTS (SELECT 1 FROM operations.accepted_sources a WHERE a.document_id = d.document_id AND a.version_no = dv.version_no)
+                    ) AS can_open,
+                    ('/api/v1/planning/sources/' || d.document_id || '/versions/' || dv.version_no || '/preview') AS preview_url,
+                    ('/api/v1/planning/sources/' || d.document_id || '/versions/' || dv.version_no || '/download') AS download_url,
+                    ('/api/v1/planning/sources/' || d.document_id || '/versions/' || dv.version_no || '/inspect') AS inspect_url
+                FROM operations.ticket_sources ts
+                JOIN operations.tickets t USING (ticket_id)
+                JOIN docs.documents d USING (document_id)
+                JOIN docs.document_versions dv USING (document_id, version_no)
+                LEFT JOIN LATERAL (
+                    SELECT tf2.feature_id FROM operations.ticket_features tf2 WHERE tf2.ticket_id = ts.ticket_id LIMIT 1
+                ) tf ON true
+                LEFT JOIN catalog.feature_read p ON p.feature_id = tf.feature_id
+                WHERE t.source_type = 'planning'
+                  AND operations.covers(ts.ticket_id, {actor}, 'View')
+
+                UNION ALL
+
+                -- 3. Spatial Shapefile / FileGDB Import Archives
+                SELECT
+                    'shapefile_import'::text AS source_type,
+                    j.job_id AS document_id,
+                    1 AS version_no,
+                    NULL::uuid AS feature_id,
+                    coalesce(j.requested_layer_name, j.target_layer_id) AS parcel_label,
+                    coalesce(j.requested_layer_name, j.original_filename) AS title,
+                    j.original_filename,
+                    lower(coalesce(substring(j.original_filename FROM '\.[^.]+$'), '.zip')) AS file_extension,
+                    'application/zip'::text AS content_type,
+                    octet_length(j.source_content)::bigint AS size_bytes,
+                    j.created_at AS uploaded_at,
+                    (j.status = 'published') AS approved,
+                    true AS can_open,
+                    NULL::text AS preview_url,
+                    NULL::text AS download_url,
+                    ('/workspace/imports?job=' || j.job_id::text) AS inspect_url
+                FROM imports.jobs j
+                WHERE (j.requested_by = {actor} OR EXISTS (
+                    SELECT 1 FROM auth.effective_grants g
+                    WHERE g.user_id = {actor} AND g.scope_id = j.scope_id AND g.action IN ('View', 'Review', 'ProposeEdit')
+                ))
+
+                UNION ALL
+
+                -- 4. Staged Attribute Spreadsheets (Excel / CSV)
+                SELECT
+                    'sheet_import'::text AS source_type,
+                    si.import_id AS document_id,
+                    1 AS version_no,
+                    NULL::uuid AS feature_id,
+                    si.layer_id AS parcel_label,
+                    coalesce(si.worksheet, si.filename) AS title,
+                    si.filename AS original_filename,
+                    lower(coalesce(substring(si.filename FROM '\.[^.]+$'), '.xlsx')) AS file_extension,
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'::text AS content_type,
+                    (si.row_count * 256)::bigint AS size_bytes,
+                    si.created_at AS uploaded_at,
+                    true AS approved,
+                    true AS can_open,
+                    NULL::text AS preview_url,
+                    NULL::text AS download_url,
+                    NULL::text AS inspect_url
+                FROM records.sheet_imports si
+                WHERE si.imported_by = {actor} OR EXISTS (
+                    SELECT 1 FROM auth.effective_grants g
+                    WHERE g.user_id = {actor} AND g.scope_id = si.scope_id AND g.layer_id = si.layer_id AND g.action = 'View'
+                )
+            )
+            SELECT
+                source_type AS "SourceType",
+                document_id AS "DocumentId",
+                version_no AS "VersionNo",
+                feature_id AS "FeatureId",
+                parcel_label AS "ParcelLabel",
+                title AS "Title",
+                original_filename AS "OriginalFilename",
+                file_extension AS "FileExtension",
+                content_type AS "ContentType",
+                size_bytes AS "SizeBytes",
+                uploaded_at AS "UploadedAt",
+                approved AS "Approved",
+                can_open AS "CanOpen",
+                CASE WHEN can_open THEN preview_url ELSE NULL END AS "PreviewUrl",
+                CASE WHEN can_open THEN download_url ELSE NULL END AS "DownloadUrl",
+                CASE WHEN can_open THEN inspect_url ELSE NULL END AS "InspectUrl"
+            FROM all_docs
+            WHERE ({includeUnapproved} OR approved)
+              AND ({normSearch}::text IS NULL OR (
+                  catalog.normalize_ar(title) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
+                  OR catalog.normalize_ar(original_filename) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
+                  OR catalog.normalize_ar(parcel_label) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
+                  OR feature_id::text = {normSearch}
+              ))
+              AND ({fileType}::text IS NULL OR {fileType} = 'all' OR (
+                  CASE
+                      WHEN {fileType} IN ('cad','dwg','dxf') THEN file_extension IN ('.dwg','.dxf')
+                      WHEN {fileType} IN ('pdf') THEN file_extension = '.pdf'
+                      WHEN {fileType} IN ('excel','xlsx','csv','sheet') THEN file_extension IN ('.xlsx','.xls','.csv') OR source_type = 'sheet_import'
+                      WHEN {fileType} IN ('shapefile','shp','gdb','zip') THEN source_type = 'shapefile_import' OR file_extension IN ('.shp','.zip','.rar','.gdb','.geojson','.gpkg','.kml')
+                      WHEN {fileType} IN ('image','png','jpg','jpeg') THEN file_extension IN ('.png','.jpg','.jpeg','.webp','.tif','.tiff')
+                      ELSE file_extension LIKE '%' || {fileType} || '%'
+                  END
+              ))
+            ORDER BY approved DESC, uploaded_at DESC
+            LIMIT 40
+            """).ToListAsync(token);
+
+        var items = rows.Select(r => new AssistantDocumentItem(
+            r.SourceType, r.DocumentId, r.VersionNo, r.FeatureId, r.ParcelLabel,
+            r.Title, r.OriginalFilename, r.FileExtension, r.ContentType, r.SizeBytes,
+            r.UploadedAt, r.Approved, r.CanOpen, r.PreviewUrl, r.DownloadUrl, r.InspectUrl)).ToArray();
+
+        var approvedCnt = items.Count(i => i.Approved);
+        var unapprovedCnt = items.Length - approvedCnt;
+        var featureIds = items.Where(i => i.FeatureId is Guid).Select(i => i.FeatureId!.Value).Distinct().ToArray();
+
+        var sources = items.Where(i => i.FeatureId is Guid)
+            .DistinctBy(i => i.FeatureId)
+            .Take(6)
+            .Select(i => new AssistantSource(i.FeatureId!.Value, i.VersionNo, i.ParcelLabel ?? i.Title, null, 0, i.SourceType, $"/api/v1/features/{i.FeatureId}"))
+            .ToArray();
+
+        var answerEn = items.Length == 0
+            ? $"No matching documents found across feature files, CAD sources, Shapefiles, or spreadsheets for \"{normSearch ?? fileType ?? "query"}\"."
+            : $"Found **{items.Length}** file(s) across the 4 official ACUD archive sources (**{approvedCnt}** approved, **{unapprovedCnt}** unapproved/draft).";
+        var answerAr = items.Length == 0
+            ? $"لم يتم العثور على مستندات أو ملفات مطابقة عبر الأرشيف الموحد لـ \"{normSearch ?? fileType ?? "البحث"}\"."
+            : $"تم العثور على **{items.Length}** ملفاً في مصادر الأرشيف الأربعة (**{approvedCnt}** معتمدة، و**{unapprovedCnt}** مسودة/قيد المراجعة).";
+
+        return new ToolExecutionResult
+        {
+            Status = "Answered",
+            ToolName = Name,
+            Mode = "documents",
+            SummaryFacts = new { total = items.Length, approvedCnt, unapprovedCnt, query = normSearch },
+            AnswerEn = answerEn,
+            AnswerAr = answerAr,
+            Kpis =
+            [
+                new("total_docs", "Matching Files", "الملفات المطابقة", items.Length.ToString(), "Across 4 archive stores", "عبر 4 مصادر حقيقية", "red"),
+                new("approved_docs", "Approved Files", "النسخ المعتمدة", approvedCnt.ToString(), $"{unapprovedCnt} draft / unapproved", $"{unapprovedCnt} مسودة / غير معتمدة", "ink")
+            ],
+            Documents = items,
+            Sources = sources,
+            HighlightFeatureIds = featureIds,
+            HighlightReasonEn = featureIds.Length > 0 ? "Highlighted parcels matching retrieved documents" : null,
+            HighlightReasonAr = featureIds.Length > 0 ? "تظليل القطع المرتبطة بالملفات المستخرجة" : null,
+            Followups = items.Length > 0 && items[0].ParcelLabel is { } lbl && lbl != "Master Plan"
+                ? [new("Open Parcel Layout", "توليد لوحة للقطعة", $"Generate layout for {lbl}", "generate_parcel_layout")]
+                : [new("Audit Data Quality", "تدقيق نواقص المستندات", "Run data quality audit on transacted parcels", "run_data_quality_audit")],
+            ContextParcelLabel = !string.IsNullOrWhiteSpace(parcelId) ? parcelId : context.ActiveParcelLabel
+        };
+    }
+
+    private static string? GetString(JsonElement el, string key) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+    private static bool? GetBool(JsonElement el, string key) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out var p) && p.ValueKind is JsonValueKind.True or JsonValueKind.False ? p.GetBoolean() : null;
+
+    private sealed record UnifiedDocRow(
+        string SourceType,
+        Guid DocumentId,
+        int VersionNo,
+        Guid? FeatureId,
+        string ParcelLabel,
+        string Title,
+        string OriginalFilename,
+        string FileExtension,
+        string ContentType,
+        long SizeBytes,
+        DateTimeOffset UploadedAt,
+        bool Approved,
+        bool CanOpen,
+        string? PreviewUrl,
+        string? DownloadUrl,
+        string? InspectUrl);
+}

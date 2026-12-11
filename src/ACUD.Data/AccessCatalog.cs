@@ -12,6 +12,15 @@ public sealed record AccessGrant(string LayerId, Guid ScopeId, string ScopeCode,
 
 public sealed class AccessCatalog(ACUDDbContext db)
 {
+    public Task<bool> AllowsAssistantAsync(Guid actor, CancellationToken token) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT 1 FROM auth.effective_grants allowed
+                JOIN auth.effective_grants visible USING (user_id, layer_id, scope_id)
+                WHERE allowed.user_id = {actor} AND allowed.action = 'UseAssistant' AND visible.action = 'View'
+            ) AS "Value"
+            """).SingleAsync(token);
+
     public Task<bool> AllowsFeatureAsync(Guid actor, Guid feature, AccessAction action, CancellationToken token) =>
         db.Database.SqlQuery<bool>($"""
             SELECT docs.feature_has_grant({feature},{actor},{action.ToString()}) AS "Value"

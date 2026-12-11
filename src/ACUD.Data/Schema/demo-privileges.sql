@@ -1,4 +1,9 @@
 GRANT USAGE ON SCHEMA auth, catalog, gis, records, review, audit, docs, chat, imports, demo TO hayyiz_seed;
+DO $$ BEGIN
+    IF to_regprocedure('catalog.normalize_ar(text)') IS NOT NULL THEN
+        GRANT EXECUTE ON FUNCTION catalog.normalize_ar(text) TO hayyiz_seed;
+    END IF;
+END $$;
 GRANT SELECT, INSERT, UPDATE ON auth.users TO hayyiz_seed;
 GRANT USAGE ON SCHEMA ref TO hayyiz_seed;
 GRANT SELECT ON auth.roles, auth.user_claims, auth.user_logins, auth.user_tokens, catalog.layers,

@@ -55,6 +55,13 @@ import {
   Building2,
   FolderArchive,
   MousePointer2,
+  Pin,
+  Copy,
+  Square,
+  SlidersHorizontal,
+  ArrowUpDown,
+  ExternalLink,
+  Activity,
   type LucideIcon,
 } from "lucide-react";
 
@@ -120,6 +127,13 @@ const iconMap = {
   compass: Compass,
   mapPin: MapPin,
   archive: FolderArchive,
+  pin: Pin,
+  copy: Copy,
+  stop: Square,
+  sliders: SlidersHorizontal,
+  sort: ArrowUpDown,
+  external: ExternalLink,
+  activity: Activity,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = "logo" | keyof typeof iconMap;

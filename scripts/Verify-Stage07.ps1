@@ -1,6 +1,6 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([switch]$InstallDevelopment, [scriptblock]$AdditionalChecks, [scriptblock]$BrowserOrigin)
+param([switch]$InstallDevelopment, [scriptblock]$AdditionalChecks, [scriptblock]$BrowserOrigin, [switch]$AssistantMasterPlan)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
@@ -29,7 +29,11 @@ function Wait-Http($url, $process) {
 try {
     . ./scripts/Use-LocalTools.ps1
     ./scripts/Initialize-Local.ps1
-    docker compose --profile verify up -d --wait db test-db
+    if ($AssistantMasterPlan) {
+        docker compose --profile verify up -d --wait test-db
+    } else {
+        docker compose --profile verify up -d --wait db test-db
+    }
     dotnet restore ACUD.sln --locked-mode
     dotnet build ACUD.sln --no-restore
     $settings = Get-Content .env -Raw | ConvertFrom-StringData
@@ -40,8 +44,9 @@ try {
     $env:ACUD_AUTH_TEST_DB = $testDb
     $env:ACUD_ENVIRONMENT = 'Development'
     $env:DB_SEED_PASSWORD = $settings.DB_SEED_PASSWORD
-    $env:ACUD_MIGRATION_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
-    $env:ACUD_SEED_CONNECTION = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=hayyiz_seed;Password=$($settings.DB_SEED_PASSWORD)"
+    $testPort = if ($env:ACUD_TEST_DB_PORT) { $env:ACUD_TEST_DB_PORT } else { '55439' }
+    $env:ACUD_MIGRATION_CONNECTION = "Host=127.0.0.1;Port=$testPort;Database=$testDb;Username=probe_owner;Password=$($settings.DB_TEST_PASSWORD)"
+    $env:ACUD_SEED_CONNECTION = "Host=127.0.0.1;Port=$testPort;Database=$testDb;Username=hayyiz_seed;Password=$($settings.DB_SEED_PASSWORD)"
     $seed = 'src/ACUD.Seed/bin/Debug/net11.0/ACUD.Seed.dll'
     $apiProcess = $null
     $webProcess = $null
@@ -65,14 +70,15 @@ CREATE EXTENSION postgis;
             docker compose exec -T test-db psql -v ON_ERROR_STOP=1 -U probe_owner -d $testDb
         dotnet $seed prepare
         dotnet $seed accounts provision --if-missing
-        dotnet $seed seed --profile small
+        $fixtureProfile = if ($AssistantMasterPlan) { 'city50' } else { 'small' }
+        dotnet $seed seed --profile $fixtureProfile
 
         $apiPort = Get-LoopbackPort
         $env:ACUD_AUTH_TEST_ORIGIN = "http://127.0.0.1:$apiPort"
         $env:ASPNETCORE_URLS = $env:ACUD_AUTH_TEST_ORIGIN
         $env:ASPNETCORE_ENVIRONMENT = 'Development'
         $env:ACUD__KeyDirectory = Join-Path $scratch.FullName 'keys'
-        $env:ConnectionStrings__ACUD = "Host=127.0.0.1;Port=55439;Database=$testDb;Username=hayyiz_api;Password=$apiPassword"
+        $env:ConnectionStrings__ACUD = "Host=127.0.0.1;Port=$testPort;Database=$testDb;Username=hayyiz_api;Password=$apiPassword"
         $env:Logging__LogLevel__Default = 'Information'
         $env:Logging__LogLevel__Microsoft__EntityFrameworkCore = 'Warning'
         $apiLaunch = @{
@@ -82,7 +88,7 @@ CREATE EXTENSION postgis;
         }
         $apiProcess = Start-Process dotnet -ArgumentList "src/ACUD.Api/bin/Debug/net11.0/ACUD.Api.dll --urls $env:ACUD_AUTH_TEST_ORIGIN" @apiLaunch
         Wait-Http "$env:ACUD_AUTH_TEST_ORIGIN/api/v1/health" $apiProcess
-        python tests/stage07/api_auth.py
+        if (-not $AssistantMasterPlan) { python tests/stage07/api_auth.py }
 
         $webPort = Get-LoopbackPort
         $env:ACUD_PLAYWRIGHT_ORIGIN = "http://127.0.0.1:$webPort"
@@ -95,8 +101,16 @@ CREATE EXTENSION postgis;
         }
         $webProcess = Start-Process node -ArgumentList "node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port $webPort" @webLaunch
         Wait-Http "$env:ACUD_PLAYWRIGHT_ORIGIN/sign-in" $webProcess
-        npm.cmd --prefix web run test:e2e -- tests/auth.spec.ts
-        if ($AdditionalChecks) { & $AdditionalChecks }
+        if ($AssistantMasterPlan) {
+            try {
+                npm.cmd --prefix web run test:e2e -- tests/assistant-and-or.spec.ts --workers=1
+            } finally {
+                if ($AdditionalChecks) { & $AdditionalChecks }
+            }
+        } else {
+            npm.cmd --prefix web run test:e2e -- tests/auth.spec.ts
+            if ($AdditionalChecks) { & $AdditionalChecks }
+        }
     } catch {
         foreach ($log in Get-ChildItem -File -LiteralPath $scratch.FullName -Filter '*.log') {
             if ($log.Length -gt 0) { Get-Content -LiteralPath $log.FullName -Tail 12 | Write-Output }
@@ -115,7 +129,11 @@ CREATE EXTENSION postgis;
                 }
             }
         }
-        docker compose exec -T test-db dropdb -U probe_owner --force $testDb
+        try {
+            docker compose exec -T test-db dropdb -U probe_owner --force $testDb
+        } catch {
+            Write-Warning "Could not remove disposable database $testDb because the test container is unavailable."
+        }
         foreach ($name in @('demo-logins.txt','api.log','api-error.log','web.log','web-error.log')) {
             $path = Join-Path $scratch.FullName $name
             if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }

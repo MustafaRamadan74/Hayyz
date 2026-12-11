@@ -10,8 +10,6 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from osgeo import gdal, ogr, osr
-
 _CAD_MB = max(8, min(100, int(os.environ.get("ACUD_MAX_CAD_MB", "35") or "35")))
 MAX_CAD_UPLOAD = _CAD_MB * 1024 * 1024
 MAX_VECTORS = 25_000
@@ -37,6 +35,8 @@ def declared_units(payload):
 
 
 def projector(srid, units):
+    from osgeo import osr
+
     if not srid:
         return lambda x, y: [x, y]
     source = osr.SpatialReference()
@@ -66,6 +66,8 @@ def projector(srid, units):
 
 
 def read_shapes(geometry):
+    from osgeo import ogr
+
     kind = ogr.GT_Flatten(geometry.GetGeometryType())
     if kind == ogr.wkbPoint:
         yield [geometry.GetPoint(0)]
@@ -99,6 +101,8 @@ def convert_dwg_to_dxf(source_dwg: Path, target_dxf: Path, directory: str) -> No
 
 
 def decode(payload, extension, srid, units, directory):
+    from osgeo import gdal
+
     driver = "DXF"
     format_label = "ASCII DXF"
     path = Path(directory) / ("reference." + extension)
@@ -185,6 +189,8 @@ if __name__ == "__main__":
     try:
         extension, srid, units, directory = sys.argv[1:]
         resource.setrlimit(resource.RLIMIT_CPU, (30, 35))
+        from osgeo import gdal, osr
+
         gdal.UseExceptions()
         osr.UseExceptions()
         value = decode(sys.stdin.buffer.read(MAX_CAD_UPLOAD), extension, int(srid), units, directory)

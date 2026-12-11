@@ -305,7 +305,7 @@ function ShellInner({ profile, roles, children }: {
           <span className="nav-label">{removals}</span>
         </Link>
       )}
-      {canUseAssistant(roles, profile) && (
+      {canUseAssistant(profile) && (
         <Link
           href="/workspace/assistant"
           aria-current={pathname === "/workspace/assistant" ? "page" : undefined}

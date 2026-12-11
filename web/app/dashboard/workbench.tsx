@@ -265,6 +265,11 @@ export default function DashboardWorkbench({ profile, roles }: { profile: Profil
               : (locale === "ar" ? "تصدير تقرير الداشبورد (PDF)" : "Export Dashboard Report (PDF)")}
           </button>
 
+          <Link href="/workspace/assistant?tab=or" className="ui-button secondary">
+            <Icon name="activity" size={16} />
+            {locale === "ar" ? "تحليل وتحسين المحفظة (OR)" : "Analyze & Optimize Portfolio"}
+          </Link>
+
           <button type="button" className="ui-button secondary" onClick={retry}>
             <Icon name="refresh" size={16} />
             {copy.refresh}

@@ -1,7 +1,15 @@
 {$ACUD_DEMO_DOMAIN} {
     encode zstd gzip
     request_body {
-        max_size 27MB
+        max_size 110MB
+    }
+    @sse {
+        path /api/v1/assistant/ask/stream*
+    }
+    handle @sse {
+        reverse_proxy web:3000 {
+            flush_interval -1
+        }
     }
     reverse_proxy web:3000
 }

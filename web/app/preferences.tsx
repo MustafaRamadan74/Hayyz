@@ -37,7 +37,7 @@ export function PreferencesProvider({ initialLocale, initialTheme, children }: {
 
   return <PreferencesContext.Provider value={{ locale, theme, toggleLocale, toggleTheme }}>
     {children}
-    <Toaster position="top-center" theme={theme} richColors closeButton expand visibleToasts={4} />
+    <Toaster position={locale === "ar" ? "bottom-left" : "bottom-right"} theme={theme} richColors closeButton visibleToasts={4} />
   </PreferencesContext.Provider>;
 }
 
