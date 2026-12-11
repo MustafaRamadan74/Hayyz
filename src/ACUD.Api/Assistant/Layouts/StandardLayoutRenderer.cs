@@ -24,6 +24,10 @@ public static class StandardLayoutRenderer
         var panelHeight = landscape ? 820 : 358;
         var center = panelX + panelWidth / 2;
         var bodyDir = arabic ? "rtl" : "ltr";
+        var legendRight = landscape ? panelX + panelWidth : panelX + 270;
+        var legendTitleX = arabic ? legendRight - 21 : panelX + 21;
+        var swatchX = arabic ? legendRight - 41 : panelX + 21;
+        var legendLabelX = arabic ? swatchX - 9 : swatchX + 29;
         var map = SvgMapBuilder.RenderMapViewportSvg(parcel, mapWidth, mapHeight);
         var pieces = parcel.ClassifiedParcels ?? [];
         var legend = new[]
@@ -46,7 +50,7 @@ public static class StandardLayoutRenderer
             var percentage = pieces.Length == 0 ? 0.0 : 100.0 * count / pieces.Length;
             var color = SvgMapBuilder.ClassificationColor(key);
             var y = panelY + 188 + i * 29;
-            details.Append($"""<rect x="{panelX + 21}" y="{y - 13}" width="20" height="15" fill="{color}"/><text x="{panelX + 49}" y="{y}" font-size="13" fill="#111827"><tspan direction="{bodyDir}">{Enc(label)}</tspan><tspan> · {count} ({percentage:0.#}%)</tspan></text>""");
+            details.Append($"""<rect x="{swatchX}" y="{y - 13}" width="20" height="15" fill="{color}"/><text x="{legendLabelX}" y="{y}" text-anchor="start" direction="{bodyDir}" font-size="13" fill="#111827">{Enc(label)} · {count} ({percentage:0.#}%)</text>""");
             var length = circumference * percentage / 100;
             if (length > 0)
             {
@@ -54,7 +58,7 @@ public static class StandardLayoutRenderer
                 offset += length;
             }
         }
-        var metaX = landscape ? panelX + 20 : panelX + 520;
+        var metaX = arabic ? panelX + panelWidth - 20 : landscape ? panelX + 20 : panelX + 520;
         var metaY = panelY + (landscape ? 523 : 125);
         var observedArea = parcel.GeometricAreaSqM is double measured ? $"{measured:N2} m²" : "—";
         var markup = $$"""
@@ -71,14 +75,14 @@ public static class StandardLayoutRenderer
               <text x="{{center}}" y="{{panelY+60}}" text-anchor="middle" direction="{{bodyDir}}" font-size="12">{{Enc(arabic ? "شركة العاصمة الإدارية للتنمية العمرانية" : "Administrative Capital for Urban Development")}}</text>
               <line x1="{{panelX}}" y1="{{panelY+77}}" x2="{{panelX+panelWidth}}" y2="{{panelY+77}}" stroke="#333"/>
               <text x="{{center}}" y="{{panelY+105}}" text-anchor="middle" font-size="13" font-weight="700">{{Enc(arabic ? "شمال" : "North")}}</text>
-              <path d="M {{center}} {{panelY+113}} l -8 23 8 -6 8 6 Z" fill="#111827"/>
-              <text x="{{panelX+21}}" y="{{panelY+157}}" font-size="17" font-weight="750">{{Enc(arabic ? "مفتاح الخريطة" : "Map legend")}}</text>
+              <g transform="translate({{center}},{{panelY+130}})" stroke="#111827" stroke-width="1.3"><circle r="15" fill="white"/><path d="M 0 -24 L 4 -4 L 24 0 L 4 4 L 0 24 L -4 4 L -24 0 L -4 -4 Z" fill="#111827"/><path d="M 0 -24 L 4 -4 L 0 0 Z M 0 0 L 4 4 L 0 24 Z" fill="white"/><circle r="2.4" fill="white"/></g>
+              <text x="{{legendTitleX}}" y="{{panelY+166}}" direction="{{bodyDir}}" font-size="17" font-weight="750">{{Enc(arabic ? "مفتاح الخريطة" : "Map legend")}}</text>
               {{details}}
               {{pie}}
               <text x="{{pieX}}" y="{{pieY+5}}" text-anchor="middle" font-size="15" font-weight="750">{{pieces.Length}}</text>
-              <g transform="translate({{metaX}},{{metaY}})">
+              <g transform="translate({{metaX}},{{metaY}})" direction="{{bodyDir}}" text-anchor="start">
                 <text x="0" y="0" font-size="17" font-weight="750">{{Enc(arabic ? "بيانات اللوحة" : "Sheet information")}}</text>
-                <text x="0" y="30" font-size="13">{{Enc(parcel.ParcelNumber)}}</text>
+                <text x="0" y="30" font-size="13">{{Enc(arabic ? "رقم القطعة" : "Parcel")}} · {{Enc(parcel.ParcelNumber)}}</text>
                 <text x="0" y="55" font-size="12">{{Enc(arabic ? "المساحة المسجّلة" : "Recorded area")}} · {{parcel.AreaSqM:N2}} m²</text>
                 <text x="0" y="80" font-size="12">{{Enc(arabic ? "مساحة الشكل" : "Geometry area")}} · {{Enc(observedArea)}}</text>
                 <text x="0" y="105" font-size="12">EPSG:22992 · {{DateTimeOffset.UtcNow:yyyy-MM-dd}}</text>

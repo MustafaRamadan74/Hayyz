@@ -164,7 +164,7 @@ export default function WorkspaceMap({
     const ext = createEmpty();
     for (const clone of clones) extend(ext, clone.getGeometry()!.getExtent());
     if (ext && !isEmpty(ext)) {
-      current.map.getView().fit(ext, { padding: [52, 52, 52, 52], maxZoom: 21, duration: 600 });
+      current.map.getView().fit(ext, { padding: [52, 52, 52, 52], maxZoom: clones.length === 1 ? 19 : 20, duration: 600 });
     }
   }, [highlightFeatureIds, features]);
 
