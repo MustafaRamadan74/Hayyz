@@ -83,6 +83,10 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
             FROM operations.assistant_sessions s
             WHERE s.user_id = {userId}
               AND NOT s.is_archived
+              AND NOT (
+                  s.message_count = 2
+                  AND coalesce(s.active_context_json->>'lastToolName', '') = 'optimize_land_portfolio'
+              )
               AND ({qNorm}::text IS NULL OR catalog.normalize_ar(s.title) LIKE '%' || catalog.normalize_ar({qNorm}) || '%')
             ORDER BY s.is_pinned DESC, s.updated_at DESC
             LIMIT {Math.Clamp(pageSize, 1, 50)} OFFSET {(Math.Max(1, page) - 1) * Math.Clamp(pageSize, 1, 50)}
