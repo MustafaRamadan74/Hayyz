@@ -54,6 +54,10 @@ export default function AssistantTurnCard({
   const ar = locale === "ar";
   const inspectRole = primaryParcelRole(roles);
   const { reply } = turn;
+  const providerModel = reply.provider?.match(/\(([^)]+)\)/)?.[1] ?? reply.provider;
+  const model = providerModel && !reply.provider?.startsWith("acud-db") ? providerModel.split("/").at(-1) : undefined;
+  const timeFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const time = (stamp: string) => <time className="ai-message-time" dateTime={stamp}>{timeFormat.format(new Date(stamp))}</time>;
   const answer = ar ? (reply.answerAr || reply.answerEn || "") : (reply.answerEn || reply.answerAr || "");
 
   async function copyNarrative() {
@@ -70,7 +74,8 @@ export default function AssistantTurnCard({
     <article className="ai-turn">
       <div className="ai-user-msg">
         {turn.parcelHint && <span className="ai-parcel-pill">{turn.parcelHint}</span>}
-        <p>{turn.question}</p>
+        <p dir={ar ? "rtl" : "auto"}>{turn.question}</p>
+        {time(turn.askedAt)}
       </div>
 
       <div className="ai-bot-msg">
@@ -78,22 +83,13 @@ export default function AssistantTurnCard({
           <div className="ai-bot-id">
             <span className="ai-bot-badge"><Icon name="assistant" size={14} /></span>
             <strong>{ar ? "مساعد ACUD الذكي" : "ACUD AI Analyst"}</strong>
-            {reply.toolName && <span className="ai-tool-tag">{reply.toolName}</span>}
-            {reply.fastPath && <span className="ai-fastpath-tag">{ar ? "مسار فوري ($0)" : "FastPath ($0)"}</span>}
             {reply.verifierPassed && <span className="ai-guard-tag">{ar ? "تم تدقيق الأرقام" : "Numbers checked"}</span>}
           </div>
 
-          {!turn.streaming && (
-            <div className="ai-bot-telemetry" dir="ltr">
-              {reply.provider && <span>{reply.provider}</span>}
-              {typeof reply.latencyMs === "number" && reply.latencyMs > 0 && <span>{reply.latencyMs}ms</span>}
-              {typeof reply.cachedTokens === "number" && reply.cachedTokens > 0 && <span>Cached:{reply.cachedTokens}t</span>}
-              {typeof reply.estimatedCostUsd === "number" && reply.estimatedCostUsd > 0 && (
-                <span>${reply.estimatedCostUsd.toFixed(5)}</span>
-              )}
-            </div>
-          )}
+          {!turn.streaming && model && <bdi className="ai-model-name">{model}</bdi>}
         </div>
+
+        {turn.answeredAt && time(turn.answeredAt)}
 
         {turn.streaming && turn.statusStep && (
           <div className="ai-stream-status" role="status">
@@ -102,7 +98,7 @@ export default function AssistantTurnCard({
           </div>
         )}
 
-        {answer && <div className="ai-answer-body">{renderFormattedText(answer)}</div>}
+        {answer && <div className="ai-answer-body" dir={ar ? "rtl" : "auto"}>{renderFormattedText(answer)}</div>}
 
         {/* ChooseParcel disambiguation list */}
         {reply.status === "ChooseParcel" && reply.matches && reply.matches.length > 0 && (
@@ -364,7 +360,7 @@ export default function AssistantTurnCard({
         {/* 2-4 Smart Follow-Up Chips */}
         {!turn.streaming && reply.followups && reply.followups.length > 0 && (
           <div className="ai-followup-chips">
-            {reply.followups.filter(f => f.toolHint !== "optimize_land_portfolio").slice(0, 4).map((f, i) => (
+            {reply.followups.filter(f => f.toolHint !== "optimize_land_portfolio" && f.toolHint !== "run_data_quality_audit" && !/data quality audit|جودة البيانات/i.test(f.prompt)).slice(0, 4).map((f, i) => (
               <button key={i} type="button" className="ai-chip" onClick={() => onFollowupClick(f)}>
                 <Icon name="sparkles" size={13} />
                 <span>{ar ? f.labelAr : f.labelEn}</span>

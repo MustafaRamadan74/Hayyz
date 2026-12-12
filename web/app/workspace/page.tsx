@@ -12,5 +12,6 @@ export default async function WorkspaceIndex({ searchParams }: {
   if (feature) {
     redirect(rolePath(primaryParcelRole(roles)) + "?feature=" + feature);
   }
-  redirect(rolePath(roles[0]));
+  const landing = roles[0];
+  redirect(landing === "board" ? "/workspace/dashboard" : rolePath(landing));
 }

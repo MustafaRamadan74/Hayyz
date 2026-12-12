@@ -23,7 +23,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
-const long maxUploadRequestBytes = 110L * 1024 * 1024;
+const long maxUploadRequestBytes = 250L * 1024 * 1024 + 64 * 1024;
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maxUploadRequestBytes);
 builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maxUploadRequestBytes);
 var connection = NormalizePostgresConnectionString(builder.Configuration.GetConnectionString("ACUD")

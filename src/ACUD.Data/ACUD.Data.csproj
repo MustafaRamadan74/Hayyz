@@ -24,6 +24,8 @@
     <EmbeddedResource Include="Schema/round5-fixes.sql" />
     <EmbeddedResource Include="Schema/round5-ceiling.sql" />
     <EmbeddedResource Include="Schema/round6-fixes.sql" />
+    <EmbeddedResource Include="Schema/round7-fixes.sql" />
+    <EmbeddedResource Include="Schema/round7-nac-footprints.json" />
     <EmbeddedResource Include="Schema/assistant-intelligence.sql" />
     <EmbeddedResource Include="Schema/builtin-layout-templates.sql" />
     <EmbeddedResource Include="Schema/assistant-parcel-search.sql" />

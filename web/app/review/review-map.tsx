@@ -88,7 +88,7 @@ export default function ReviewMap({
   refreshSignal?: number;
 }) {
   const { copy, locale, theme } = usePreferences();
-  const [basemap, setBasemap] = useBasemapPreference(theme);
+  const [basemap, setBasemap] = useBasemapPreference();
   const labels = reviewCopy(locale);
   const node = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene | null>(null);

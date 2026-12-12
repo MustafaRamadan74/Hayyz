@@ -127,20 +127,23 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
                     tileCache.Clear();
                     await signals.MapUpdatedAsync(request.ScopeId, layerId, featureId);
                     await signals.NotifyActivityAsync(new(Actor, "review_approved",
-                        "Review request approved",
-                        "تم اعتماد طلب المراجعة",
+                        DecisionMessage("Review request approved", request.DecisionReason),
+                        DecisionMessage("تم اعتماد طلب المراجعة", request.DecisionReason),
                         $"/workspace/editor?draft={id}", layerId, request.ScopeId, featureId, request.ProposerId));
                 }
                 else if (notifyKind == "reject")
                 {
                     await signals.NotifyActivityAsync(new(Actor, "review_rejected",
-                        "Review request returned with comments",
-                        "تم رفض أو إرجاع طلب المراجعة",
+                        DecisionMessage("Review request rejected", request.DecisionReason),
+                        DecisionMessage("تم رفض طلب المراجعة", request.DecisionReason),
                         $"/workspace/editor?draft={id}", layerId, request.ScopeId, featureId, request.ProposerId));
                 }
             }
             return Ok(request);
         }, id, token);
+
+    private static string DecisionMessage(string title, string? reason) =>
+        string.IsNullOrWhiteSpace(reason) ? title : $"{title} — {reason}";
 
     private static (string? LayerId, Guid? FeatureId) ExtractTarget(System.Text.Json.JsonElement items)
     {

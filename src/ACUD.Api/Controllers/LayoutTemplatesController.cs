@@ -259,7 +259,7 @@ public sealed class LayoutTemplatesController(
             tpl = await db.LayoutTemplates.AsNoTracking().SingleOrDefaultAsync(t => t.TemplateId == tid && t.IsActive, token);
 
         var effOrientation = tpl?.Orientation ?? (string.Equals(orientation, "landscape", StringComparison.OrdinalIgnoreCase) ? "landscape" : "portrait");
-        var svgMarkup = tpl is not null
+        var svgMarkup = tpl is not null && tpl.Name != StandardLayoutRenderer.RegisteredName
             ? TemplateOverlayRenderer.RenderCompositeSvg(tpl, parcelSvg, embedInlineBase64: true, null)
             : StandardLayoutRenderer.BuildSvg(parcelSvg, effOrientation, arabic).SvgMarkup;
 

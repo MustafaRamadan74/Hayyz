@@ -121,7 +121,8 @@ internal static class DemoFixtures
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction()
             ?? throw new InvalidOperationException("Fixture SQL requires an active transaction.");
-        command.CommandText = await reader.ReadToEndAsync();
+        var sql = await reader.ReadToEndAsync();
+        command.CommandText = name == "demo-city50.sql" ? Round7Footprints.Bind(sql) : sql;
         await command.ExecuteNonQueryAsync();
     }
 

@@ -7,6 +7,7 @@ using ACUD.Api.Security;
 using ACUD.Data;
 using ExcelDataReader;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.VisualBasic.FileIO;
 using Npgsql;
 
@@ -22,7 +23,7 @@ public sealed record AttachmentLimits(int FileBytes)
 [Route("api/v1/features/{featureId:guid}/documents")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class FeatureDocumentsController(DocumentStore documents, ParcelReads parcels, AttachmentLimits limits,
-    OfficialIntake intake, WorkSignals signals)
+    OfficialIntake intake, WorkSignals signals, UserManager<ACUDUser> users)
     : ControllerBase
 {
     private Guid Actor => SessionAuthentication.UserId(User);
@@ -207,6 +208,12 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
         var filename = SafeFilename(file.FileName);
         if (filename is null)
             return Problem(statusCode: 400, title: "Supply a valid filename of at most 240 characters.");
+
+        if (Path.GetExtension(filename).ToLowerInvariant() is ".dwg" or ".dxf")
+        {
+            var account = await users.GetUserAsync(User);
+            if (account is null || !await users.IsInRoleAsync(account, "Planning Sector Engineer")) return Forbid();
+        }
 
         var content = new byte[(int)file.Length];
         await using var stream = file.OpenReadStream();

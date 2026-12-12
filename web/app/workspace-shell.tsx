@@ -31,7 +31,7 @@ export function Brand({ href = "/" }: { href?: string }) {
         width={28}
         height={26}
       />
-      <span dir="ltr">ACUD</span>
+
     </Link>
   );
 }
@@ -119,7 +119,7 @@ function NotificationBell({ roles }: { roles: WorkspaceRole[] }) {
                   <li key={`${entry.kind}-${entry.eventId}`} className="bell-item">
                     <button
                       type="button"
-                      className={"bell-item-btn" + (entry.readAt ? "" : " unread")}
+                      className={"bell-item-btn" + (entry.readAt ? "" : " unread") + (entry.action === "review_rejected" ? " rejected" : "")}
                       onClick={() => void openEntry(entry)}
                     >
                       <span className="bell-item-title">{title}</span>
@@ -196,7 +196,9 @@ function ShellInner({ profile, roles, children }: {
     if (mainRef.current) mainRef.current.scrollTop = 0;
   }, [pathname]);
 
-  const role = roles.find(item => pathname === rolePath(item));
+  const navigationRoles: WorkspaceRole[] = roles.includes("review") && !roles.includes("editor")
+    ? [...roles, "editor"] : roles;
+  const role = navigationRoles.find(item => pathname === rolePath(item));
   const imports = importCopy(locale).archiveScope;
   const removals = locale === "ar" ? "الأرشيف وطلبات الحذف" : "Archive & removals";
   const planningFilesLabel = locale === "ar" ? "ملفات التخطيط" : "Planning Files";
@@ -256,7 +258,7 @@ function ShellInner({ profile, roles, children }: {
           <span className="nav-label">{copy.dashboard}</span>
         </Link>
       )}
-      {roles.map(item => (
+      {navigationRoles.map(item => (
         <Link
           key={item}
           href={rolePath(item)}

@@ -73,7 +73,7 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
         string effectiveTemplateName;
         string mode;
 
-        if (template is not null)
+        if (template is not null && template.Name != StandardLayoutRenderer.RegisteredName)
         {
             mode = "template";
             effOrientation = template.Orientation;
@@ -85,8 +85,8 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
         else
         {
             mode = "standard";
-            effOrientation = orientationHint;
-            effectiveTemplateName = effOrientation == "landscape" ? "ACUD Standard Landscape (A4)" : "ACUD Standard Portrait (A4)";
+            effOrientation = template?.Orientation ?? orientationHint;
+            effectiveTemplateName = StandardLayoutRenderer.RegisteredName;
             (svgMarkup, wPx, hPx) = StandardLayoutRenderer.BuildSvg(parcelSvg, effOrientation, context.Language == "ar");
         }
 

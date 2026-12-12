@@ -10,6 +10,9 @@ namespace ACUD.Api.Controllers;
 public sealed record CadReferenceUpload(IFormFile File, Guid ScopeId, [Required, StringLength(80)] string LayerId,
     [Range(1, 999999)] int? SourceSrid, [RegularExpression("m|mm|cm|ft|in|deg")] string? Units);
 
+public sealed record CadLinework(Guid ScopeId, [Required, StringLength(80)] string LayerId,
+    [Required, StringLength(150000)] string Wkt);
+
 public sealed record CadLibraryItem(
     Guid DocumentId,
     int VersionNo,
@@ -30,16 +33,41 @@ public sealed record CadLibraryItem(
 public sealed class CadReferencesController(AccessCatalog access, IHttpClientFactory clients, TicketWork work,
     ACUDDbContext db, IConfiguration configuration) : ControllerBase
 {
-    private const int MaxSupportedFileBytes = 100 * 1024 * 1024;
+    private const int MaxSupportedFileBytes = 250 * 1024 * 1024;
     private const int RequestLimit = MaxSupportedFileBytes + 64 * 1024;
 
     private int MaxCadMb => Math.Clamp(
         configuration.GetValue<int?>("ACUD:MaxCadUploadMb")
             ?? configuration.GetValue<int?>("ACUD_MAX_CAD_MB")
-            ?? 100,
-        8, 100);
+            ?? 250,
+        8, 250);
 
     private long MaxCadBytes => (long)MaxCadMb * 1024 * 1024;
+
+    [HttpPost("polygonize")]
+    [RequestSizeLimit(200_000)]
+    public async Task<IActionResult> Polygonize(CadLinework input, CancellationToken token)
+    {
+        var actor = SessionAuthentication.UserId(User);
+        if (!await access.AllowsLayerScopeAsync(actor, input.LayerId, input.ScopeId, AccessAction.ProposeEdit, token))
+            return Forbid();
+
+        NetTopologySuite.Geometries.Geometry linework;
+        try { linework = new NetTopologySuite.IO.WKTReader().Read(input.Wkt); }
+        catch (NetTopologySuite.IO.ParseException) { return BadRequest(); }
+        if (linework is not NetTopologySuite.Geometries.MultiLineString || linework.NumPoints is < 4 or > 5000
+            || linework.Coordinates.Any(point => !double.IsFinite(point.X) || !double.IsFinite(point.Y)
+                || Math.Abs(point.X) > 10_000_000 || Math.Abs(point.Y) > 10_000_000))
+            return BadRequest();
+
+        var wkt = await db.Database.SqlQuery<string>($"""
+            SELECT public.ST_AsText(shape) AS "Value" FROM (
+                SELECT public.ST_Multi(public.ST_CollectionExtract(public.ST_MakeValid(
+                    public.ST_BuildArea(public.ST_Node(public.ST_GeomFromText({linework.AsText()},22992)))),3)) AS shape
+            ) area WHERE NOT public.ST_IsEmpty(shape) AND public.ST_Area(shape) >= 0.1
+            """).SingleOrDefaultAsync(token);
+        return wkt is null ? Problem(statusCode: 422, title: "The selection does not enclose an area.") : Ok(new { wkt });
+    }
 
     [HttpGet("library")]
     public async Task<ActionResult<List<CadLibraryItem>>> Library([FromQuery] Guid? featureId = null, CancellationToken token = default)

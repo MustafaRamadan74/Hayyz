@@ -20,7 +20,7 @@ public sealed record RetryShapefile(Guid ClientJobId);
 public sealed class ShapefileImportsController(ShapefileImports staging,AccessCatalog access,IHttpClientFactory clients,
     WorkSignals signals) : ControllerBase
 {
-    private const int FileLimit = 100 * 1024 * 1024;
+    private const int FileLimit = 250 * 1024 * 1024;
     private const int RequestLimit = FileLimit + 64 * 1024;
     private Guid Actor => SessionAuthentication.UserId(User);
 
@@ -53,7 +53,7 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
     {
         var name = Path.GetFileName(input.File.FileName.Replace('\\','/'));
         if (input.File.Length is <=0 or >FileLimit || Request.Form.Files.Count!=1)
-            return Problem(statusCode:413,title:"Upload one spatial file or archive (.zip, .rar, .shp, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, .kmz) of at most 100 MiB.");
+            return Problem(statusCode:413,title:"Upload one spatial file or archive (.zip, .rar, .shp, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, .kmz) of at most 250 MiB.");
         var ext = Path.GetExtension(name);
         if (name.Length is <5 or >240 || name.Any(char.IsControl) || !AllowedExtensions.Contains(ext))
             return Problem(statusCode:400,title:"Supply a supported spatial file (.zip, .rar, .shp, .gdb, .dwg, .dxf, .geojson, .gpkg, .kml, or .kmz).");

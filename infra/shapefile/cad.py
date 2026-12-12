@@ -10,7 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-_CAD_MB = max(8, min(100, int(os.environ.get("ACUD_MAX_CAD_MB", "35") or "35")))
+_CAD_MB = max(8, min(250, int(os.environ.get("ACUD_MAX_CAD_MB", "250") or "250")))
 MAX_CAD_UPLOAD = _CAD_MB * 1024 * 1024
 MAX_VECTORS = 25_000
 MAX_VERTICES = 500_000
@@ -106,34 +106,41 @@ def decode(payload, extension, srid, units, directory):
     driver = "DXF"
     format_label = "ASCII DXF"
     path = Path(directory) / ("reference." + extension)
+    if isinstance(payload, Path):
+        path = payload
+        with path.open("rb") as source:
+            header = source.read(262144)
+    else:
+        header = payload[:262144]
+        path.write_bytes(payload)
     dxf_payload = None
     if extension == "dwg":
-        signature = payload[:6]
+        signature = header[:6]
         if signature not in DWG_VERSIONS:
             revision = signature.decode("ascii") if re.fullmatch(rb"AC[0-9]{4}", signature) else "unrecognized"
             raise ValueError(f"DWG version {revision} is unsupported. Use AutoCAD DWG (AC1015–AC1032) or ASCII DXF.")
         format_label = DWG_VERSIONS[signature]
-        path.write_bytes(payload)
         if signature == b"AC1015":
             driver = "CAD"
         else:
             converted = Path(directory) / "converted.dxf"
             convert_dwg_to_dxf(path, converted, directory)
             path = converted
-            dxf_payload = converted.read_bytes()[:262144]
+            with converted.open("rb") as source:
+                dxf_payload = source.read(262144)
             driver = "DXF"
     else:
-        if payload.startswith(b"AutoCAD Binary DXF"):
+        if header.startswith(b"AutoCAD Binary DXF"):
             raise ValueError("Binary DXF is unsupported. Export ASCII DXF.")
-        path.write_bytes(payload)
-        dxf_payload = payload
+        dxf_payload = header
     gdal.SetConfigOption("DXF_FEATURE_LIMIT_PER_BLOCK", "500")
     dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR, allowed_drivers=[driver])
     if dataset is None and extension == "dwg" and driver == "CAD":
         converted = Path(directory) / "converted.dxf"
         convert_dwg_to_dxf(path, converted, directory)
         path = converted
-        dxf_payload = converted.read_bytes()[:262144]
+        with converted.open("rb") as source:
+                dxf_payload = source.read(262144)
         driver = "DXF"
         dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR, allowed_drivers=["DXF"])
     if dataset is None:
@@ -145,7 +152,7 @@ def decode(payload, extension, srid, units, directory):
             entity_count += 1
             if entity_count > MAX_ENTITIES:
                 raise ValueError(f"The drawing exceeds the {MAX_ENTITIES:,} entity limit.")
-            if driver == "DXF" and (feature.GetField("PaperSpace") or (feature.GetStyleString() or "").startswith("LABEL(")):
+            if driver == "DXF" and (feature.GetField("PaperSpace")):
                 ignored += 1
                 continue
             name = feature.GetField("Layer") if driver == "DXF" else layer.GetName()
@@ -161,6 +168,7 @@ def decode(payload, extension, srid, units, directory):
             shape = geometry.GetLinearGeometry(4.0)
             if shape.WkbSize() > 2_000_000:
                 raise ValueError("A drawing curve exceeds the geometry limit.")
+            text = feature.GetField("Text") if driver == "DXF" and feature.GetFieldIndex("Text") >= 0 else None
             count_before = vector_count
             for points in read_shapes(shape):
                 vector_count += 1
@@ -175,25 +183,30 @@ def decode(payload, extension, srid, units, directory):
                 if not all(math.isfinite(v) and abs(v) <= 1e10 for point in positions for v in point):
                     raise ValueError("A drawing coordinate is outside the target grid.")
                 if positions:
-                    layers.setdefault(name, []).append(positions)
+                    content = layers.setdefault(name, {"paths": [], "labels": []})
+                    if isinstance(text, str) and text.strip():
+                        content["labels"].append({"text": text[:1024], "position": positions[0]})
+                    else:
+                        content["paths"].append(positions)
             ignored += int(count_before == vector_count)
     if not layers:
         raise ValueError("The drawing has no supported model-space points or lines.")
     return {"format": format_label,
             "declaredUnits": declared_units(dxf_payload) if dxf_payload is not None else None,
             "projected": bool(srid), "ignored": ignored,
-            "layers": [{"name": name, "paths": paths} for name, paths in sorted(layers.items())]}
+            "layers": [{"name": name, **content} for name, content in sorted(layers.items())]}
 
 
 if __name__ == "__main__":
     try:
-        extension, srid, units, directory = sys.argv[1:]
+        extension, srid, units, directory, *source = sys.argv[1:]
         resource.setrlimit(resource.RLIMIT_CPU, (30, 35))
         from osgeo import gdal, osr
 
         gdal.UseExceptions()
         osr.UseExceptions()
-        value = decode(sys.stdin.buffer.read(MAX_CAD_UPLOAD), extension, int(srid), units, directory)
+        payload = Path(source[0]) if source else sys.stdin.buffer.read(MAX_CAD_UPLOAD)
+        value = decode(payload, extension, int(srid), units, directory)
         sys.stdout.write(json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
     except ValueError as error:
         sys.stdout.write(json.dumps({"message": str(error)}))

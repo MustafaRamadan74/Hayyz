@@ -928,3 +928,9 @@
   .ai-composer-inputs { flex-wrap: wrap; }
   .ai-parcel-input { width: 100%; }
 }
+
+.ai-composer { margin-block-end: 20px; }
+.ai-question-input { resize: vertical; min-height: 3rem; }
+.ai-question-input[dir="rtl"], .ai-user-msg p[dir="rtl"], .ai-answer-body[dir="rtl"] { text-align: right; }
+.ai-user-msg p { white-space: pre-wrap; }
+.ai-message-time, .ai-model-name { display: block; font-size: .75rem; color: var(--muted); }

@@ -5,6 +5,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   experimental: {
     cpus: 2,
+    proxyClientMaxBodySize: "251mb",
     memoryBasedWorkersCount: true,
   },
 };

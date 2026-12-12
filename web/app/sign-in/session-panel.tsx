@@ -8,6 +8,7 @@ import type { Copy } from "../lib/copy";
 import { Icon } from "../icons";
 import { usePreferences } from "../preferences";
 import { RoleName } from "../workspace-shell";
+import PasswordRequirements, { passwordProblem } from "../password-requirements";
 import { sessionPost } from "../lib/session-client";
 
 export default function SessionPanel({ notice }: { notice?: "noRole" | "passwordChanged" }) {
@@ -117,8 +118,7 @@ export default function SessionPanel({ notice }: { notice?: "noRole" | "password
 export function AccountPanel({ profile }: { profile: Profile }) {
   const { copy, locale } = usePreferences();
   const ar = locale === "ar";
-  const scopes = Array.from(new Set(profile.grants.map(g => g.scopeCode).filter(Boolean)));
-  const actions = Array.from(new Set(profile.grants.map(g => g.action).filter(Boolean)));
+  const actions = Array.from(new Set(profile.grants.map(g => g.action).filter(action => action && action !== "ManageLayout" && action !== "PublishLayout")));
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -139,9 +139,9 @@ export function AccountPanel({ profile }: { profile: Profile }) {
       toast.error(msg);
       return;
     }
-    if (newPassword.length < 12) {
-      setPwError(copy.passwordError);
-      toast.error(copy.passwordError);
+    const requirement = passwordProblem(newPassword, locale);
+    if (requirement) {
+      setPwError(requirement);
       return;
     }
     setPending(true);
@@ -159,10 +159,10 @@ export function AccountPanel({ profile }: { profile: Profile }) {
         toast.success(msg);
         return;
       }
-      const payload = await response.json().catch(() => null) as { code?: string; title?: string } | null;
+      const payload = await response.json().catch(() => null) as { code?: string; title?: string; errors?: { code: string }[] } | null;
       const msg = payload?.code === "PasswordMismatch"
         ? (ar ? "كلمة المرور الحالية غير صحيحة." : "Current password is incorrect.")
-        : copy.passwordError;
+        : passwordProblem(newPassword, locale, payload?.errors?.map(error => error.code)) ?? copy.passwordError;
       setPwError(msg);
       toast.error(msg);
     } catch {
@@ -188,20 +188,6 @@ export function AccountPanel({ profile }: { profile: Profile }) {
 
       <dl className="data-list">
         <div>
-          <dt>{locale === "ar" ? "النطاقات المصرح بها" : "Authorized scopes"}</dt>
-          <dd>
-            {scopes.length ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "4px" }}>
-                {scopes.map(code => (
-                  <span key={code} className="record-state">
-                    {locale === "ar" ? "نطاق " : "Scope "}{code}
-                  </span>
-                ))}
-              </div>
-            ) : copy.emptyValue}
-          </dd>
-        </div>
-        <div>
           <dt>{locale === "ar" ? "الصلاحيات المفعلة" : "Active grants"}</dt>
           <dd>
             {actions.length ? (
@@ -220,7 +206,7 @@ export function AccountPanel({ profile }: { profile: Profile }) {
           {ar ? "تغيير كلمة المرور" : "Change My Password"}
         </h2>
         <p className="review-subtle" style={{ marginBlockEnd: "12px" }}>{copy.passwordError}</p>
-        <form method="post" className="ui-form" onSubmit={submitPassword} aria-busy={pending}>
+        <form method="post" className="ui-form" onSubmit={submitPassword} aria-busy={pending} noValidate>
           <label htmlFor="account-current-pw">{copy.currentPassword}</label>
           <div className="password-field-wrap">
             <input
@@ -279,6 +265,7 @@ export function AccountPanel({ profile }: { profile: Profile }) {
             onChange={e => setConfirmPassword(e.target.value)}
           />
 
+          <PasswordRequirements value={newPassword} locale={locale} />
           <button type="submit" className="ui-button primary" disabled={pending}>
             {pending ? (ar ? "جارٍ التحديث…" : "Updating…") : copy.changePassword}
           </button>

@@ -24,7 +24,7 @@ def run():
         )
         or name.startswith(("ACUD__Storage__", "ACUD__Assistant__"))
     }
-    max_cad_mb = os.environ.get("ACUD_MAX_CAD_MB", "35")
+    max_cad_mb = os.environ.get("ACUD_MAX_CAD_MB", "250")
     api_settings.update(
         DOTNET_ROOT="/usr/share/dotnet",
         DOTNET_GCConserveMemory="7",

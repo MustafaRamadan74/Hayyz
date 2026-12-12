@@ -68,7 +68,7 @@ export default function OfficeMap({ catalog, selected, onSelect, scope, onMapRev
   onArea?: (shape: string) => void;
 }) {
   const { copy, locale, theme } = usePreferences();
-  const [basemap, setBasemap] = useBasemapPreference(theme);
+  const [basemap, setBasemap] = useBasemapPreference();
   const labels = officeCopy(locale);
   const scopeQuery = scope ? "&scope=" + encodeURIComponent(scope) : "";
   const [settings, setSettings] = useState<Record<string, LayerSetting>>(() =>

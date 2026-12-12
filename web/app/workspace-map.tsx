@@ -5,20 +5,19 @@ import OlMap from "ol/Map";
 import View from "ol/View";
 import GeoJSON from "ol/format/GeoJSON";
 import VectorLayer from "ol/layer/Vector";
-import TileLayer from "ol/layer/Tile";
-import OSM from "ol/source/OSM";
 import VectorSource from "ol/source/Vector";
 import Feature from "ol/Feature";
 import LineString from "ol/geom/LineString";
 import Point from "ol/geom/Point";
-import { Fill, Stroke, Style, Circle as CircleStyle } from "ol/style";
+import { Fill, Stroke, Style, Text, Circle as CircleStyle } from "ol/style";
 import { Attribution, ScaleLine } from "ol/control";
 import { createEmpty, extend, isEmpty } from "ol/extent";
 import type { Extent } from "ol/extent";
 import type { Geometry } from "ol/geom";
+import type { CadLayer } from "./editor/cad";
 import type { ParcelMapFeature, Theme } from "./lib/workspace";
 import { Icon } from "./icons";
-import { createMapInteractions, ensureRedBeltProjection, middleMouseMapHandlers } from "./lib/basemaps";
+import { createBasemapLayer, createMapInteractions, ensureRedBeltProjection, middleMouseMapHandlers } from "./lib/basemaps";
 import { usePreferences } from "./preferences";
 
 const mapLayers = ["approved", "cad", "proposed", "snap", "highlight"] as const;
@@ -55,6 +54,7 @@ export default function WorkspaceMap({
   highlightFeatureIds,
   highlightReason,
   onClearHighlight,
+  cadLayers,
 }: {
   features: ParcelMapFeature[];
   selected?: string;
@@ -62,6 +62,7 @@ export default function WorkspaceMap({
   highlightFeatureIds?: string[];
   highlightReason?: string | null;
   onClearHighlight?: () => void;
+  cadLayers?: CadLayer[];
 }) {
   const { copy, theme, locale } = usePreferences();
   const target = useRef<HTMLDivElement>(null);
@@ -69,7 +70,7 @@ export default function WorkspaceMap({
   const [visible, setVisible] = useState({ approved: true, cad: true, proposed: true, snap: true, highlight: true });
   const [coordinates, setCoordinates] = useState<string | null>(null);
   const [basemapReady, setBasemapReady] = useState(false);
-  const available = sample ? (["approved", "cad", "proposed", "snap"] as const) : (["approved"] as const);
+  const available = sample ? (["approved", "cad", "proposed", "snap"] as const) : cadLayers ? (["approved", "cad"] as const) : (["approved"] as const);
 
   useEffect(() => {
     if (!target.current) return;
@@ -91,9 +92,13 @@ export default function WorkspaceMap({
     }
     const proposedExtent = proposed?.getExtent();
     const cad = new LineString([[686000, 811200], [686060, 811200], [686060, 811240], [686000, 811240], [686000, 811200]]);
+    const cadFeatures = cadLayers?.flatMap(layer => [
+      ...layer.paths.map(path => new Feature<Geometry>(path.length === 1 ? new Point(path[0]) : new LineString(path))),
+      ...(layer.labels ?? []).map(label => new Feature<Geometry>({ geometry: new Point(label.position), cadText: label.text })),
+    ]) ?? [];
     const layers: Record<LayerKey, VectorLayer<VectorSource<Feature<Geometry>>>> = {
       approved: new VectorLayer({ source: new VectorSource<Feature<Geometry>>({ features: approved }) }),
-      cad: new VectorLayer({ source: new VectorSource<Feature<Geometry>>({ features: sample ? [new Feature(cad)] : [] }) }),
+      cad: new VectorLayer({ source: new VectorSource<Feature<Geometry>>({ features: sample ? [new Feature(cad), ...cadFeatures] : cadFeatures }) }),
       proposed: new VectorLayer({ source: new VectorSource<Feature<Geometry>>({ features: sample && proposed ? [new Feature(proposed)] : [] }) }),
       snap: new VectorLayer({
         source: new VectorSource<Feature<Geometry>>({
@@ -102,14 +107,16 @@ export default function WorkspaceMap({
       }),
       highlight: new VectorLayer({ source: new VectorSource<Feature<Geometry>>({ features: [] }), zIndex: 25 }),
     };
-    const approvedExtent = layers.approved.getSource()!.getExtent();
+    const approvedExtent = layers.approved.getSource()!.getExtent() ?? createEmpty();
+    const cadExtent = layers.cad.getSource()?.getExtent();
+    if (cadFeatures.length && cadExtent) extend(approvedExtent, cadExtent);
     const view = new View({ projection, center: [686300, 811350], zoom: 17, minZoom: 12, maxZoom: 24, enableRotation: false });
-    const streets = new OSM();
-    streets.once("tileloadend", () => setBasemapReady(true));
+    const basemap = createBasemapLayer("satellite");
+    basemap.getSource()?.once("tileloadend", () => setBasemapReady(true));
     const map = new OlMap({
       target: container,
       view,
-      layers: [new TileLayer({ source: streets, className: "acud-assistant-basemap" }), ...Object.values(layers)],
+      layers: [basemap, ...Object.values(layers)],
       interactions: createMapInteractions(),
       controls: [new ScaleLine({ units: "metric" }), new Attribution({ collapsible: false })],
     });
@@ -123,7 +130,7 @@ export default function WorkspaceMap({
     const observer = new ResizeObserver(() => map.updateSize());
     observer.observe(container);
     return () => { observer.disconnect(); map.dispose(); state.current = null; };
-  }, [features, selected, sample]);
+  }, [features, selected, sample, cadLayers]);
 
   // Apply the current theme and layer visibility
   useEffect(() => {
@@ -131,7 +138,13 @@ export default function WorkspaceMap({
     if (!current) return;
     const palette = styles(theme);
     current.layers.approved.setStyle(palette.approved);
-    current.layers.cad.setStyle(palette.cad);
+    current.layers.cad.setStyle(feature => {
+      const text = feature.get("cadText") as string | undefined;
+      return text ? new Style({ text: new Text({
+        text, font: "600 13px Cairo, sans-serif", overflow: true,
+        fill: new Fill({ color: "#351683" }), stroke: new Stroke({ color: "#ffffff", width: 3 }),
+      }) }) : palette.cad;
+    });
     current.layers.proposed.setStyle(palette.proposed);
     current.layers.snap.setStyle(palette.snap);
     current.layers.highlight.setStyle(palette.highlight);

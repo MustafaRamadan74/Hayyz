@@ -1,9 +1,7 @@
 "use client";
 
 import { toast as cadToast } from "sonner";
-import { extractCadPolygons } from "./cad";
 import { sessionWrite as cadSessionWrite } from "../lib/session-client";
-import { requestPath as cadRequestPath } from "../review/model";
 
 import { useEffect, useMemo, useState } from "react";
 import { sessionPost, sessionUpload } from "../lib/session-client";
@@ -39,9 +37,10 @@ function points(values: Controls): [Point, Point] | null {
   return [[Number(values[0]), Number(values[1])], [Number(values[2]), Number(values[3])]];
 }
 
-export default function CadReference({ owner, layer, scope, onOverlay, editing, ticketId, featureId, savedAlignment }: {
+export default function CadReference({ owner, layer, scope, onOverlay, editing, ticketId, featureId, savedAlignment, pasteTargets }: {
   owner: string; layer: string; scope: string; onOverlay: (overlay: CadOverlay | undefined) => void; editing: boolean;
   ticketId?: string; featureId?: string; savedAlignment?: CadAlignment;
+  pasteTargets: { layerId: string; scopeId: string; label: string }[];
 }) {
   const { locale } = usePreferences();
   const labels = cadCopy(locale);
@@ -70,41 +69,34 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
     "cad/references/library" + (featureId ? "?featureId=" + encodeURIComponent(featureId) : ""),
   );
 
-  async function saveToDatabase() {
-    if (!scope || !layer || !layers.length) return;
-    const polygons = extractCadPolygons(layers);
-    if (!polygons.length) {
-      cadToast.error(labels.noClosedPolygons);
-      return;
-    }
+  const [pasteLayer, setPasteLayer] = useState("");
+  const [pickingPaths, setPickingPaths] = useState(false);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const destination = pasteTargets.find(item => item.layerId === pasteLayer) ?? pasteTargets[0];
+  const ar = locale === "ar";
+
+  async function pasteSpecial() {
+    if (!destination || !aligned || !selectedPaths.length) return;
+    const selected = new Set(selectedPaths);
+    const paths = layers.flatMap(item => item.paths.filter((path, i) =>
+      path.length >= 2 && selected.has(JSON.stringify([item.name, i]))));
+    if (!paths.length) return;
     setSavingDb(true);
     try {
-      for (let offset = 0; offset < polygons.length; offset += 50) {
-        const batch = polygons.slice(offset, offset + 50);
-        const created = await cadSessionWrite<{ requestId: string; revision: number }>("review/requests", {
-          scopeId: scope,
-          items: batch.map((poly, idx) => ({
-            layerId: layer,
-            operation: "create",
-            featureId: null,
-            baseVersion: null,
-            attributes: layer === "cp_parcel"
-              ? {
-                  parcel_number: `CAD-${(poly.layerName || "CAD").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 12) || "CAD"}-${offset + idx + 1}`,
-                  district_name: "New Administrative Capital",
-                }
-              : {},
-            geometryWkt: poly.wkt,
-            srid: 22992,
-            sheetRowIds: null,
-          })),
-        });
-        await cadSessionWrite(cadRequestPath(created.requestId) + "/submit", { revision: created.revision });
-      }
-      cadToast.success(`${labels.savedToDb} (${polygons.length})`);
-      window.dispatchEvent(new Event("acud:work-updated"));
-    } catch (err) {
-      cadToast.error(err instanceof Error ? err.message : "Could not save CAD geometry to database.");
+      const wkt = "MULTILINESTRING(" + paths.map(path => "(" + path.map(([x, y]) => x + " " + y).join(",") + ")").join(",") + ")";
+      const body = { scopeId: destination.scopeId, layerId: destination.layerId, wkt };
+      const polygon = await cadSessionWrite<{ wkt: string }>("cad/references/polygonize", body);
+      const created = await cadSessionWrite<{ requestId: string }>("review/requests", {
+        scopeId: destination.scopeId,
+        items: [{
+          layerId: destination.layerId, operation: "create", geometryWkt: polygon.wkt, srid: 22992,
+          attributes: destination.layerId === "cp_parcel"
+            ? { parcel_number: "CAD-" + crypto.randomUUID().slice(0, 8), district_name: "New Administrative Capital" } : {},
+        }],
+      });
+      location.assign("/workspace/editor?draft=" + encodeURIComponent(created.requestId));
+    } catch (error) {
+      cadToast.error(error instanceof Error ? error.message : labels.uploadError);
     } finally {
       setSavingDb(false);
     }
@@ -137,8 +129,12 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
       setAligned(undefined);
     }
     onOverlay(document ? { owner, layers, raw, visible: raw || visible, opacity: raw ? 1 : opacity / 100,
-      snap: raw ? "off" : snap, fit, pick: pick ? { point } : null, source: loadedSource, alignment } : undefined);
-  }, [owner, document, layers, raw, visible, opacity, snap, fit, pick, loadedSource, alignment, onOverlay]);
+      snap: raw ? "off" : snap, fit, pick: pick ? { point } : null, source: loadedSource, alignment,
+      selection: pickingPaths && !raw ? {
+        keys: selectedPaths,
+        toggle: key => setSelectedPaths(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key]),
+      } : undefined } : undefined);
+  }, [owner, document, layers, raw, visible, opacity, snap, fit, pick, loadedSource, alignment, onOverlay, pickingPaths, selectedPaths]);
 
   async function read(source: File | undefined, projected: boolean, version?: StoredSource, projection?: { epsg: string; units: string }) {
     if (version) {
@@ -219,7 +215,7 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
       const inEgyptRedBelt = loaded.layers.some(layerItem =>
         layerItem.paths.some(path =>
           path.some(([x, y]) => Number.isFinite(x) && Number.isFinite(y)
-            && x >= 200000 && x <= 1000000 && y >= 2200000 && y <= 3600000)));
+            && x >= 200000 && x <= 1000000 && y >= 700000 && y <= 1000000)));
       if (inEgyptRedBelt) {
         setMethod("epsg");
         setUnits(loaded.declaredUnits ?? "m");
@@ -258,7 +254,7 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
       const inEgyptRedBelt = loaded.layers.some(layerItem =>
         layerItem.paths.some(path =>
           path.some(([x, y]) => Number.isFinite(x) && Number.isFinite(y)
-            && x >= 200000 && x <= 1000000 && y >= 2200000 && y <= 3600000)));
+            && x >= 200000 && x <= 1000000 && y >= 700000 && y <= 1000000)));
       if (inEgyptRedBelt) {
         setMethod("epsg");
         setUnits(loaded.declaredUnits ?? "m");
@@ -459,8 +455,21 @@ export default function CadReference({ owner, layer, scope, onOverlay, editing, 
         </>}
         <div className="cad-actions">
           <button className="ui-button primary" type="button" onClick={() => void align()}>{labels.apply}</button>
-          <button className="ui-button primary" type="button" disabled={busy || savingDb || !layers.length || !scope}
-            onClick={() => void saveToDatabase()}>{savingDb ? labels.savingToDb : labels.saveToDb}</button>
+          {destination && aligned && !raw && <>
+            <button className="ui-button secondary" type="button" aria-pressed={pickingPaths}
+              onClick={() => { setPickingPaths(value => !value); setSelectedPaths([]); }}>
+              {ar ? "تحديد خطوط CAD" : "Select CAD lines"}
+            </button>
+            {pickingPaths && <>
+              <label>{ar ? "طبقة الوجهة" : "Destination feature class"}
+                <select value={destination.layerId} onChange={event => setPasteLayer(event.target.value)}>
+                  {pasteTargets.map(item => <option key={item.layerId} value={item.layerId}>{item.label}</option>)}
+                </select>
+              </label>
+              <button className="ui-button primary" type="button" disabled={savingDb || !selectedPaths.length}
+                onClick={() => void pasteSpecial()}>{ar ? "لصق خاص" : "Paste Special"} ({selectedPaths.length})</button>
+            </>}
+          </>}
           <button className="ui-button secondary" type="button" onClick={() => {
             setRaw(!raw); setPick(undefined);
           }}>{raw ? labels.doneRaw : labels.showRaw}</button>

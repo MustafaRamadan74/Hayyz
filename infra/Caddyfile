@@ -1,7 +1,7 @@
 {$ACUD_DEMO_DOMAIN} {
     encode zstd gzip
     request_body {
-        max_size 110MB
+        max_size 263MB
     }
     @sse {
         path /api/v1/assistant/ask/stream*

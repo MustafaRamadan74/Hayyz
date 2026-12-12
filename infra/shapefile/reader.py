@@ -19,10 +19,10 @@ from zipfile import BadZipFile, ZipFile
 
 from cad import DWG_VERSIONS, MAX_CAD_UPLOAD, UNIT_METRES, convert_dwg_to_dxf
 
-MAX_UPLOAD = 100 * 1024 * 1024
-MAX_EXPANDED = 250 * 1024 * 1024
+MAX_UPLOAD = 250 * 1024 * 1024
+MAX_EXPANDED = 768 * 1024 * 1024
 MAX_RESPONSE = 64 * 1024 * 1024
-MAX_MEMBERS = 400
+MAX_MEMBERS = 25_000
 MAX_ROWS = 10_000
 MAX_FIELDS = 64
 REQUIRED = {".shp", ".shx", ".dbf"}
@@ -119,11 +119,12 @@ def detect_gdb_root(usable):
     return None
 
 
-def extract_rar(payload: bytes, folder: Path) -> Path:
-    archive_path = folder / "archive.rar"
+def extract_rar(payload: bytes | Path, folder: Path) -> Path:
+    archive_path = payload if isinstance(payload, Path) else folder / "archive.rar"
     extract_dir = folder / "rar_extracted"
     extract_dir.mkdir(parents=True, exist_ok=True)
-    archive_path.write_bytes(payload)
+    if isinstance(payload, bytes):
+        archive_path.write_bytes(payload)
 
     extracted = False
     unar = shutil.which("unar")
@@ -207,19 +208,27 @@ def resolve_extracted_tree(extract_dir: Path, folder: Path):
     raise ValueError("Archive does not contain a supported spatial dataset (.gdb, .shp, .dwg, .dxf, .geojson, .gpkg, .kml).")
 
 
-def unpack(payload: bytes, folder: Path, filename: str = ""):
+def unpack(payload: bytes | Path, folder: Path, filename: str = ""):
     ext = Path(filename).suffix.casefold() if filename else ""
-    if ext == ".rar" or payload[:4] == b"Rar!":
+    if isinstance(payload, Path):
+        with payload.open("rb") as upload:
+            signature = upload.read(4)
+    else:
+        signature = payload[:4]
+    if ext == ".rar" or signature == b"Rar!":
         extract_dir = extract_rar(payload, folder)
         return resolve_extracted_tree(extract_dir, folder)
 
-    if ext in {".dwg", ".dxf", ".geojson", ".json", ".gpkg", ".kml"} and payload[:2] != b"PK":
+    if ext in {".dwg", ".dxf", ".geojson", ".json", ".gpkg", ".kml"} and signature[:2] != b"PK":
         target = folder / ("source" + ext)
-        target.write_bytes(payload)
+        if isinstance(payload, Path):
+            shutil.copyfile(payload, target)
+        else:
+            target.write_bytes(payload)
         return ext.lstrip("."), target
 
     try:
-        with ZipFile(io.BytesIO(payload)) as archive:
+        with ZipFile(payload if isinstance(payload, Path) else io.BytesIO(payload)) as archive:
             usable = validate_zip_entries(archive.infolist())
             if ext == ".kmz" or (not detect_gdb_root(usable) and any(p.suffix.casefold() == ".kml" for _, p in usable)):
                 kml_item = next((pair for pair in usable if pair[1].suffix.casefold() == ".kml"), None)
@@ -647,6 +656,15 @@ def decode(payload, override_srid, override_encoding, requested_layer="", filena
         return result
 
 
+def receive_upload(stream, target, length):
+    while length:
+        chunk = stream.read(min(length, 1024 * 1024))
+        if not chunk:
+            raise ValueError("The uploaded file was incomplete.")
+        target.write(chunk)
+        length -= len(chunk)
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -677,7 +695,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 1 <= length <= MAX_UPLOAD:
-                self.send_json(413, {"message": "Upload a file or archive of at most 100 MiB."})
+                self.send_json(413, {"message": "Upload a file or archive of at most 250 MiB."})
                 return
             query = parse_qs(route.query)
             srid = query.get("srid", [""])[0]
@@ -686,10 +704,12 @@ class Handler(BaseHTTPRequestHandler):
             encoding = query.get("encoding", [""])[0]
             layer_name = query.get("layer", [""])[0]
             filename = query.get("filename", [""])[0]
-            payload = self.rfile.read(length)
-            if len(payload) != length:
-                raise ValueError("The uploaded archive was incomplete.")
-            self.send_json(200, decode(payload, int(srid) if srid else None, encoding, layer_name, filename))
+            with TemporaryDirectory(prefix="acud-upload-") as upload:
+                path = Path(upload) / "source"
+                with path.open("wb") as target:
+                    receive_upload(self.rfile, target, length)
+                decoded = decode(path, int(srid) if srid else None, encoding, layer_name, filename)
+            self.send_json(200, decoded)
         except (ValueError, OSError, RuntimeError, UnicodeError, struct.error) as error:
             message = str(error) if isinstance(error, ValueError) else f"The spatial file could not be decoded ({type(error).__name__})."
             self.send_json(422, {"message": message})
@@ -711,13 +731,13 @@ class Handler(BaseHTTPRequestHandler):
             if (extension not in {"dxf", "dwg"} or not re.fullmatch(r"0|[1-9][0-9]{0,5}", srid)
                     or (srid != "0" and units not in UNIT_METRES and units != "deg")):
                 raise ValueError("Invalid CAD format, EPSG code or drawing units.")
-            payload = self.rfile.read(length)
-            if len(payload) != length:
-                raise ValueError("The uploaded drawing was incomplete.")
             with TemporaryDirectory(prefix="cad-") as directory:
+                source = Path(directory) / ("reference." + extension)
+                with source.open("wb") as target:
+                    receive_upload(self.rfile, target, length)
                 result = subprocess.run([sys.executable, str(Path(__file__).with_name("cad.py")),
-                                         extension, srid, units, directory], input=payload,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45, check=False)
+                                         extension, srid, units, directory, str(source)],
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, check=False)
             if result.returncode not in {0, 2} or not 0 < len(result.stdout) < MAX_RESPONSE:
                 raise ValueError("The drawing could not be decoded within the preview limits.")
             self.send_json(200 if result.returncode == 0 else 422, json.loads(result.stdout))

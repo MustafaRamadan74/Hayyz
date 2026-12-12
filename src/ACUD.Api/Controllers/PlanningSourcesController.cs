@@ -46,7 +46,7 @@ public sealed partial class PlanningSourcesController(
     ACUDDbContext db,
     WorkSignals signals) : ControllerBase
 {
-    private const int FileLimit = 100 * 1024 * 1024;
+    private const int FileLimit = 250 * 1024 * 1024;
     private const int RequestLimit = FileLimit + 64 * 1024;
 
     private static readonly Dictionary<string, string> ExtraProjectMimeTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -194,11 +194,15 @@ public sealed partial class PlanningSourcesController(
         if (filename is null || input.File.Length == 0 || Request.Form.Files.Count != 1)
             return Problem(statusCode: 400, title: "Supply one named file.");
 
+        var extension = Path.GetExtension(filename).ToLowerInvariant();
+        if ((extension is ".dwg" or ".dxf") && !await db.UserRoles
+            .AnyAsync(role => role.UserId == actor && db.Roles.Any(r => r.Id == role.RoleId && r.Name == "Planning Sector Engineer"), token))
+            return Forbid();
+
         var bytes = new byte[(int)input.File.Length];
         await using var stream = input.File.OpenReadStream();
         await stream.ReadExactlyAsync(bytes, token);
 
-        var extension = Path.GetExtension(filename).ToLowerInvariant();
         var type = ValidatePlanningMediaType(filename, extension, bytes);
         if (type is null)
             return Problem(statusCode: 415, title: "Unsupported or corrupted file format for planning source.");

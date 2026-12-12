@@ -232,7 +232,7 @@ export default function EditMap({
   onTrace: (wkt: string) => void;
 }) {
   const { locale, theme, copy } = usePreferences();
-  const [basemap, setBasemap] = useBasemapPreference(theme);
+  const [basemap, setBasemap] = useBasemapPreference();
   const labels = editorCopy(locale);
   const cadLabels = cadCopy(locale);
   const [bounds, setBounds] = useState<Bounds | null>(null);
@@ -405,10 +405,17 @@ export default function EditMap({
       }),
     }));
     const blue = dark ? "#60a5fa" : "#1d4ed8";
-    state.cad.setStyle(new Style({
-      stroke: new Stroke({ color: blue, width: 2.2 }),
-      image: new Circle({ radius: 4, fill: new Fill({ color: blue }) }),
-    }));
+    state.cad.setStyle(feature => {
+      const label = feature.get("cadText") as string | undefined;
+      const selected = Boolean(feature.get("cadSelected"));
+      return label ? new Style({ text: new Text({
+        text: label, font: "600 13px Cairo, sans-serif", overflow: true,
+        fill: new Fill({ color: blue }), stroke: new Stroke({ color: "#ffffff", width: 3 }),
+      }) }) : new Style({
+        stroke: new Stroke({ color: selected ? "#ff9500" : blue, width: selected ? 4 : 2.2 }),
+        image: new Circle({ radius: 4, fill: new Fill({ color: blue }) }),
+      });
+    });
     state.anchors.setStyle(new Style({
       image: new Circle({
         radius: 6,
@@ -445,10 +452,18 @@ export default function EditMap({
     if (!state) return;
     const source = state.cad.getSource()!;
     source.clear();
-    source.addFeatures(cadLayers?.flatMap(layer => layer.paths.map(path =>
-      new Feature<Geometry>(path.length === 1 ? new PointGeometry(path[0]) : new LineString(path)),
-    )) ?? []);
-  }, [catalog, cadLayers]);
+    source.addFeatures(cadLayers?.flatMap(layer => [
+      ...layer.paths.map((path, index) => {
+        const key = JSON.stringify([layer.name, index]);
+        return new Feature<Geometry>({
+          geometry: path.length === 1 ? new PointGeometry(path[0]) : new LineString(path),
+          cadPathKey: key,
+          cadSelected: cad?.selection?.keys.includes(key),
+        });
+      }),
+      ...(layer.labels ?? []).map(label => new Feature<Geometry>({ geometry: new PointGeometry(label.position), cadText: label.text })),
+    ]) ?? []);
+  }, [catalog, cadLayers, cad?.selection?.keys]);
 
   useEffect(() => {
     const state = current.current;
@@ -528,6 +543,13 @@ export default function EditMap({
     const map = state.map;
     const click = map.on("singleclick", event => {
       if (box) return;
+      if (cad?.selection && cadVisible) {
+        const cadKey = map.forEachFeatureAtPixel(event.pixel, feature => feature.get("cadPathKey") as string | undefined, {
+          hitTolerance: 7, layerFilter: rendered => rendered === state.cad,
+        });
+        if (cadKey) cad.selection.toggle(cadKey);
+        return;
+      }
       const id = map.forEachFeatureAtPixel(event.pixel, feature => feature.getId(), {
         hitTolerance: 4,
         layerFilter: rendered => rendered === layer,
@@ -546,7 +568,7 @@ export default function EditMap({
       unByKey(click);
       map.removeInteraction(drag);
     };
-  }, [catalog, layerId, box, drawing, trace, raw, pick, onSelect]);
+  }, [catalog, layerId, box, drawing, trace, raw, pick, onSelect, cad?.selection, cadVisible]);
 
   useEffect(() => {
     const state = current.current;
@@ -788,7 +810,6 @@ export default function EditMap({
     { op: "reshape", icon: "vertex", label: labels.reshape, active: !box && !trace && !selectMode && operation === "reshape", action: () => onToolSelect("reshape") },
     { op: "move", icon: "move", label: labels.move, active: !box && !trace && !selectMode && operation === "move", action: () => onToolSelect("move") },
     { op: "rotate", icon: "rotate", label: labels.rotate, active: !box && !trace && !selectMode && operation === "rotate", action: () => onToolSelect("rotate") },
-    { op: "attributes", icon: "edit", label: labels.attributes, active: !box && !trace && !selectMode && operation === "attributes", action: () => onToolSelect("attributes") },
   ];
 
   return (
@@ -803,7 +824,8 @@ export default function EditMap({
         dir="ltr"
         data-extent={bounds?.join(",")}
         onKeyDown={event => {
-          if (event.key === "Escape" && (drawing || trace)) {
+          if (event.key === "Escape" && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+            if (!drawing && !trace) { onClearSelection(); return; }
             onCancel();
           } else if (drawing && (event.key === "Backspace" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z"))) {
             event.preventDefault();

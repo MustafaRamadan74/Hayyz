@@ -64,8 +64,8 @@ export default function PlanningSourcesWorkbench({
 
   const chooseFile = useCallback((candidate: File | null) => {
     if (!candidate) return;
-    if (candidate.size > 100 * 1024 * 1024) {
-      toast.error(ar ? "الحد الأقصى لحجم الملف هو 100 ميغابايت." : "Maximum supported file size is 100 MiB.");
+    if (candidate.size > 250 * 1024 * 1024) {
+      toast.error(ar ? "الحد الأقصى لحجم الملف هو 250 ميغابايت." : "Maximum supported file size is 250 MiB.");
       return;
     }
     setFile(candidate);
@@ -150,8 +150,8 @@ export default function PlanningSourcesWorkbench({
           </h1>
           <p style={{ color: "var(--muted)", fontSize: ".85rem", marginBlockStart: "3px" }}>
             {ar
-              ? "رفع وإدارة جميع ملفات التخطيط (CAD، GIS، PDF، Office، الصور، والأرشيف المضغوط حتى 100 ميغابايت)"
-              : "Upload & manage CAD (DWG/DXF), GIS (SHP/GDB/GeoJSON/GPKG/KML), PDF, Office docs, imagery & archives up to 100 MiB"}
+              ? "رفع وإدارة جميع ملفات التخطيط (CAD، GIS، PDF، Office، الصور، والأرشيف المضغوط حتى 250 ميغابايت)"
+              : "Upload & manage CAD (DWG/DXF), GIS (SHP/GDB/GeoJSON/GPKG/KML), PDF, Office docs, imagery & archives up to 250 MiB"}
           </p>
         </div>
         <button type="button" className="ui-button secondary" onClick={() => sources.retry()} disabled={sources.pending}>
@@ -271,7 +271,7 @@ export default function PlanningSourcesWorkbench({
               {file ? `${file.name} (${formatBytes(file.size)})` : (ar ? "اسحب وأفلت أي ملف تخطيط هنا أو اضغط للاختيار" : "Drag & drop any project file here, or click to browse")}
             </strong>
             <span style={{ fontSize: ".76rem", color: "var(--muted)" }}>
-              DWG, DXF, SHP/GDB, GeoJSON, GPKG, KML, PDF, XLSX/CSV, DOCX/PPTX, PNG/TIFF, ZIP/RAR/7Z (≤ 100 MiB)
+              DWG, DXF, SHP/GDB, GeoJSON, GPKG, KML, PDF, XLSX/CSV, DOCX/PPTX, PNG/TIFF, ZIP/RAR/7Z (≤ 250 MiB)
             </span>
             <input
               ref={fileInput}

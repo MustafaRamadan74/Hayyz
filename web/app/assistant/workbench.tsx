@@ -32,14 +32,12 @@ const QUICK_PROMPTS = {
     { label: "ملخص المحفظة القيادي", question: "اعرض ملخص محفظة الأراضي في العاصمة الإدارية مع المساحات ونسب الإنجاز." },
     { label: "أراضي الحي السابع R7", question: "هات كل قطع الحي السابع R7 مع تصدير جدول البيانات." },
     { label: "مقارنة المطورين", question: "قارن بين شركة طلعت مصطفى وبالم هيلز في المحفظة." },
-    { label: "فحص جودة البيانات", question: "اعمل فحص جودة البيانات للقطع التي ينقصها ترخيص أو ملفات." },
     { label: "لوحة قطعة NAC-A-01", question: "اعرض اللوحة الهندسية للقطعة NAC-A-01 جاهزة للطباعة.", parcel: "NAC-A-01" },
   ],
   en: [
     { label: "Portfolio Summary", question: "Summarize all transacted, untransacted, and utility parcels with area in feddans." },
     { label: "District R7 Parcels", question: "List all parcels in District R7 with exportable table metrics." },
     { label: "Compare Developers", question: "Compare TMG and Palm Hills across parcel count, area, and licensing." },
-    { label: "Data Quality Audit", question: "Run a data quality audit highlighting missing licenses, attachments, or overdue follow-ups." },
     { label: "Parcel Sheet NAC-A-01", question: "Generate the architectural parcel layout sheet for NAC-A-01.", parcel: "NAC-A-01" },
   ],
 };
@@ -65,6 +63,8 @@ function mapDetailToTurns(detail: SessionDetailDto): ConversationTurn[] {
     turns.push({
       id: next?.messageId || m.messageId,
       question: m.contentText,
+      askedAt: m.createdAt,
+      answeredAt: next?.createdAt,
       reply,
     });
   }
@@ -81,7 +81,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
 
   // Navigation & Panels
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [mapOpen, setMapOpen] = useState(true);
+  const [mapOpen, setMapOpen] = useState(false);
 
   // Persistent DB Sessions
   const [sessions, setSessions] = useState<SessionSummaryDto[]>([]);
@@ -268,7 +268,6 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
     const trimmed = text.trim();
     if (!trimmed || streaming || switchingSession) return;
     sessionRevision.current++;
-    setMapOpen(true);
 
     setQuestion("");
     const activeParcel = parcelHint?.trim() || parcel.trim() || undefined;
@@ -276,6 +275,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
     const initialTurn: ConversationTurn = {
       id: turnId,
       question: trimmed,
+      askedAt: new Date().toISOString(),
       parcelHint: activeParcel,
       streaming: true,
       statusStep: ar ? "جارٍ فهم السؤال وتنفيذ الأدوات..." : "Routing & running deterministic tools...",
@@ -350,7 +350,6 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
             setHighlightFeatureIds(payload.highlightFeatureIds ?? []);
             setHighlightReason(null);
             if (payload.highlightFeatureIds && payload.highlightFeatureIds.length > 0) {
-              setMapOpen(true);
               setHighlightReason(ar ? (payload.highlightReasonAr || null) : (payload.highlightReasonEn || null));
             }
             setTurns(prev =>
@@ -402,6 +401,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                       ...t,
                       streaming: false,
                       statusStep: undefined,
+                      answeredAt: new Date().toISOString(),
                       reply: {
                         ...t.reply,
                         provider: typeof parsed.provider === "string" ? parsed.provider : t.reply.provider,
@@ -635,13 +635,19 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                       placeholder={ar ? "كود قطعة اختياري (NAC-A-01)…" : "Optional parcel (NAC-A-01)…"}
                       aria-label={ar ? "كود القطعة" : "Parcel Code"}
                     />
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       className="ai-question-input"
                       disabled={switchingSession}
-                      dir={textDirection(question)}
+                      dir={ar ? "rtl" : textDirection(question)}
                       value={question}
                       onChange={e => setQuestion(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          e.currentTarget.form?.requestSubmit();
+                        }
+                      }}
                       placeholder={
                         ar
                           ? "اكتب سؤالك هنا… (مثال: قارن طلعت مصطفى وبالم هيلز أو هات قطع الحي السابع R7)"

@@ -10,7 +10,7 @@ import { get as getProjection } from "ol/proj";
 import { register } from "ol/proj/proj4";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Icon } from "../icons";
-import type { Locale, Theme } from "./workspace";
+import type { Locale } from "./workspace";
 
 export function createMapInteractions(
   isDrawing?: () => boolean,
@@ -110,7 +110,7 @@ export function applyBasemapLayer(layer: TileLayer<XYZ>, id: BasemapId) {
   }
 }
 
-export function useBasemapPreference(theme: Theme) {
+export function useBasemapPreference() {
   const [basemap, setBasemapState] = useState<BasemapId>(() => {
     if (typeof window !== "undefined") {
       const saved = window.localStorage.getItem(BASEMAP_STORAGE_KEY);
@@ -118,15 +118,9 @@ export function useBasemapPreference(theme: Theme) {
         return saved;
       }
     }
-    return theme === "dark" ? "dark" : "streets";
+    return "satellite";
   });
 
-  useEffect(() => {
-    const saved = typeof window !== "undefined" ? window.localStorage.getItem(BASEMAP_STORAGE_KEY) : null;
-    if (!saved) {
-      setBasemapState(theme === "dark" ? "dark" : "streets");
-    }
-  }, [theme]);
 
   function setBasemap(next: BasemapId) {
     setBasemapState(next);

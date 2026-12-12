@@ -10,6 +10,15 @@ namespace ACUD.Api.Assistant.Layouts;
 /// </summary>
 public static class StandardLayoutRenderer
 {
+    public const string RegisteredName = "ACUD Standard Map Layout";
+    private static readonly Lazy<string> BrandMark = new(() =>
+    {
+        using var resource = typeof(StandardLayoutRenderer).Assembly.GetManifestResourceStream("ACUD.Api.Assets.Brand.acud-mark-light.png")
+            ?? throw new InvalidOperationException("Missing ACUD layout brand mark.");
+        using var bytes = new MemoryStream();
+        resource.CopyTo(bytes);
+        return Convert.ToBase64String(bytes.ToArray());
+    });
     public static (string SvgMarkup, int WidthPx, int HeightPx) BuildSvg(
         SvgParcelGeometryResult parcel, string orientation, bool arabic)
     {
@@ -71,7 +80,7 @@ public static class StandardLayoutRenderer
               <svg x="32" y="140" width="{{mapWidth}}" height="{{mapHeight}}">{{map}}</svg>
               <rect x="32" y="140" width="{{mapWidth}}" height="{{mapHeight}}" fill="none" stroke="#151515"/>
               <rect x="{{panelX}}" y="{{panelY}}" width="{{panelWidth}}" height="{{panelHeight}}" fill="#fcfcfc" stroke="#151515"/>
-              <text x="{{center}}" y="{{panelY+35}}" text-anchor="middle" font-size="23" font-weight="800" fill="#971f25">ACUD</text>
+              <image x="{{center-51}}" y="{{panelY+8}}" width="102" height="43" href="data:image/png;base64,{{BrandMark.Value}}" />
               <text x="{{center}}" y="{{panelY+60}}" text-anchor="middle" direction="{{bodyDir}}" font-size="12">{{Enc(arabic ? "شركة العاصمة الإدارية للتنمية العمرانية" : "Administrative Capital for Urban Development")}}</text>
               <line x1="{{panelX}}" y1="{{panelY+77}}" x2="{{panelX+panelWidth}}" y2="{{panelY+77}}" stroke="#333"/>
               <text x="{{center}}" y="{{panelY+105}}" text-anchor="middle" font-size="13" font-weight="700">{{Enc(arabic ? "شمال" : "North")}}</text>

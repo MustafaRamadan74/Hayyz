@@ -66,7 +66,7 @@ public sealed class WorkNotificationsController(ACUDDbContext database) : Contro
                     e.happened_at AS "HappenedAt", n.read_at AS "ReadAt"
                 FROM operations.notifications n JOIN operations.events e USING (event_id)
                 WHERE n.recipient_id={Actor} AND operations.can_open(e.ticket_id,{Actor})
-                ORDER BY n.read_at IS NOT NULL, e.event_id DESC LIMIT 40
+                ORDER BY e.happened_at DESC, e.event_id DESC LIMIT 40
                 """).ToListAsync(token);
         }
 
@@ -107,7 +107,7 @@ public sealed class WorkNotificationsController(ACUDDbContext database) : Contro
                 FROM operations.activity_notifications a
                 WHERE a.recipient_id={Actor}
             ) combined
-            ORDER BY "ReadAt" IS NOT NULL, "HappenedAt" DESC, "EventId" DESC
+            ORDER BY "HappenedAt" DESC, "EventId" DESC
             LIMIT 40
             """).ToListAsync(token);
     }

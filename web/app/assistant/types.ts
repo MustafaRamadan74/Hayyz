@@ -287,6 +287,8 @@ export type ConversationTurn = {
   id: string;
   question: string;
   parcelHint?: string;
+  askedAt: string;
+  answeredAt?: string;
   streaming?: boolean;
   statusStep?: string;
   reply: AssistantReplyPayload;

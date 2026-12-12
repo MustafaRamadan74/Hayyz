@@ -10,6 +10,7 @@ import { sessionPost, sessionUpload } from "../lib/session-client";
 import { chooseDirectory, saveTicketVersion, useDirectoryPickerSupport } from "../lib/local-copy";
 import { officeCopy, type OfficeCopy } from "./copy";
 import { useOfficeRead } from "./data";
+import CadParcelPreview from "./cad-parcel-preview";
 import { FilePreview, OfficeDialog } from "./dialog";
 import { dateLabel, OfficePager, OfficeValue, ReadNotice } from "./presentation";
 import type { DocumentVersion } from "./types";
@@ -284,7 +285,9 @@ export default function Documents({ featureId, canUpload }: { featureId: string;
     {upload && <UploadDialog
       path={upload.previous ? filesPath(featureId, upload.previous) : filesPath(featureId)}
       previous={upload.previous} close={() => setUpload(null)} saved={saved} />}
-    {preview && previewPath && <FilePreview title={preview.title} source={previewPath + "/preview"} inspectPath={previewPath + "/inspect"} type={preview.contentType}
-      name={preview.originalFilename} download={previewPath + "/download"} onClose={() => setPreview(null)} />}
+    {preview && previewPath && (/\.(?:dwg|dxf)$/i.test(preview.originalFilename)
+      ? <CadParcelPreview featureId={featureId} file={preview} onClose={() => setPreview(null)} />
+      : <FilePreview title={preview.title} source={previewPath + "/preview"} inspectPath={previewPath + "/inspect"} type={preview.contentType}
+      name={preview.originalFilename} download={previewPath + "/download"} onClose={() => setPreview(null)} />)}
   </section>;
 }

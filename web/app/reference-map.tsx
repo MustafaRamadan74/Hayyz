@@ -37,8 +37,8 @@ export default function ReferenceMap({ reference }: { reference: ReferenceGeomet
       }),
     ];
 
-    const tileLayer = createBasemapLayer(theme === "dark" ? "dark" : "streets");
-    applyBasemapLayer(tileLayer, theme === "dark" ? "dark" : "streets");
+    const tileLayer = createBasemapLayer("satellite");
+    applyBasemapLayer(tileLayer, "satellite");
 
     const view = new View({
       projection,

@@ -236,7 +236,6 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
   const newLayer = mode === "new";
   const [name, setName] = useState("");
   const [layer, setLayer] = useState(available.find(layer => layer.layerId === "cp_parcel")?.layerId ?? available[0]?.layerId ?? "");
-  const [scope, setScope] = useState("");
   const [bundling, setBundling] = useState(false);
   const scopes = profile.grants.filter(grant => grant.layerId === layer && grant.action === "ProposeEdit");
   const key = useRef<string | null>(null);
@@ -319,10 +318,7 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
           onChange={event => setLayer(event.target.value)}>
           {available.map(layer => <option key={layer.layerId} value={layer.layerId}>{layer.label}</option>)}
         </select></label>
-        <label>{labels.scope}<select name="scopeId" value={scopes.find(item => item.scopeId === scope)?.scopeId ?? scopes[0]?.scopeId ?? ""}
-          onChange={event => setScope(event.target.value)}>
-          {scopes.map(item => <option key={item.scopeId} value={item.scopeId}>{item.scopeCode}</option>)}
-        </select></label>
+        <input type="hidden" name="scopeId" value={scopes[0]?.scopeId ?? ""} />
       </div>
       {newLayer && <>
         <div className="import-fields">

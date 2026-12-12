@@ -49,7 +49,7 @@ export default function DashboardMap({
   onSelect: (id: string | null) => void;
 }) {
   const { copy, locale, theme } = usePreferences();
-  const [basemap, setBasemap] = useBasemapPreference(theme);
+  const [basemap, setBasemap] = useBasemapPreference();
   const targetRef = useRef<HTMLDivElement>(null);
   const tileRef = useRef<ReturnType<typeof createBasemapLayer> | null>(null);
   const vectorSourceRef = useRef(new VectorSource());

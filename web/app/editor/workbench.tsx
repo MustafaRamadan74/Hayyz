@@ -170,6 +170,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       if (editLayer) setLayerId(editLayer);
       const nextSelected = [...selected, ...additions].slice(0, 49);
       setSelected(nextSelected);
+      if (nextSelected.length === 1 && !pendingDrawTool.current) { setDetailsTab("file"); setParcelFileTab("attributes"); }
       const deferred = pendingDrawTool.current;
       if (deferred && !lockedSelection) {
         const needed = deferred === "merge" ? nextSelected.length >= 2
@@ -671,6 +672,10 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
         </details>
         <CadReference key={cadOwner + (sourceTicket ?? "")} owner={cadOwner} layer={layerId} scope={scope} onOverlay={setCadOverlay}
           ticketId={sourceTicket} featureId={selected[0]?.featureId} savedAlignment={savedAlignment}
+          pasteTargets={catalog.layers.filter(item => item.srid === 22992 && item.geometryType.includes("Polygon")).flatMap(item => {
+            const grant = profile.grants.find(value => value.layerId === item.layerId && value.action === "ProposeEdit");
+            return grant ? [{ layerId: item.layerId, scopeId: grant.scopeId, label: item.label }] : [];
+          })}
           editing={Boolean(drawing || trace || stylePreview)} />
         <section className="editor-tool" aria-label={labels.editTools}>
           <h3>{labels[operation]}</h3>

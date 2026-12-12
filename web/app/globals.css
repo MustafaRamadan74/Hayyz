@@ -614,3 +614,23 @@ h1, h2, h3, h4 { font-weight: 680; line-height: 1.2; }
   .reference-drawing { border-inline-start: 0; border-block-start: 1px solid var(--line); }
   .map { min-block-size: 305px; }
 }
+
+[data-sonner-toast][data-mounted="true"]:not([data-type="loading"])::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: currentColor;
+  opacity: .28;
+  border-radius: 0 0 8px 8px;
+  transform-origin: left;
+  animation: acud-toast-countdown 4s linear forwards;
+}
+[data-sonner-toaster]:hover [data-sonner-toast]::after { animation-play-state: paused; }
+@keyframes acud-toast-countdown { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { [data-sonner-toast]::after { animation: none !important; } }
+.bell-item-btn.rejected .bell-item-title { color: var(--danger, #b42318); font-weight: 700; }
+
+.password-requirements { font-size: .85rem; color: var(--muted); }
+.password-requirements ul { margin-block: 4px; padding-inline-start: 0; list-style: none; }
+.password-requirements li[data-met="true"] { color: #198754; font-weight: 600; }

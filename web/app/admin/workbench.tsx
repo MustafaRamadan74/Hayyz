@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Icon } from "../icons";
+import PasswordRequirements, { passwordProblem } from "../password-requirements";
 import { usePreferences } from "../preferences";
 import { RoleName } from "../workspace-shell";
 import { sessionWrite } from "../lib/session-client";
@@ -344,14 +345,19 @@ function AccountRoles({ account, labels, pending, change }: {
 function PasswordReset({ labels, pending, change }: {
   labels: Labels; pending: boolean; change: (password: string, clear: () => void) => void;
 }) {
-  const { copy } = usePreferences();
+  const { copy, locale } = usePreferences();
   const [value, setValue] = useState("");
-  return <form className="review-form admin-form" onSubmit={event => {
-    event.preventDefault(); change(value, () => setValue(""));
+  const [error, setError] = useState<string | null>(null);
+  return <form className="review-form admin-form" noValidate onSubmit={event => {
+    event.preventDefault();
+    const issue = passwordProblem(value, locale);
+    setError(issue);
+    if (!issue) change(value, () => setValue(""));
   }}>
     <label>{copy.newPassword}<input type="password" required minLength={12} maxLength={128}
       autoComplete="new-password" value={value} onChange={event => setValue(event.target.value)} /></label>
-    <p className="review-subtle">{labels.passwordHint}</p>
+    <PasswordRequirements value={value} locale={locale} />
+    {error && <p role="alert">{error}</p>}
     <button className="ui-button secondary" disabled={pending}>{labels.savePassword}</button>
   </form>;
 }

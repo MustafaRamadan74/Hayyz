@@ -40,7 +40,7 @@ function fit({ layer, map }: Scene) {
 
 export default function PreviewMap({ rows, focused }: { rows: Row[]; focused: number | null }) {
   const { copy, locale, theme } = usePreferences();
-  const [basemap, setBasemap] = useBasemapPreference(theme);
+  const [basemap, setBasemap] = useBasemapPreference();
   const labels = importCopy(locale);
   const element = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene>(null);

@@ -197,7 +197,7 @@ export function LiveNotificationsProvider({
             }
             const message = localeRef.current === "ar" ? payload.titleAr : payload.titleEn;
             const label = payload.actorName ? `${payload.actorName}: ${message}` : message;
-            if (payload.action === "review_rejected") toast.warning(label);
+            if (payload.action === "review_rejected") toast.error(label);
             else if (payload.action === "review_approved") toast.success(label);
             else toast.info(label);
           });
@@ -296,7 +296,9 @@ export function LiveNotificationsProvider({
       };
     });
 
-  const mergedNotifications = [...syntheticChatEntries, ...notifications];
+  const mergedNotifications = [...syntheticChatEntries, ...notifications].sort(
+    (first, second) => Date.parse(second.happenedAt) - Date.parse(first.happenedAt),
+  );
   const unreadNotifications = mergedNotifications.filter(item => !item.readAt).length;
 
   return (

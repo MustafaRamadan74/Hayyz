@@ -37,11 +37,13 @@ test.describe("ACUD Assistant Master Plan E2E", () => {
   test.use({ actionTimeout: 12_000, navigationTimeout: 30_000 });
 
   test("Assistant streaming, sessions, layouts, and exports", async ({ page }, testInfo) => {
-    await signIn(page, "board01", "board");
+    await signIn(page, "board01", "dashboard");
 
     // 1. Navigate to /workspace/assistant & verify map + Arabic workspace
     await page.goto("/workspace/assistant");
     await expect(page.locator(".ai-enterprise-shell")).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(".ai-map-pane")).toHaveCount(0);
+    await page.getByRole("button", { name: /Show Map|إظهار الخريطة/i }).click();
     await expect(page.locator(".ai-map-pane canvas").first()).toBeVisible({ timeout: 20_000 });
 
     const qInput = page.locator(".ai-question-input");
@@ -55,7 +57,9 @@ test.describe("ACUD Assistant Master Plan E2E", () => {
     await expect(page.locator(".ai-turn").first().locator(".ai-guard-tag")).toBeVisible();
     const firstAnswer = await page.locator(".ai-turn").first().locator(".ai-answer-body").innerText();
     expect(firstAnswer.match(/Compared|تمت مقارنة/g)).toHaveLength(1);
-    await expect(page.locator(".ai-turn").first().locator(".ai-followup-chips button").first()).toBeVisible();
+    await expect(page.locator(".ai-turn").first().locator("time")).toHaveCount(2);
+    await expect(page.locator(".ai-turn").first().getByText(/FastPath|OpenRouter|acud-db/)).toHaveCount(0);
+    await expect(page.locator(".ai-chat-column button").filter({ hasText: /Data Quality Audit|فحص جودة البيانات/ })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("01-assistant-comparison.png"), fullPage: true });
 
     // 3. Test FastPath Parcel Query + Pronoun Continuity + Session Persistence across browser reload

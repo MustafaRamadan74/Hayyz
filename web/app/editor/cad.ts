@@ -2,7 +2,7 @@ import type { Point, SnapRules } from "./model";
 
 export const drawingUnits = { m: 1, mm: .001, cm: .01, ft: .3048, in: .0254 };
 export type DrawingUnit = keyof typeof drawingUnits;
-export type CadLayer = { name: string; paths: Point[][] };
+export type CadLayer = { name: string; paths: Point[][]; labels?: { text: string; position: Point }[] };
 export type CadDrawing = {
   format: "ASCII DXF" | "DWG R2000"; declaredUnits: DrawingUnit | null; projected: boolean;
   ignored: number; layers: CadLayer[];
@@ -12,6 +12,7 @@ export type CadOverlay = {
   snap: SnapRules[string]; fit: number; pick: { point: (point: Point) => void } | null;
   source?: { documentId: string; versionNo: number };
   alignment?: CadAlignment;
+  selection?: { keys: string[]; toggle: (key: string) => void };
 };
 export type CadAlignment = {
   documentId: string; versionNo: number; method: "local" | "epsg"; units: string; sourceSrid?: number;
@@ -32,7 +33,7 @@ export function alignCad(layers: CadLayer[], units: DrawingUnit, cad: [Point, Po
   const cos = Math.cos(angle) * scale, sin = Math.sin(angle) * scale;
   const transform = ([x, y]: Point): Point => [gx + (x - cx) * cos - (y - cy) * sin,
     gy + (x - cx) * sin + (y - cy) * cos];
-  const aligned = layers.map(layer => ({ ...layer, paths: layer.paths.map(path => path.map(transform)) }));
+  const aligned = layers.map(layer => ({ ...layer, paths: layer.paths.map(path => path.map(transform)), labels: layer.labels?.map(label => ({ ...label, position: transform(label.position) })) }));
   if (aligned.some(layer => layer.paths.some(path => path.some(point => point.some(value =>
     !Number.isFinite(value) || Math.abs(value) > 1e10))))) return "outside";
   return aligned;

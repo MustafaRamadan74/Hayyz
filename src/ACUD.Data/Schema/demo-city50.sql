@@ -10,8 +10,6 @@ WITH grid AS (
     SELECT n, (n-1)%25 AS cell,
         CASE WHEN n<=25 THEN 'A' ELSE 'B' END AS scope_code,
         ('c5000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid AS deterministic_feature_id,
-        686000 + ((n-1)/25)*340 + ((n-1)%5)*65 AS x,
-        811200 + (((n-1)%25)/5)*65 AS y,
         CASE
             WHEN n%10 IN (4,8) THEN 12
             WHEN n%10 = 9 THEN 5
@@ -32,15 +30,16 @@ WITH grid AS (
             ELSE 1 + (((n-1)%25)%3)
         END AS alloc_status_id
     FROM generate_series(1,50) n
-), plots AS (
-    SELECT *, ST_MakeEnvelope(x,y,x+56,y+(CASE WHEN cell IN (0,1) THEN 42 ELSE 44+(cell%6)*3 END),22992) AS outer_shape
-    FROM grid
 ), shapes AS (
-    SELECT *, ST_Multi(CASE
-        WHEN cell=5 THEN ST_Difference(outer_shape,ST_MakeEnvelope(x+14,y+12,x+28,y+26,22992))
-        WHEN cell=6 THEN ST_Collect(ST_MakeEnvelope(x,y,x+25,y+44,22992),ST_MakeEnvelope(x+30,y,x+56,y+44,22992))
-        ELSE outer_shape END) AS geometry
-    FROM plots
+    SELECT grid.*, footprint.geometry
+    FROM grid
+    JOIN LATERAL (
+        SELECT public.ST_Multi(public.ST_CollectionExtract(public.ST_MakeValid(
+            public.ST_Transform(public.ST_SetSRID(public.ST_GeomFromGeoJSON(feature::text),4326),22992)),3)) AS geometry
+        FROM jsonb_array_elements($footprints$__ROUND7_FOOTPRINTS__$footprints$::jsonb)
+        WITH ORDINALITY AS records(feature, position)
+        WHERE position = grid.n
+    ) footprint ON public.ST_IsValid(footprint.geometry) AND public.ST_Area(footprint.geometry) >= 25
 ), inserted AS (
     INSERT INTO gis.cp_parcel (
         feature_id, id, parcel_number, district_id, district_name, project_name, developer_name,
@@ -91,9 +90,9 @@ WITH grid AS (
             WHEN 3 THEN 'شاكر للاستشارات الهندسية — Shaker'
             ELSE 'مجموعة ECG الهندسية — ECG'
         END,
-        'قطاع نظم المعلومات الجغرافية — ACUD GIS',
-        'إدارة الرفع المساحي والتدقيق — NAC 2026',
-        'ACUD Enterprise GIS — NAC Survey 2026',
+        'Microsoft Global ML Building Footprints',
+        'Microsoft Global ML Building Footprints',
+        'Microsoft Global ML Building Footprints — demonstration footprint (CDLA-Permissive-2.0)',
         alloc_status_id,
         s.use_code,
         s.sec_use_code,
@@ -105,9 +104,9 @@ WITH grid AS (
         round(ST_Area(geometry)::numeric, 2)::double precision,
         round((ST_Area(geometry)*0.82)::numeric, 2)::double precision,
         round((ST_Area(geometry)*0.90)::numeric, 2)::double precision,
-        round((ST_Area(geometry)/4200.83)::numeric, 4)::double precision,
-        round(((ST_Area(geometry)*0.82)/4200.83)::numeric, 4)::double precision,
-        round(((ST_Area(geometry)*0.90)/4200.83)::numeric, 4)::double precision,
+        round((ST_Area(geometry)/4200.83)::numeric, 3)::double precision,
+        round(((ST_Area(geometry)*0.82)/4200.83)::numeric, 3)::double precision,
+        round(((ST_Area(geometry)*0.90)/4200.83)::numeric, 3)::double precision,
         round(ST_Area(geometry)::numeric, 2)::double precision,
         round(ST_Perimeter(geometry)::numeric, 2)::double precision,
         round(ST_Area(geometry)::numeric, 2)::double precision,

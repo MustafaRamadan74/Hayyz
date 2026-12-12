@@ -68,7 +68,8 @@ export default async function RoleWorkspace({ params, searchParams }: {
       <ImportWorkbench profile={profile} layers={layers ?? []} initialJob={readId(query.job)} />
     </WorkspaceShell>;
   }
-  const { roles, profile } = await requireWorkspace(requested);
+  const { roles, profile } = await requireWorkspace(requested === "editor" ? undefined : requested);
+  if (requested === "editor" && !roles.some(role => role === "editor" || role === "review")) redirect("/workspace");
   const role = requested as WorkspaceRole;
   const [preferences, query] = await Promise.all([cookies(), searchParams]);
   const saved = Number(preferences.get(shareCookie(role))?.value);
@@ -77,8 +78,11 @@ export default async function RoleWorkspace({ params, searchParams }: {
 
   if (role === "review") return shell(<ReviewWorkbench profile={profile} initialShare={initialShare} initialRequest={readId(query.request)} initialFeature={readId(query.feature)} />);
   if (role === "editor") {
-    const [catalog, samples] = await Promise.all([readCatalog(), sessionRead<{ items: ParcelMapFeature[] }>(
-      "layers/cp_parcel/features?bbox=685500,810700,687200,812000&limit=150")]);
+    const catalog = await readCatalog();
+    const samples = catalog.extent && catalog.primaryLayer
+      ? await sessionRead<{ items: ParcelMapFeature[] }>(
+          "layers/" + encodeURIComponent(catalog.primaryLayer) + "/features?bbox=" + catalog.extent.join(",") + "&limit=150")
+      : null;
     return shell(<EditorWorkbench catalog={catalog} profile={profile} initialRequest={readId(query.draft)}
       ticketId={readId(query.ticket)} initialFeature={readId(query.feature)} sampleFeatures={samples?.items ?? []} initialShare={initialShare} />);
   }
