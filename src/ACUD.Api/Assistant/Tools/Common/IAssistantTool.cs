@@ -8,6 +8,8 @@ public sealed class ToolExecutionContext
     public string Language { get; init; } = "ar";
     public string? RawQuestion { get; init; }
     public List<Guid> ActiveFeatureIds { get; init; } = [];
+    public string? LastToolName { get; init; }
+    public Guid[] LastDocumentIds { get; init; } = [];
     public string? ActiveParcelLabel { get; init; }
     public string? ActiveDistrict { get; init; }
     public string? ActiveDeveloper { get; init; }

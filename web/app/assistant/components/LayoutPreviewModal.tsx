@@ -418,17 +418,22 @@ export default function LayoutPreviewModal({
 
   if (!layout) return null;
 
+  function layoutQuery(format: "pdf" | "svg", id: string, direction: string) {
+    const original = new URLSearchParams(layout?.downloadPdfUrl?.split("?")[1]);
+    const params = new URLSearchParams({
+      parcelId: original.get("parcelId") ?? layout?.parcelNumber ?? "",
+      basis: original.get("basis") ?? "count",
+      orientation: direction, format, lang: original.get("lang") ?? locale,
+    });
+    if (id) params.set("templateId", id);
+    return params.toString();
+  }
+
   async function reRender(nextTplId: string, nextOrient: string) {
     if (!layout) return;
     setLoading(true);
     try {
-      const qs = new URLSearchParams({
-        parcelId: layout.parcelNumber || layout.featureId,
-        orientation: nextOrient,
-        format: "svg",
-        lang: locale,
-      });
-      if (nextTplId) qs.set("templateId", nextTplId);
+      const qs = layoutQuery("svg", nextTplId, nextOrient);
       const res = await fetch(`/api/v1/layouts/templates/render-parcel?${qs.toString()}`, { cache: "no-store" });
       if (res.ok) {
         setSvgMarkup(await res.text());
@@ -438,7 +443,7 @@ export default function LayoutPreviewModal({
     }
   }
 
-  const pdfUrl = `/api/v1/layouts/templates/render-parcel?parcelId=${encodeURIComponent(layout.parcelNumber || layout.featureId)}${templateId ? `&templateId=${templateId}` : ""}&orientation=${orientation}&format=pdf&lang=${locale}`;
+  const pdfUrl = "/api/v1/layouts/templates/render-parcel?" + layoutQuery("pdf", templateId, orientation);
   const svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
 
   function downloadSvg() {
@@ -461,7 +466,7 @@ export default function LayoutPreviewModal({
           <div>
             <h3>{ar ? `اللوحة الهندسية — ${layout.parcelNumber}` : `Architectural Layout — ${layout.parcelNumber}`}</h3>
             <p className="review-subtle">
-              {layout.templateName} · EPSG:22992 · {orientation}
+              {layout.templateName} · {orientation}
             </p>
           </div>
           <div className="ai-modal-actions">

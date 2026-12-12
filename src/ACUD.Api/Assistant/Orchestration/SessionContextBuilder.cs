@@ -11,6 +11,7 @@ public sealed class ActiveSessionContextState
     public string? ActiveParcelLabel { get; set; }
     public string? ActiveDistrict { get; set; }
     public string? ActiveDeveloper { get; set; }
+    public Guid[] LastDocumentIds { get; set; } = [];
     public string? LastToolName { get; set; }
     public Guid? LastExportId { get; set; }
     public Guid? LastPlanId { get; set; }
@@ -171,16 +172,17 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
             .AsNoTracking()
             .Where(m => m.SessionId == session.SessionId)
             .OrderByDescending(m => m.TurnIndex)
-            .Take(6)
+            .Take(24)
             .OrderBy(m => m.TurnIndex)
             .Select(m => new { m.Role, m.ContentText, m.ToolName })
             .ToListAsync(token);
 
-        var sliding = recent.Select(m => (
+        var historical = System.Text.RegularExpressions.Regex.IsMatch(question, @"(?:previous answer|earlier|what did you say|ردك السابق|قلت قبل|الإجابة السابقة|مقارنه بالقديم)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var sliding = recent.Where(m => m.ToolName != "search_documents" || m.Role == "user").Select(m => (
             m.Role,
             m.Role == "assistant"
-                ? $"[tool={m.ToolName ?? "none"}] " + TrimForWindow(m.ContentText, 180)
-                : TrimForWindow(m.ContentText, 180)
+                ? $"[tool={m.ToolName ?? "none"}] " + (historical ? TrimForWindow(m.ContentText, 650) : "[Historical result. Re-query current facts.]")
+                : TrimForWindow(m.ContentText, 420)
         )).ToList();
 
         var execContext = new ToolExecutionContext
@@ -190,6 +192,8 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
             RawQuestion = question,
             ActiveFeatureIds = state.ActiveFeatureIds,
             ActiveParcelLabel = state.ActiveParcelLabel,
+            LastDocumentIds = state.LastDocumentIds,
+            LastToolName = state.LastToolName,
             ActiveDistrict = state.ActiveDistrict,
             ActiveDeveloper = state.ActiveDeveloper,
             LastExportId = state.LastExportId,
@@ -243,6 +247,7 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
         // Tier 1: Persist entity IDs & active pointers into active_context_json
         var state = DeserializeContext(session.ActiveContextJson);
         state.LastToolName = result.ToolName;
+        if (result.Documents is { Length: > 0 } files) state.LastDocumentIds = files.Where(file => file.CanOpen).Select(file => file.DocumentId).Distinct().Take(12).ToArray();
         if (result.ContextFeatureIds is { Length: > 0 }) state.ActiveFeatureIds = result.ContextFeatureIds.ToList();
         if (!string.IsNullOrWhiteSpace(result.ContextParcelLabel)) state.ActiveParcelLabel = result.ContextParcelLabel;
         if (!string.IsNullOrWhiteSpace(result.ContextDistrict)) state.ActiveDistrict = result.ContextDistrict;

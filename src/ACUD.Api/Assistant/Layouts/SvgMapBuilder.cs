@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ACUD.Api.Assistant.Layouts;
 
-public sealed record ClassifiedMapParcel(string Code, string Path, string Classification, double X, double Y, bool Target);
+public sealed record ClassifiedMapParcel(string Code, string Path, string Classification, double X, double Y, bool Target, double Area = 0, Guid FeatureId = default);
 
 public sealed record SvgParcelGeometryResult(
     Guid FeatureId,
@@ -25,7 +25,7 @@ public sealed record SvgParcelGeometryResult(
     string TargetSvgPath,
     string[] NeighborSvgPaths,
     ClassifiedMapParcel[]? ClassifiedParcels = null,
-    double? GeometricAreaSqM = null);
+    double? GeometricAreaSqM = null, int Srid = 22992, string[]? RoadPaths = null, bool IsGroup = false);
 
 /// <summary>
 /// Extracts true EPSG:22992 PostGIS vector geometries via ST_AsSVG and renders scale-accurate
@@ -121,12 +121,83 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
             classified.Where(p => !p.Target).Select(p => p.Path).ToArray(), classified, row.GeometricAreaSqM);
     }
 
+    public async Task<SvgParcelGeometryResult?> LoadLayoutAsync(Guid actor, string target, CancellationToken token)
+    {
+        var isDistrict = target.StartsWith("district:", StringComparison.OrdinalIgnoreCase);
+        var isGroup = isDistrict || target.Contains(',');
+        var requested = (isDistrict ? target["district:".Length..] : target).Trim();
+        var labels = requested.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var district = isDistrict ? requested : null;
+
+        var raw = await db.Database.SqlQuery<string>($"""
+            WITH classified AS MATERIALIZED (
+                SELECT p.feature_id, p.label, p.district, p.project,
+                    p.attributes->>'developer_name' AS developer,
+                    coalesce(nullif(p.attributes->>'total_area','')::double precision, public.ST_Area(p.shape)) AS recorded,
+                    public.ST_Transform(p.shape,32636) AS shape,
+                    CASE WHEN s.category='utility' THEN 'utility'
+                         WHEN coalesce((p.attributes->>'status_id')::int,0)=3 OR s.violation_status>0 THEN 'issue'
+                         WHEN s.category='untransacted' THEN 'untransacted'
+                         ELSE 'transacted' END AS classification
+                FROM catalog.feature_read p JOIN gis.feature_registry r USING(feature_id)
+                JOIN gis.parcel_health_scores({actor}) s USING(feature_id)
+                WHERE p.layer_id='cp_parcel' AND NOT r.archived AND p.shape IS NOT NULL
+                  AND docs.feature_has_grant(p.feature_id,{actor},'View')
+                  AND CASE WHEN {district}::text IS NOT NULL THEN
+                    catalog.normalize_ar(p.district)=catalog.normalize_ar(catalog.resolve_alias('district',{district}))
+                    OR catalog.normalize_ar(p.district) LIKE '%' || catalog.normalize_ar({district}) || '%'
+                  ELSE EXISTS (
+                    SELECT FROM unnest({labels}) AS requested_label
+                    WHERE p.feature_id::text=requested_label OR catalog.normalize_ar(p.label)=catalog.normalize_ar(requested_label)
+                  ) END
+            ), coordinates AS (
+                SELECT public.ST_SetSRID(public.ST_Extent(shape)::geometry,32636) AS bounds FROM classified
+            ), roads AS (
+                SELECT public.ST_AsSVG(public.ST_Intersection(public.ST_Transform(p.shape,32636),public.ST_Expand(c.bounds,20)),0,2) AS path
+                FROM catalog.feature_read p JOIN gis.feature_registry r USING(feature_id) CROSS JOIN coordinates c
+                WHERE NOT r.archived AND p.layer_id ~* '(^|_)(road|roads|street|streets)($|_)'
+                  AND public.ST_GeometryType(p.shape) IN ('ST_LineString','ST_MultiLineString')
+                  AND p.shape && public.ST_Transform(public.ST_Expand(c.bounds,20),22992)
+                  AND docs.feature_has_grant(p.feature_id,{actor},'View')
+            )
+            SELECT jsonb_build_object(
+                'ParcelNumber', CASE WHEN {isGroup} THEN {requested} ELSE (SELECT min(label) FROM classified) END,
+                'District', CASE WHEN count(DISTINCT district)=1 THEN min(district) END,
+                'Project', CASE WHEN count(DISTINCT project)=1 THEN min(project) END,
+                'Developer', CASE WHEN count(DISTINCT developer)=1 THEN min(developer) END,
+                'AreaSqM', sum(recorded),
+                'GeometricAreaSqM', sum(public.ST_Area(shape)),
+                'MinX', min(public.ST_XMin(shape))-20, 'MinY', min(public.ST_YMin(shape))-20,
+                'MaxX', max(public.ST_XMax(shape))+20, 'MaxY', max(public.ST_YMax(shape))+20,
+                'RoadPaths', coalesce((SELECT jsonb_agg(path) FROM roads WHERE nullif(path,'') IS NOT NULL),'[]'),
+                'ClassifiedParcels', jsonb_agg(jsonb_build_object(
+                    'Code', label, 'Path', public.ST_AsSVG(shape,0,2), 'Classification', classification,
+                    'X', public.ST_X(public.ST_PointOnSurface(shape)), 'Y', public.ST_Y(public.ST_PointOnSurface(shape)),
+                    'Area', public.ST_Area(shape), 'FeatureId', feature_id, 'Target', NOT {isGroup}) ORDER BY label)
+                )::text AS "Value"
+            FROM classified
+            HAVING count(*) > 0 AND ({isDistrict} OR count(*)=cardinality({labels}))
+            """).SingleOrDefaultAsync(token);
+
+        if (raw is null) return null;
+        var row = System.Text.Json.JsonSerializer.Deserialize<LayoutRow>(raw)!;
+        var pieces = row.ClassifiedParcels;
+        var area = Math.Round(row.AreaSqM, 2);
+        return new(pieces[0].FeatureId, row.ParcelNumber, row.District, row.Project, row.Developer, null, area,
+            Math.Round(area / 4200.8335, 4), null, row.MinX, row.MinY, row.MaxX, row.MaxY, pieces[0].Path,
+            [], pieces, Math.Round(row.GeometricAreaSqM, 2), 32636, row.RoadPaths, isGroup);
+    }
+
+    private sealed record LayoutRow(string ParcelNumber, string? District, string? Project, string? Developer,
+        double AreaSqM, double GeometricAreaSqM, double MinX, double MinY, double MaxX, double MaxY,
+        string[] RoadPaths, ClassifiedMapParcel[] ClassifiedParcels);
+
     public static string ClassificationColor(string code) => code switch
     {
-        "utility" => "#ed9a35", "issue" => "#bf353c", "untransacted" => "#5caa56", _ => "#2e75a8"
+        "utility" => "#f3a63b", "issue" => "#d13b3b", "untransacted" => "#74b961", _ => "#3b7db8"
     };
 
-    public static string RenderMapViewportSvg(SvgParcelGeometryResult g, double width, double height, string elementId = "acud-vector-map")
+    public static string RenderMapViewportSvg(SvgParcelGeometryResult g, double width, double height, string elementId = "acud-vector-map", bool sheetGrid = false)
     {
         var spanX = Math.Max(10.0, g.MaxX - g.MinX);
         var spanY = Math.Max(10.0, g.MaxY - g.MinY);
@@ -153,27 +224,46 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
         var strokePrimary = F(Math.Max(0.4, vbWidth * 0.009));
         var strokeNeighbor = F(Math.Max(0.25, vbWidth * 0.004));
         var gridStroke = F(Math.Max(0.15, vbWidth * 0.002));
-        var textSize = F(Math.Max(2.2, vbWidth * 0.025));
+        var textSize = F(vbWidth * 0.011);
 
         var sb = new StringBuilder();
-        sb.Append($$"""<svg id="{{elementId}}" viewBox="{{F(vbMinX)}} {{F(vbMinY)}} {{F(vbWidth)}} {{F(vbHeight)}}" preserveAspectRatio="xMidYMid meet" width="100%" height="100%" style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px">""");
+        sb.Append($$"""<svg id="{{elementId}}" viewBox="{{F(vbMinX)}} {{F(vbMinY)}} {{F(vbWidth)}} {{F(vbHeight)}}" preserveAspectRatio="xMidYMid meet" width="100%" height="100%" style="background:#fff;border:1px solid #475569">""");
 
-        // Metric coordinate grid lines (EPSG:22992 Eastings & Northings)
+        // Metric coordinate grid in the source geometry's projected CRS.
+        var ticks = new StringBuilder();
         var step = NiceGridStep(vbWidth / 4.0);
         var firstX = Math.Ceiling(vbMinX / step) * step;
         for (var gx = firstX; gx <= vbMinX + vbWidth; gx += step)
         {
             sb.Append($"""<line x1="{F(gx)}" y1="{F(vbMinY)}" x2="{F(gx)}" y2="{F(vbMinY + vbHeight)}" stroke="#e2e8f0" stroke-width="{gridStroke}" stroke-dasharray="{F(step * 0.08)},{F(step * 0.06)}" />""");
-            sb.Append($"""<text x="{F(gx + vbWidth * 0.008)}" y="{F(vbMinY + vbHeight - vbHeight * 0.02)}" font-size="{textSize}" fill="#64748b" font-family="monospace">{Math.Round(gx):0}E</text>""");
+            if (sheetGrid)
+            {
+                var x = F((gx - vbMinX) * width / vbWidth);
+                ticks.Append($"""<text x="{x}" y="13" text-anchor="middle">{gx:0} E</text><text x="{x}" y="{F(height + 31)}" text-anchor="middle">{gx:0} E</text>""");
+            }
+            else
+                sb.Append($"""<text x="{F(gx + vbWidth * 0.008)}" y="{F(vbMinY + vbHeight - vbHeight * 0.02)}" font-size="{textSize}" fill="#64748b" font-family="monospace">{gx:0} E</text>""");
         }
-        var firstY = Math.Ceiling(g.MinY / step) * step;
-        for (var gy = firstY; gy <= g.MaxY; gy += step)
+        var firstY = Math.Ceiling((-vbMinY - vbHeight) / step) * step;
+        for (var gy = firstY; gy <= -vbMinY; gy += step)
         {
             sb.Append($"""<line x1="{F(vbMinX)}" y1="{F(-gy)}" x2="{F(vbMinX + vbWidth)}" y2="{F(-gy)}" stroke="#e2e8f0" stroke-width="{gridStroke}" stroke-dasharray="{F(step * 0.08)},{F(step * 0.06)}" />""");
-            sb.Append($"""<text x="{F(vbMinX + vbWidth * 0.012)}" y="{F(-gy - vbHeight * 0.012)}" font-size="{textSize}" fill="#64748b" font-family="monospace">{Math.Round(gy):0}N</text>""");
+            if (sheetGrid)
+            {
+                var y = F(18 + (-gy - vbMinY) * height / vbHeight);
+                ticks.Append($"""<text transform="translate(-11,{y}) rotate(-90)" text-anchor="middle">{gy:0} N</text><text transform="translate({F(width + 15)},{y}) rotate(-90)" text-anchor="middle">{gy:0} N</text>""");
+            }
+            else
+                sb.Append($"""<text x="{F(vbMinX + vbWidth * 0.012)}" y="{F(-gy - vbHeight * 0.012)}" font-size="{textSize}" fill="#64748b" font-family="monospace">{gy:0} N</text>""");
         }
 
         // Neighboring parcels
+        foreach (var road in g.RoadPaths ?? [])
+        {
+            var path = WebUtility.HtmlEncode(road);
+            sb.Append($"""<path d="{path}" fill="none" stroke="#94a3b8" stroke-width="{F(vbWidth*.007)}" stroke-linecap="round"/><path d="{path}" fill="none" stroke="#f8fafc" stroke-width="{F(vbWidth*.004)}" stroke-linecap="round"/>""");
+        }
+
         var shapes = g.ClassifiedParcels ?? [];
         if (shapes.Length > 0)
         {
@@ -196,7 +286,23 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
 
         // Overlay crisp UI HUD controls (North Arrow + Metric Scale Bar + CRS tag) cleanly inside a relative SVG wrapper!
         var scaleMetres = NiceGridStep(vbWidth * 0.24);
-        var scaleRatioPct = Math.Clamp((scaleMetres / vbWidth) * 100.0, 12.0, 34.0);
+        var scaleRatioPct = scaleMetres / vbWidth * 100.0;
+        if (sheetGrid)
+        {
+            var scalePixels = width * scaleRatioPct / 100;
+            return $$"""
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 0 {{F(width + 40)}} {{F(height + 36)}}" width="100%" height="100%">
+                  <g font-family="monospace" font-size="10" fill="#334155">{{ticks}}</g>
+                  <svg x="0" y="18" width="{{F(width)}}" height="{{F(height)}}">{{sb}}</svg>
+                  <rect x="0" y="18" width="{{F(width)}}" height="{{F(height)}}" fill="none" stroke="#475569"/>
+                  <g transform="translate(12,{{F(height - 2)}})">
+                    <rect width="{{F(scalePixels + 52)}}" height="16" fill="white" opacity=".92"/>
+                    <path d="M 5 5 V 11 H {{F(5 + scalePixels)}} V 5" fill="none" stroke="#0f172a" stroke-width="1.5"/>
+                    <text x="{{F(10 + scalePixels)}}" y="12" font-size="10" fill="#0f172a">{{scaleMetres:0}} m</text>
+                  </g>
+                </svg>
+                """;
+        }
         return $$"""
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{F(width)}} {{F(height)}}" width="100%" height="100%" style="display:block">
               <g><svg x="0" y="0" width="{{F(width)}}" height="{{F(height)}}">{{sb}}</svg></g>
@@ -214,7 +320,7 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
               </g>
               <g transform="translate({{F(width - 134)}}, {{F(height - 30)}})">
                 <rect x="0" y="0" width="120" height="18" rx="4" fill="#0f172a" fill-opacity="0.82"/>
-                <text x="60" y="12.5" text-anchor="middle" font-size="9" font-weight="600" fill="#ffffff" font-family="monospace">EPSG:22992</text>
+                <text x="60" y="12.5" text-anchor="middle" font-size="9" font-weight="600" fill="#ffffff" font-family="monospace">EPSG:{{g.Srid}}</text>
               </g>
             </svg>
             """;
@@ -222,13 +328,8 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
 
     private static double NiceGridStep(double rough)
     {
-        if (rough <= 5) return 5;
-        if (rough <= 10) return 10;
-        if (rough <= 25) return 25;
-        if (rough <= 50) return 50;
-        if (rough <= 100) return 100;
-        if (rough <= 250) return 250;
-        return 500;
+        var magnitude = Math.Pow(10, Math.Floor(Math.Log10(Math.Max(1, rough))));
+        return new[] { 1d, 2d, 2.5d, 5d, 10d }.Select(step => magnitude * step).First(step => step >= rough);
     }
 
     private static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);

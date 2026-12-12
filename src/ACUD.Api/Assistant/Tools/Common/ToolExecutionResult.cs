@@ -27,7 +27,10 @@ public sealed record AssistantDocumentItem(
     bool CanOpen,
     string? PreviewUrl,
     string? DownloadUrl,
-    string? InspectUrl);
+    string? InspectUrl)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public string? ContentDigest { get; init; }
+}
 
 public sealed record AssistantTableColumn(string Key, string LabelEn, string LabelAr, bool Numeric = false);
 

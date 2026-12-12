@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ACUD.Api.Assistant.Tools.Common;
 using ACUD.Api.Controllers;
 using ACUD.Data;
@@ -26,18 +27,46 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         var fileType = GetString(args, "file_type")?.Trim().ToLowerInvariant();
         var includeUnapproved = GetBool(args, "include_unapproved") ?? true;
 
-        // Pronoun resolution: use context ActiveParcelLabel if user omitted parcel_id
-        if (string.IsNullOrWhiteSpace(parcelId) && !string.IsNullOrWhiteSpace(context.ActiveParcelLabel)
-            && (rawQuery.Contains("ملف", StringComparison.OrdinalIgnoreCase)
-                || rawQuery.Contains("file", StringComparison.OrdinalIgnoreCase)
-                || rawQuery.Contains("doc", StringComparison.OrdinalIgnoreCase)
-                || rawQuery.Length <= 4))
-        {
+        var question = context.RawQuestion ?? rawQuery;
+        var normalized = Orchestration.FastPathDetector.NormalizeDigits(question);
+        var contentSearch = GetBool(args, "read_content") == true || DocumentEvidence.IsContentQuestion(question);
+        var shortCode = Regex.Match(normalized, @"(?:قطعة|القطعة|parcel)\s*(?:(?:اللي\s+فيها\s+)?(?:رقم|no\.?|number|#)\s*)?(\d{1,5})(?![\d-])", RegexOptions.IgnoreCase);
+        if (shortCode.Success) parcelId = shortCode.Groups[1].Value;
+        var followup = DocumentEvidence.IsReferenceToPrevious(question) ||
+            (DocumentEvidence.IsDocumentFollowup(question) && !Regex.IsMatch(question, @"فايلين|ملفين|\btwo\b|\bnew\b|جديد", RegexOptions.IgnoreCase));
+        var previousDocuments = followup && !shortCode.Success && !DocumentEvidence.NamesAFile(question)
+            && (string.IsNullOrWhiteSpace(parcelId) || DocumentEvidence.IsReferenceToPrevious(question)) ? context.LastDocumentIds : [];
+        if (previousDocuments.Length == 0 && followup && !DocumentEvidence.NamesAFile(question) && string.IsNullOrWhiteSpace(parcelId))
             parcelId = context.ActiveParcelLabel;
-        }
 
-        var searchToken = string.IsNullOrWhiteSpace(parcelId) ? rawQuery : parcelId;
-        var normSearch = string.IsNullOrWhiteSpace(searchToken) ? null : searchToken;
+        Guid? featureFilter = null;
+        if (!string.IsNullOrWhiteSpace(parcelId))
+        {
+            var query = parcelId.Trim();
+            var suffixOnly = Regex.IsMatch(query, @"^\d{1,5}$");
+            var candidates = await db.Database.SqlQuery<ParcelCandidate>($"""
+                SELECT p.feature_id AS "Id", p.label AS "Label" FROM catalog.feature_read p
+                JOIN gis.feature_registry f USING(feature_id)
+                WHERE p.layer_id='cp_parcel' AND NOT f.archived AND docs.feature_has_grant(p.feature_id,{actor},'View')
+                  AND (p.feature_id::text={query} OR catalog.normalize_ar(p.label)=catalog.normalize_ar({query})
+                     OR ({suffixOnly} AND p.label ~ '-[0-9]+$'
+                         AND ltrim(substring(p.label from '[0-9]+$'),'0')=ltrim({query},'0')))
+                ORDER BY p.label LIMIT 12
+                """).ToArrayAsync(token);
+            if (candidates.Length != 1)
+            {
+                var labels = string.Join("، ", candidates.Select(candidate => candidate.Label));
+                return new ToolExecutionResult {
+                    Status = candidates.Length == 0 ? "NotRegistered" : "NoEvidence", ToolName = Name, Mode = "document_content", SummaryFacts = new { Candidates = candidates.Length },
+                    AnswerAr = candidates.Length == 0 ? "لم أجد قطعة مطابقة ضمن صلاحياتك." : $"الرقم يطابق أكثر من قطعة: {labels}. اكتب الكود الكامل.",
+                    AnswerEn = candidates.Length == 0 ? "No exact matching parcel is available to you." : $"More than one parcel matches: {labels}. Give the full parcel code."
+                };
+            }
+
+            featureFilter = candidates[0].Id;
+            parcelId = candidates[0].Label;
+        }
+        var normSearch = contentSearch || featureFilter.HasValue || previousDocuments.Length > 0 || rawQuery.Length == 0 ? null : rawQuery;
 
         var rows = await db.Database.SqlQuery<UnifiedDocRow>($"""
             WITH all_docs AS (
@@ -50,9 +79,9 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                     coalesce(nullif(btrim(p.label), ''), v.feature_id::text) AS parcel_label,
                     v.title,
                     v.original_filename,
-                    lower(coalesce(nullif(d.file_extension, ''), substring(v.original_filename FROM '\.[^.]+$'), '')) AS file_extension,
+                    lower(coalesce(substring(v.original_filename FROM '\.[^.]+$'), nullif(d.file_extension, ''), '')) AS file_extension,
                     v.content_type,
-                    v.size_bytes::bigint AS size_bytes,
+                    v.size_bytes::bigint AS size_bytes, v.sha256_hex AS content_digest,
                     v.uploaded_at,
                     EXISTS (SELECT 1 FROM operations.accepted_sources a WHERE a.document_id = v.document_id AND a.version_no = v.version_no)
                         OR NOT EXISTS (SELECT 1 FROM operations.ticket_sources ts WHERE ts.document_id = v.document_id AND ts.version_no = v.version_no) AS approved,
@@ -66,6 +95,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 JOIN gis.feature_registry fr USING (feature_id)
                 WHERE NOT fr.archived
                   AND docs.feature_has_grant(v.feature_id, {actor}, 'View')
+                  AND docs.can_open_feature_version(v.feature_id, v.document_id, v.version_no, {actor})
 
                 UNION ALL
 
@@ -78,9 +108,9 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                     coalesce(p.label, 'Master Plan') AS parcel_label,
                     d.title,
                     dv.original_filename,
-                    lower(coalesce(nullif(d.file_extension, ''), substring(dv.original_filename FROM '\.[^.]+$'), '')) AS file_extension,
+                    lower(coalesce(substring(dv.original_filename FROM '\.[^.]+$'), nullif(d.file_extension, ''), '')) AS file_extension,
                     dv.content_type,
-                    dv.size_bytes::bigint AS size_bytes,
+                    dv.size_bytes::bigint AS size_bytes, encode(dv.sha256,'hex') AS content_digest,
                     dv.uploaded_at,
                     EXISTS (SELECT 1 FROM operations.accepted_sources a WHERE a.document_id = d.document_id AND a.version_no = dv.version_no) AS approved,
                     operations.can_open(ts.ticket_id, {actor}) OR (
@@ -95,10 +125,10 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 JOIN docs.documents d USING (document_id)
                 JOIN docs.document_versions dv USING (document_id, version_no)
                 LEFT JOIN LATERAL (
-                    SELECT tf2.feature_id FROM operations.ticket_features tf2 WHERE tf2.ticket_id = ts.ticket_id LIMIT 1
+                    SELECT tf2.feature_id FROM operations.ticket_features tf2 WHERE tf2.ticket_id = ts.ticket_id AND ({featureFilter}::uuid IS NULL OR tf2.feature_id={featureFilter}) ORDER BY tf2.feature_id LIMIT 1
                 ) tf ON true
                 LEFT JOIN catalog.feature_read p ON p.feature_id = tf.feature_id
-                WHERE t.source_type = 'planning'
+                WHERE t.source_type = 'planning' AND operations.version_available(d.document_id,dv.version_no)
                   AND operations.covers(ts.ticket_id, {actor}, 'View')
 
                 UNION ALL
@@ -114,7 +144,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                     j.original_filename,
                     lower(coalesce(substring(j.original_filename FROM '\.[^.]+$'), '.zip')) AS file_extension,
                     'application/zip'::text AS content_type,
-                    octet_length(j.source_content)::bigint AS size_bytes,
+                    octet_length(j.source_content)::bigint AS size_bytes, NULL::text AS content_digest,
                     j.created_at AS uploaded_at,
                     (j.status = 'published') AS approved,
                     true AS can_open,
@@ -140,7 +170,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                     si.filename AS original_filename,
                     lower(coalesce(substring(si.filename FROM '\.[^.]+$'), '.xlsx')) AS file_extension,
                     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'::text AS content_type,
-                    (si.row_count * 256)::bigint AS size_bytes,
+                    (si.row_count * 256)::bigint AS size_bytes, NULL::text AS content_digest,
                     si.created_at AS uploaded_at,
                     true AS approved,
                     true AS can_open,
@@ -163,7 +193,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 original_filename AS "OriginalFilename",
                 file_extension AS "FileExtension",
                 content_type AS "ContentType",
-                size_bytes AS "SizeBytes",
+                size_bytes AS "SizeBytes", content_digest AS "ContentDigest",
                 uploaded_at AS "UploadedAt",
                 approved AS "Approved",
                 can_open AS "CanOpen",
@@ -172,6 +202,8 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 CASE WHEN can_open THEN inspect_url ELSE NULL END AS "InspectUrl"
             FROM all_docs
             WHERE ({includeUnapproved} OR approved)
+              AND ({featureFilter}::uuid IS NULL OR feature_id={featureFilter})
+              AND (cardinality({previousDocuments})=0 OR document_id=ANY({previousDocuments}))
               AND ({normSearch}::text IS NULL OR (
                   catalog.normalize_ar(title) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
                   OR catalog.normalize_ar(original_filename) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
@@ -189,43 +221,118 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                   END
               ))
             ORDER BY approved DESC, uploaded_at DESC
-            LIMIT 40
+            LIMIT CASE WHEN {contentSearch} THEN 251 ELSE 40 END
             """).ToListAsync(token);
 
         var items = rows.Select(r => new AssistantDocumentItem(
             r.SourceType, r.DocumentId, r.VersionNo, r.FeatureId, r.ParcelLabel,
             r.Title, r.OriginalFilename, r.FileExtension, r.ContentType, r.SizeBytes,
-            r.UploadedAt, r.Approved, r.CanOpen, r.PreviewUrl, r.DownloadUrl, r.InspectUrl)).ToArray();
+            r.UploadedAt, r.Approved, r.CanOpen, r.PreviewUrl, r.DownloadUrl, r.InspectUrl) { ContentDigest = r.ContentDigest }).ToArray();
 
-        if (context.RawQuestion is { } question && DocumentEvidence.IsContentQuestion(question))
+        if (contentSearch)
         {
-            var matches = new List<(AssistantDocumentItem File, DocumentEvidence.Passage Passage)>();
-            foreach (var file in items.Where(i => i.SourceType == "feature_document" && i.CanOpen && i.FeatureId.HasValue && i.SizeBytes <= 5 * 1024 * 1024)
-                .DistinctBy(i => (i.DocumentId, i.VersionNo)).Take(8))
+            var readable = new List<(AssistantDocumentItem File, DocumentEvidence.Passage[] Text, int Score)>();
+            var incomplete = items.Length > 250;
+            foreach (var file in items.Where(item => item.CanOpen && item.SourceType is "feature_document" or "planning_cad_source")
+                .DistinctBy(item => (item.DocumentId, item.VersionNo)).Take(250))
             {
                 try
                 {
-                    foreach (var passage in await evidence.FindAsync(actor, file.FeatureId!.Value, file.DocumentId, file.VersionNo, question, token))
-                        matches.Add((file, passage));
+                    var passages = await evidence.ReadAsync(actor, file, token);
+                    if (passages.Length > 0) readable.Add((file, passages, DocumentEvidence.MatchScore(file, passages, question)));
+                    else incomplete = true;
                 }
                 catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or JsonException or IOException or InvalidDataException or OperationCanceledException)
                 {
-                    // A corrupt or unavailable file must not suppress evidence from other documents.
+                    incomplete = true;
                 }
             }
-            var cited = matches.Take(5).ToArray();
-            var paragraphs = string.Join("\n\n", cited.Select(m => $"**{m.File.Title} · {m.Passage.Location}**\n{m.Passage.Text}"));
-            var citedFiles = cited.Select(m => m.File).DistinctBy(f => (f.DocumentId, f.VersionNo)).ToArray();
-            var shownFiles = citedFiles.Length > 0 ? citedFiles : items.Where(i => i.CanOpen).ToArray();
+
+            var sorted = readable.Where(item => item.Score > 0 || featureFilter.HasValue || previousDocuments.Length > 0)
+                .OrderByDescending(item => item.Score).ThenByDescending(item => item.File.VersionNo).ToArray();
+            var ar = new List<string>();
+            var en = new List<string>();
+            var cited = new List<AssistantDocumentItem>();
+            void Add(AssistantDocumentItem file, string arabic, string english)
+            {
+                ar.Add(arabic); en.Add(english); cited.Add(file);
+            }
+
+            if (DocumentEvidence.WantsPhone(question) || DocumentEvidence.WantsName(question))
+            {
+                var candidates = sorted
+                    .Where(item => !DocumentEvidence.Cv().IsMatch(question) || DocumentEvidence.Cv().IsMatch(item.File.OriginalFilename + " " + string.Join(' ', item.Text.Select(line => line.Text))))
+                    .Where(item => !Regex.IsMatch(question, @"GIS\s+Engineer", RegexOptions.IgnoreCase)
+                        || item.Text.Any(line => Regex.IsMatch(line.Text, @"GIS\s+Engineer", RegexOptions.IgnoreCase)))
+                    .Where(item => !DocumentEvidence.WantsPhone(question) || DocumentEvidence.RequestedPhone(item.Text) is not null)
+                    .Where(item => !DocumentEvidence.WantsName(question) || DocumentEvidence.RequestedName(item.Text) is not null)
+                    .DistinctBy(item => item.File.DocumentId).Take(4).ToArray();
+                var named = candidates.Where(entry => question.Contains(entry.File.OriginalFilename, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (named.Length > 0) candidates = named;
+                if (candidates.Length > 1)
+                {
+                    ar.Add("أكتر من ملف يطابق وصف الشخص. حدّد اسم الملف أو الكود الكامل للقطعة علشان أجيب بيانات الشخص الصحيح.");
+                    en.Add("More than one file matches the person described. Specify the filename or full parcel code to identify the right person.");
+                    cited.AddRange(candidates.Select(entry => entry.File));
+                    candidates = [];
+                }
+                foreach (var entry in candidates)
+                {
+                    if (DocumentEvidence.WantsName(question) && DocumentEvidence.RequestedName(entry.Text) is { } name)
+                    {
+                        var value = name.Text.Split(':', '：').Last().Trim();
+                        Add(entry.File, $"**الاسم:** {value} ({entry.File.OriginalFilename} · {name.Location})",
+                            $"**Name:** {value} ({entry.File.OriginalFilename} · {name.Location})");
+                    }
+                    if (DocumentEvidence.WantsPhone(question) && DocumentEvidence.RequestedPhone(entry.Text) is { } phone)
+                    {
+                        var value = DocumentEvidence.PhoneValue(phone);
+                        Add(entry.File, $"**رقم الهاتف:** \u2066{value}\u2069 ({entry.File.OriginalFilename} · {phone.Location})",
+                            $"**Phone:** {value} ({entry.File.OriginalFilename} · {phone.Location})");
+                    }
+                }
+            }
+
+            if (DocumentEvidence.WantsFrequency(question))
+            {
+                var frequencyFiles = sorted.Where(item => !cited.Any(file => file.DocumentId == item.File.DocumentId)
+                    || !Regex.IsMatch(question, @"(?:التاني|الثاني|الآخر|other|second)", RegexOptions.IgnoreCase))
+                    .DistinctBy(item => item.File.DocumentId).Take(1);
+                foreach (var entry in frequencyFiles)
+                {
+                    var frequency = DocumentEvidence.WordFrequency(entry.Text);
+                    if (frequency is [var top, ..])
+                        Add(entry.File, $"**أكثر كلمة تكرارًا في النص المقروء من {entry.File.OriginalFilename}:** «{top.Word}» — **{top.Count}** مرة.",
+                            $"**Most frequent word in the readable text of {entry.File.OriginalFilename}:** “{top.Word}” — **{top.Count}** times.");
+                }
+            }
+
+            if (!DocumentEvidence.WantsPhone(question) && !DocumentEvidence.WantsName(question) && !DocumentEvidence.WantsFrequency(question))
+            {
+                foreach (var entry in sorted.Take(5))
+                    foreach (var passage in DocumentEvidence.Rank(entry.Text, question).Take(1))
+                        Add(entry.File, $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}",
+                            $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}");
+            }
+
+            var shown = cited.DistinctBy(file => (file.DocumentId, file.VersionNo)).ToArray();
+            if (ar.Count == 0)
+            {
+                ar.Add("لم أجد المعلومة المطلوبة بشكل يمكن تأكيده من النص المقروء للملفات المتاحة لك.");
+                en.Add("I couldn't verify the requested information in the readable text of the files available to you.");
+            }
+            if (incomplete)
+            {
+                ar.Add("بعض الملفات لها محتوى غير قابل للقراءة أو تتجاوز حدود المعالجة.");
+                en.Add("Some files have unreadable content or exceed the processing limits.");
+            }
             return new ToolExecutionResult
             {
-                Status = "Answered", ToolName = Name, Mode = "document_content",
-                AnswerAr = cited.Length > 0 ? $"**النص من الملف نفسه**\n\n{paragraphs}" : "لم أجد نصًا مطابقًا في الملفات المقروءة المتاحة لك. تقدر تفتح أو تحمّل النسخة الأصلية من روابط الملفات أدناه. الصور وملفات PDF الممسوحة ضوئيًا من غير طبقة نصية تحتاج قراءة ضوئية.",
-                AnswerEn = cited.Length > 0 ? $"**Evidence from the source document**\n\n{paragraphs}" : "No matching readable text was found in the files available to you. Use the links to open or download the originals. Images and scanned PDFs without a text layer require OCR.",
-                SummaryFacts = cited.Select(m => new { m.File.Title, m.Passage.Location, m.Passage.Text }).ToArray(),
-                Documents = shownFiles,
-                HighlightFeatureIds = shownFiles.Where(i => i.FeatureId.HasValue).Select(i => i.FeatureId!.Value).Distinct().ToArray(),
-                ContextParcelLabel = parcelId ?? context.ActiveParcelLabel
+                Status = cited.Count > 0 ? "Answered" : "NoEvidence", ToolName = Name, Mode = "document_content",
+                AnswerAr = string.Join("\n\n", ar), AnswerEn = string.Join("\n\n", en),
+                SummaryFacts = new { files = shown.Length }, Documents = shown,
+                HighlightFeatureIds = shown.Where(file => file.FeatureId.HasValue).Select(file => file.FeatureId!.Value).Distinct().ToArray(),
+                ContextParcelLabel = parcelId
             };
         }
 
@@ -276,6 +383,8 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
     private static bool? GetBool(JsonElement el, string key) =>
         el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out var p) && p.ValueKind is JsonValueKind.True or JsonValueKind.False ? p.GetBoolean() : null;
 
+    private sealed record ParcelCandidate(Guid Id, string Label);
+
     private sealed record UnifiedDocRow(
         string SourceType,
         Guid DocumentId,
@@ -287,6 +396,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         string FileExtension,
         string ContentType,
         long SizeBytes,
+        string? ContentDigest,
         DateTimeOffset UploadedAt,
         bool Approved,
         bool CanOpen,
