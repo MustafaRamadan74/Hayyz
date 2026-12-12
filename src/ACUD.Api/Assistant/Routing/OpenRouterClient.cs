@@ -96,7 +96,7 @@ public sealed class OpenRouterClient
         _httpFactory = httpFactory;
         _logger = logger;
 
-        var routerTimeout = TimeSpan.FromSeconds(Math.Clamp(_config.GetValue("ACUD:Assistant:RouterTimeoutSeconds", 15), 5, 30));
+        var routerTimeout = TimeSpan.FromSeconds(Math.Clamp(_config.GetValue("ACUD:Assistant:RouterTimeoutSeconds", 27), 5, 30));
         var narratorTimeout = TimeSpan.FromSeconds(Math.Clamp(_config.GetValue("ACUD:Assistant:NarratorTimeoutSeconds", 20), 5, 40));
 
         var sharedCircuitBreaker = new CircuitBreakerStrategyOptions<HttpResponseMessage>
