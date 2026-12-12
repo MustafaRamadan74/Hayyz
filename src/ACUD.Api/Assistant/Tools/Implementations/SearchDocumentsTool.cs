@@ -247,6 +247,8 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
 
         if (contentSearch)
         {
+            var namedFiles = items.Where(item => question.Contains(item.OriginalFilename, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (namedFiles.Length > 0) items = namedFiles;
             var readable = new List<(AssistantDocumentItem File, DocumentEvidence.Passage[] Text, int Score)>();
             var incomplete = items.Length > 250;
             foreach (var file in items.Where(item => item.CanOpen && item.SourceType is "feature_document" or "planning_cad_source" or "message_attachment")

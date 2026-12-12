@@ -27,11 +27,11 @@ public sealed class OpenRouterSyntheticTests
         Assert.True(client.IsConfigured, "OPENROUTER_API_KEY is required for the explicitly enabled live test.");
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(50));
-        var route = await client.RouteAsync("هات بيانات القطعة التجريبية QA-17", null,
+        var route = await client.RouteAsync("Can you determine whether parcel code QA-GMN-999 is registered in the inventory?", null,
             new ToolExecutionContext { ActorId = Guid.Empty }, [], null, deadline.Token);
         Assert.True(route.Succeeded, $"The router returned {route.Status}.");
         Assert.Equal("search_parcels", route.ToolName);
-        Assert.Contains("QA-17", route.Arguments.GetProperty("query").GetString()!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("QA-GMN-999", route.Arguments.GetProperty("query").GetString()!, StringComparison.OrdinalIgnoreCase);
 
         var evidence = new ToolExecutionResult
         {

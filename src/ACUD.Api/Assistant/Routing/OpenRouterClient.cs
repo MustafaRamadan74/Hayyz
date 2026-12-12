@@ -187,7 +187,7 @@ public sealed class OpenRouterClient
 
         messages.Add(new { role = "user", content = userContent });
 
-        var maxTokens = Math.Clamp(_config.GetValue("ACUD:Assistant:MaxTokensRouter", 450), 100, 1000);
+        var maxTokens = Math.Clamp(_config.GetValue("ACUD:Assistant:MaxTokensRouter", 1600), 100, 2500);
         var model = Model;
         var apiUrl = _config["ACUD:Assistant:ApiUrl"] ?? DefaultApiUrl;
 
@@ -199,6 +199,7 @@ public sealed class OpenRouterClient
             tool_choice = "required",
             temperature = 0.0,
             top_p = 1.0,
+            reasoning = model.Contains("hydrogen", StringComparison.OrdinalIgnoreCase) ? new { effort = "low", exclude = true } : null,
             max_tokens = maxTokens
         });
 

@@ -15,7 +15,12 @@ def _rows(values):
     output = io.StringIO()
     writer = csv.writer(output, delimiter="\t", lineterminator="\n")
     for row in values:
-        writer.writerow(row)
+        values_in_row = list(row)
+        while values_in_row and values_in_row[-1] in (None, ""):
+            values_in_row.pop()
+        if not values_in_row:
+            continue
+        writer.writerow(values_in_row)
         if output.tell() > MAX_TEXT_CHARS:
             raise ValueError("The document text exceeds the indexing limit.")
     return output.getvalue()
@@ -51,6 +56,7 @@ def _pages(extension, payload):
         workbook = load_workbook(source, read_only=True, data_only=False, keep_links=False)
         try:
             for sheet in workbook:
+                sheet.reset_dimensions()
                 yield sheet.title, _rows(sheet.values)
         finally:
             workbook.close()
