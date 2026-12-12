@@ -49,6 +49,18 @@ public sealed class OpenRouterStreamTests
         Assert.Equal(expected, ToolDefinitionRegistry.AcceptsArguments("compare_entities", arguments.RootElement));
     }
 
+    [Theory]
+    [InlineData("search_documents", "{\"query\":\"allocation.pdf\",\"parcel_id\":\"NAC-A-01\",\"file_type\":\"pdf\",\"include_unapproved\":false,\"read_content\":true}", true)]
+    [InlineData("generate_parcel_layout", "{\"parcel_id\":\"district:CBD\",\"format\":\"pdf\",\"template_name\":null,\"by_area\":true}", true)]
+    [InlineData("clarify_request", "{\"reason\":\"unsupported_scope\"}", true)]
+    [InlineData("clarify_request", "{\"reason\":\"execute_sql\"}", false)]
+    [InlineData("generate_parcel_layout", "{\"parcel_id\":\"portfolio:all\",\"format\":\"pdf\",\"template_name\":null,\"by_area\":\"true\"}", false)]
+    public void VerifiesCurrentScopeAndIntentParameters(string tool, string json, bool expected)
+    {
+        using var arguments = JsonDocument.Parse(json);
+        Assert.Equal(expected, ToolDefinitionRegistry.AcceptsArguments(tool, arguments.RootElement));
+    }
+
     private sealed class StaticStreamTransport(string body) : HttpMessageHandler, IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);

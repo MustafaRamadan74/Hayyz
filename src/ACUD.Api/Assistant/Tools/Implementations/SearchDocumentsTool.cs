@@ -334,7 +334,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                     foreach (var passage in DocumentEvidence.Rank(entry.Text, question).Take(analysis ? 2 : 1))
                     {
                         if (entry.File.SourceType != "message_attachment")
-                            excerpts.Add(new { file = entry.File.OriginalFilename, parcel = entry.File.ParcelLabel, passage.Location, passage.Text });
+                            excerpts.Add(new { id = $"E{excerpts.Count + 1}", file = entry.File.OriginalFilename, parcel = entry.File.ParcelLabel, passage.Location, passage.Text });
                         Add(entry.File, $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}",
                             $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}");
                     }

@@ -5,7 +5,7 @@ namespace ACUD.Api.Assistant.Routing;
 public sealed record StrictToolSchema(string Name, string Description, JsonElement Parameters);
 
 /// <summary>
-/// Central registry of the 10 strictly typed deterministic tools exposed to OpenRouter (strict: true).
+/// Strictly typed tools exposed to OpenRouter.
 /// Note: Under OpenAI/OpenRouter strict JSON Schema rules, every property must appear in "required"
 /// and optional properties use nullable union types with "additionalProperties": false.
 /// </summary>
@@ -30,9 +30,10 @@ public static class ToolDefinitionRegistry
                 "min_area_feddan": { "type": ["number", "null"] },
                 "max_area_feddan": { "type": ["number", "null"] },
                 "license_status": { "type": ["string", "null"] },
-                "is_all_parcels": { "type": ["boolean", "null"] }
+                "is_all_parcels": { "type": ["boolean", "null"] },
+                "district_summary": { "type": ["boolean", "null"] }
               },
-              "required": ["query","district","developer","landuse","min_area_m2","max_area_m2","min_area_feddan","max_area_feddan","license_status","is_all_parcels"]
+              "required": ["query","district","developer","landuse","min_area_m2","max_area_m2","min_area_feddan","max_area_feddan","license_status","is_all_parcels","district_summary"]
             }
             """),
         Define(
@@ -46,9 +47,10 @@ public static class ToolDefinitionRegistry
                 "query": { "type": "string" },
                 "parcel_id": { "type": ["string", "null"] },
                 "file_type": { "type": ["string", "null"] },
-                "include_unapproved": { "type": ["boolean", "null"] }
+                "include_unapproved": { "type": ["boolean", "null"] },
+                "read_content": { "type": ["boolean", "null"] }
               },
-              "required": ["query","parcel_id","file_type","include_unapproved"]
+              "required": ["query","parcel_id","file_type","include_unapproved","read_content"]
             }
             """),
         Define(
@@ -77,9 +79,10 @@ public static class ToolDefinitionRegistry
               "properties": {
                 "parcel_id": { "type": "string" },
                 "template_name": { "type": ["string", "null"] },
-                "format": { "type": ["string", "null"], "enum": ["svg", "pdf", null] }
+                "format": { "type": ["string", "null"], "enum": ["svg", "pdf", null] },
+                "by_area": { "type": ["boolean", "null"] }
               },
-              "required": ["parcel_id","template_name","format"]
+              "required": ["parcel_id","template_name","format","by_area"]
             }
             """),
         Define(
@@ -171,6 +174,16 @@ public static class ToolDefinitionRegistry
                 "language": { "type": ["string", "null"], "enum": ["ar", "en", null] }
               },
               "required": ["level","target_id","language"]
+            }
+            """),
+        Define("clarify_request", "Ask for missing scope or explain that the request is outside ACUD.", """
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "reason": { "type": "string", "enum": ["missing_target", "ambiguous_target", "unsupported_scope"] }
+              },
+              "required": ["reason"]
             }
             """)
     ];

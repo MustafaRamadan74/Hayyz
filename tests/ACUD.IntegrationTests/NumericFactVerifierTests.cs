@@ -18,7 +18,9 @@ public sealed class NumericFactVerifierTests
         {
             totalMatches = 14,
             totalAreaSqM = 42008.335,
-            licensedPercent = 64.3
+            licensedPercent = 64.3,
+            crs = "EPSG:22992",
+            asOf = "2026-12-10"
         },
         Kpis =
         [
@@ -50,6 +52,25 @@ public sealed class NumericFactVerifierTests
         Assert.Contains("29", check.Violations);
         Assert.Contains("99,500", check.Violations);
         Assert.Contains("88.5", check.Violations);
+    }
+
+    [Theory]
+    [InlineData("NAC-L-259")]
+    [InlineData("EPSG:32636")]
+    [InlineData("2026-12-13")]
+    [InlineData("R8")]
+    public void RejectsCodesAndDatesMissingFromEvidence(string claim) => Assert.False(_verifier.VerifyText(claim, SampleResult()).Passed);
+
+    [Theory]
+    [InlineData("راجعت الشرط [E1].", true)]
+    [InlineData("راجعت الشرط [E1] [E7].", false)]
+    [InlineData("راجعت الشرط.", false)]
+    [InlineData("المدة 8 أيام [E1].", true)]
+    [InlineData("المدة 23 يومًا [E1].", false)]
+    public void ValidatesDocumentCitationIdentifiers(string answer, bool valid)
+    {
+        var evidence = new ToolExecutionResult { ToolName = "search_documents", SummaryFacts = new { excerpts = new[] { new { id = "E1", Text = "8 days" }, new { id = "E2", Text = "23 days" } } } };
+        Assert.Equal(valid, NumericFactVerifier.UsesRecordedCitations(answer, evidence));
     }
 
     [Fact]

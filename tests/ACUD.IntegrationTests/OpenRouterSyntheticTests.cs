@@ -63,6 +63,7 @@ public sealed class OpenRouterSyntheticTests
         Assert.Equal([8d, 23d], checkedAnswer.ExtractedTextNumbers.Distinct().Order().ToArray());
         Assert.Matches(@"المراجعة.{0,28}(?:8|٨)", answer);
         Assert.Matches(@"التسليم.{0,28}(?:23|٢٣)", answer);
+        Assert.True(NumericFactVerifier.UsesRecordedCitations(answer, result));
     }
 
     [SyntheticOpenRouterFact]
@@ -73,6 +74,7 @@ public sealed class OpenRouterSyntheticTests
             "What is the licence identifier in qa-handover.pdf? If the evidence lacks it, explicitly say it is not stated.", "en");
         Assert.Matches(@"(?i)(not (?:stated|specified|provided|included|mentioned|recorded)|does not (?:state|specify|provide|include|mention)|no licen[cs]e)", answer);
         Assert.Empty(new NumericFactVerifier().VerifyText(answer, result).ExtractedTextNumbers);
+        Assert.True(NumericFactVerifier.UsesRecordedCitations(answer, result));
     }
 
     private static ToolExecutionResult DocumentFixture() => new()
@@ -82,7 +84,7 @@ public sealed class OpenRouterSyntheticTests
         {
             excerpts = new[]
             {
-                new { file = "qa-handover.pdf", Location = "Page one", Text = "Review period: 8 days. Handover period: 23 days." }
+                new { id = "E1", file = "qa-handover.pdf", Location = "Page one", Text = "Review period: 8 days. Handover period: 23 days." }
             }
         },
         AnswerAr = "ملف qa-handover.pdf يذكر مدة مراجعة 8 أيام ومدة تسليم 23 يومًا.",

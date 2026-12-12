@@ -23,11 +23,16 @@ public sealed partial class NumericFactVerifier
 
         var allowed = BuildAllowedNumericSet(toolResult);
         var normalized = NormalizeNumerals(narrativeText);
-
-        // Ignore dates like 2026-12-10 or codes like NAC-A-01 or EPSG:22992 before scanning standalone quantities
-        var sanitized = IgnorableTokens().Replace(normalized, " ");
-
-        var violations = new List<string>();
+        var evidence = JsonSerializer.SerializeToElement(new
+        {
+            toolResult.SummaryFacts, toolResult.Facts, toolResult.Sources, toolResult.Kpis, toolResult.Breakdown,
+            toolResult.Comparison, toolResult.History, toolResult.QualityAudit, toolResult.AnswerAr, toolResult.AnswerEn
+        });
+        var recorded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CollectIdentifiers(evidence, recorded);
+        var violations = ReferenceTokens().Matches(normalized).Select(match => match.Value)
+            .Where(value => !recorded.Contains(value)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var sanitized = CitationTokens().Replace(IgnorableTokens().Replace(normalized, " "), " ");
         var extracted = new List<double>();
 
         foreach (Match match in NumericTokenPattern().Matches(sanitized))
@@ -45,6 +50,36 @@ public sealed partial class NumericFactVerifier
         }
 
         return new NumericVerificationResult(violations.Count == 0, violations.ToArray(), extracted.ToArray());
+    }
+
+    public static bool UsesRecordedCitations(string answer, ToolExecutionResult result)
+    {
+        var facts = JsonSerializer.SerializeToElement(result.SummaryFacts);
+        if (facts.ValueKind != JsonValueKind.Object || !facts.TryGetProperty("excerpts", out var excerpts) || excerpts.ValueKind != JsonValueKind.Array)
+            return false;
+
+        var sources = excerpts.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out _))
+            .ToDictionary(item => item.GetProperty("id").GetString()!, StringComparer.OrdinalIgnoreCase);
+        var citations = CitationTokens().Matches(answer);
+        if (citations.Count == 0 || citations.Any(citation => !sources.ContainsKey(citation.Groups[1].Value))) return false;
+
+        var citedNumbers = new HashSet<double>();
+        foreach (Match citation in citations)
+            if (sources[citation.Groups[1].Value].TryGetProperty("Text", out var text)) CollectJsonNumbers(text, citedNumbers);
+        var prose = IgnorableTokens().Replace(CitationTokens().Replace(NormalizeNumerals(answer), " "), " ");
+        return NumericTokenPattern().Matches(prose).All(match =>
+            double.TryParse(match.Value.Replace(",", "", StringComparison.Ordinal), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            && citedNumbers.Contains(number));
+    }
+
+    private static void CollectIdentifiers(JsonElement element, HashSet<string> recorded)
+    {
+        if (element.ValueKind == JsonValueKind.String)
+            foreach (Match match in ReferenceTokens().Matches(NormalizeNumerals(element.GetString() ?? ""))) recorded.Add(match.Value);
+        else if (element.ValueKind == JsonValueKind.Array)
+            foreach (var value in element.EnumerateArray()) CollectIdentifiers(value, recorded);
+        else if (element.ValueKind == JsonValueKind.Object)
+            foreach (var value in element.EnumerateObject()) CollectIdentifiers(value.Value, recorded);
     }
 
     public static HashSet<double> BuildAllowedNumericSet(ToolExecutionResult toolResult)
@@ -110,7 +145,7 @@ public sealed partial class NumericFactVerifier
                 break;
             case JsonValueKind.String:
                 var s = NormalizeNumerals(el.GetString() ?? "");
-                var cleaned = IgnorableTokens().Replace(s, " ");
+                var cleaned = CitationTokens().Replace(IgnorableTokens().Replace(s, " "), " ");
                 foreach (Match m in NumericTokenPattern().Matches(cleaned))
                 {
                     if (double.TryParse(m.Value.Replace(",", "", StringComparison.Ordinal), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
@@ -123,7 +158,7 @@ public sealed partial class NumericFactVerifier
                 break;
             case JsonValueKind.Object:
                 foreach (var prop in el.EnumerateObject())
-                    CollectJsonNumbers(prop.Value, acc);
+                    if (!prop.Name.Equals("id", StringComparison.OrdinalIgnoreCase)) CollectJsonNumbers(prop.Value, acc);
                 break;
         }
     }
@@ -194,6 +229,12 @@ public sealed partial class NumericFactVerifier
 
     [GeneratedRegex(@"(?:\b(?:NAC-[A-Z0-9]+-\d{1,3}|R[78]|CBD|MU[\s-]?\d{1,3}|EPSG:\d+|v\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b|\b\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?)?)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex IgnorableTokens();
+
+    [GeneratedRegex(@"\b(?:NAC-[A-Z0-9]+-\d{1,3}|R[78]|CBD|MU[\s-]?\d{1,3}|EPSG:\d+|\d{4}-\d{2}-\d{2})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ReferenceTokens();
+
+    [GeneratedRegex(@"\[(E\d+)\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CitationTokens();
 
     [GeneratedRegex(@"[+-]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?", RegexOptions.CultureInvariant)]
     private static partial Regex NumericTokenPattern();

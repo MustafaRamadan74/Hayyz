@@ -126,9 +126,10 @@ public sealed partial class AssistantOrchestrator(
             cachedTokens += decision.CachedTokens;
             routeStatus = decision.Status;
 
-            if (decision.Succeeded && !string.IsNullOrWhiteSpace(decision.ToolName) && _toolMap.ContainsKey(decision.ToolName))
+            if (decision.Succeeded && decision.ToolName is { } routed &&
+                (_toolMap.ContainsKey(routed) || routed == "clarify_request"))
             {
-                toolName = decision.ToolName!;
+                toolName = routed;
                 toolArgs = decision.Arguments;
                 provider = openRouter.Model;
             }
@@ -155,14 +156,7 @@ public sealed partial class AssistantOrchestrator(
         // Layer 5: Execute Deterministic Tool strictly under actor's effective grants
         var result = _toolMap.TryGetValue(toolName, out var tool)
             ? await tool.ExecuteAsync(request.ActorId, toolArgs, execContext, token)
-            : new ToolExecutionResult
-            {
-                Status = "NoEvidence",
-                ToolName = toolName,
-                SummaryFacts = new { },
-                AnswerEn = "Specify the parcel, district, or entities you want to analyze so I can look up the right records.",
-                AnswerAr = "حدد القطعة أو الحي أو العناصر اللي عايز تحللها عشان أقدر أرجع للسجلات الصحيحة."
-            };
+            : Clarification(toolArgs);
         var fallbackNarrative = isArabic ? result.AnswerAr : result.AnswerEn;
         await ApplyExplicitMapFocusAsync(request, result, token);
 
@@ -192,14 +186,10 @@ public sealed partial class AssistantOrchestrator(
             }
 
             var accumulated = new StringBuilder();
-            var sentenceBuffer = new StringBuilder();
-            bool abortedForHallucination = false;
-            bool streamCompleted = false;
-
-            using var llmCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var streamCompleted = false;
             try
             {
-                await foreach (var chunk in openRouter.StreamNarrateAsync(request.Question, result, lang, llmCts.Token))
+                await foreach (var chunk in openRouter.StreamNarrateAsync(request.Question, result, lang, token))
                 {
                     if (chunk.Completed)
                     {
@@ -209,95 +199,34 @@ public sealed partial class AssistantOrchestrator(
                         cachedTokens += chunk.CachedTokens;
                         break;
                     }
-
-                    if (!string.IsNullOrEmpty(chunk.Delta))
-                    {
-                        sentenceBuffer.Append(chunk.Delta);
-                        var completeSentences = NumericFactVerifier.DrainCompleteSentences(sentenceBuffer, flushAll: false);
-                        foreach (var sent in completeSentences)
-                        {
-                            var outcome = verifier.VerifyText(sent, result);
-                            if (!outcome.Passed)
-                            {
-                                abortedForHallucination = true;
-                                guardIntercepted = true;
-                                verifierPassed = false;
-                                logger.LogWarning("Hallucination Guard intercepted ungrounded number(s) [{Violations}] in streamed sentence; switching to deterministic template.",
-                                    string.Join(", ", outcome.Violations));
-                                await llmCts.CancelAsync();
-                                break;
-                            }
-                            accumulated.Append(sent);
-                            if (!narrateDocuments && emitSse is not null)
-                            {
-                                await emitSse("delta", new { text = sent });
-                            }
-                        }
-                        if (abortedForHallucination) break;
-                    }
+                    accumulated.Append(chunk.Delta);
                 }
-
-                // Flush remaining buffered tail
-                if (streamCompleted && !abortedForHallucination && sentenceBuffer.Length > 0)
-                {
-                    var tailSentences = NumericFactVerifier.DrainCompleteSentences(sentenceBuffer, flushAll: true);
-                    foreach (var tail in tailSentences)
-                    {
-                        var outcome = verifier.VerifyText(tail, result);
-                        if (!outcome.Passed)
-                        {
-                            abortedForHallucination = true;
-                            guardIntercepted = true;
-                            verifierPassed = false;
-                            break;
-                        }
-                        accumulated.Append(tail);
-                        if (!narrateDocuments && emitSse is not null)
-                        {
-                            await emitSse("delta", new { text = tail });
-                        }
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (abortedForHallucination)
-            {
-                // Expected cancellation triggered cleanly by Hallucination Guard
             }
             catch (Exception exception) when (!token.IsCancellationRequested &&
                 exception is IOException or HttpRequestException or OperationCanceledException)
             {
                 logger.LogWarning("OpenRouter narration ended before completion ({ErrorType}).", exception.GetType().Name);
-                streamCompleted = false;
             }
 
-            if (!streamCompleted || abortedForHallucination || accumulated.Length < 10 || !MatchesOutputLanguage(accumulated.ToString(), isArabic))
+            var candidate = accumulated.ToString().Trim();
+            if (streamCompleted && candidate.Length >= 10)
             {
-                finalNarrative = fallbackNarrative;
+                verifierPassed = verifier.VerifyText(candidate, result).Passed
+                    && MatchesOutputLanguage(candidate, isArabic)
+                    && (!narrateDocuments || NumericFactVerifier.UsesRecordedCitations(candidate, result));
+                guardIntercepted = !verifierPassed;
+                if (verifierPassed)
+                {
+                    finalNarrative = candidate;
+                    provider = openRouter.Model;
+                }
+            }
+            if (!streamCompleted || candidate.Length < 10 || guardIntercepted)
                 provider = guardIntercepted ? "acud-db (Verified Guard Fallback)" : "acud-db";
-                if (accumulated.Length > 0 && emitSse is not null)
-                {
-                    await emitSse("reset_narrative", new
-                    {
-                        text = finalNarrative,
-                        reason = guardIntercepted ? "Unverified narration was replaced." : "Incomplete narration was replaced."
-                    });
-                }
-                else if (emitSse is not null)
-                {
-                    await emitSse("delta", new { text = finalNarrative });
-                }
-            }
-            else
-            {
-                finalNarrative = accumulated.ToString().Trim();
-                provider = openRouter.Model;
-                if (narrateDocuments && emitSse is not null) await emitSse("delta", new { text = finalNarrative });
-            }
         }
-        else if (emitSse is not null)
-        {
+
+        if (emitSse is not null)
             await emitSse("delta", new { text = finalNarrative });
-        }
 
         // Persist message exchange & update 3-Tier Context (Tier 1 entity pointers + Tier 3 rolling summary)
         var effectiveResult = new ToolExecutionResult
@@ -571,6 +500,22 @@ public sealed partial class AssistantOrchestrator(
         if (q.Contains("إعمار") || q.Contains("اعمار") || q.Contains("Emaar", StringComparison.OrdinalIgnoreCase)) list.Add("إعمار مصر");
         if (q.Contains("سيتي إيدج") || q.Contains("City Edge", StringComparison.OrdinalIgnoreCase)) list.Add("سيتي إيدج");
         return list.Distinct().ToArray();
+    }
+
+    private static ToolExecutionResult Clarification(JsonElement arguments)
+    {
+        var reason = arguments.ValueKind == JsonValueKind.Object && arguments.TryGetProperty("reason", out var value)
+            ? value.GetString() : null;
+        var (arabic, english) = reason switch
+        {
+            "unsupported_scope" => ("المساعد يقدر يجاوب عن سجلات الأراضي والملفات وعمليات ACUD المتاحة لك.",
+                "I can answer questions about the ACUD parcel records, files and workflows available to you."),
+            "ambiguous_target" => ("اكتب اسم الملف أو كود القطعة الكامل أو اسم الحي المقصود.",
+                "Specify the filename, full parcel code, or district you mean."),
+            _ => ("حدد القطعة أو الحي أو الملف اللي عايز أبحث فيه.", "Specify the parcel, district, or file to search.")
+        };
+        return new ToolExecutionResult { Status = "NoEvidence", ToolName = "clarify_request", SummaryFacts = new { reason },
+            AnswerAr = arabic, AnswerEn = english };
     }
 
     private static FastPathRoute JsonRoute(string name, object args)
