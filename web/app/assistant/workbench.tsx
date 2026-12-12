@@ -89,8 +89,9 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
-  const [switchingSession, setSwitchingSession] = useState(false);
+  const [switchingSession, setSwitchingSession] = useState(true);
   const sessionRevision = useRef(0);
+  const sessionStorageKey = "acud-assistant-session:" + profile.id;
 
   // Composer & SSE Stream
   const [question, setQuestion] = useState("");
@@ -160,12 +161,19 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
     let mounted = true;
     void (async () => {
       const list = await loadSessions();
-      if (mounted && sessionRevision.current === 0 && list.length > 0) {
-        await openSession(list[0].sessionId);
-      }
+      if (!mounted || sessionRevision.current !== 0) return;
+      const savedSessionId = window.sessionStorage.getItem(sessionStorageKey);
+      const active = list.find(session => session.sessionId === savedSessionId)
+        ?? [...list].sort((first, second) => Date.parse(second.updatedAt) - Date.parse(first.updatedAt))[0];
+      if (active) await openSession(active.sessionId);
+      else setSwitchingSession(false);
     })();
     return () => { mounted = false; };
-  }, [loadSessions, openSession]);
+  }, [loadSessions, openSession, sessionStorageKey]);
+
+  useEffect(() => {
+    if (activeSessionId) window.sessionStorage.setItem(sessionStorageKey, activeSessionId);
+  }, [activeSessionId, sessionStorageKey]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -266,6 +274,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
 
   async function askQuestion(text: string, parcelHint?: string, featureId?: string, actionOverride?: string) {
     const trimmed = text.trim();
+    const arabicAnswer = /[\u0620-\u064a\u066e-\u06d3]/u.test(trimmed) || (!/[a-z]/i.test(trimmed) && ar);
     if (!trimmed || streaming || switchingSession) return;
     sessionRevision.current++;
 
@@ -281,6 +290,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
       statusStep: ar ? "جارٍ فهم السؤال وتنفيذ الأدوات..." : "Routing & running deterministic tools...",
       reply: {
         status: "Answered",
+        lang: arabicAnswer ? "ar" : "en",
         answerAr: "",
         answerEn: "",
       },
@@ -369,8 +379,8 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                     ...t,
                     reply: {
                       ...t.reply,
-                      answerAr: ar ? (t.reply.answerAr ?? "") + delta : t.reply.answerAr,
-                      answerEn: !ar ? (t.reply.answerEn ?? "") + delta : t.reply.answerEn,
+                      answerAr: arabicAnswer ? (t.reply.answerAr ?? "") + delta : t.reply.answerAr,
+                      answerEn: !arabicAnswer ? (t.reply.answerEn ?? "") + delta : t.reply.answerEn,
                     },
                   };
                 }),
@@ -385,8 +395,8 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                       ...t,
                       reply: {
                         ...t.reply,
-                        answerAr: ar ? replacement : t.reply.answerAr,
-                        answerEn: !ar ? replacement : t.reply.answerEn,
+                        answerAr: arabicAnswer ? replacement : t.reply.answerAr,
+                        answerEn: !arabicAnswer ? replacement : t.reply.answerEn,
                       },
                     }
                   : t,

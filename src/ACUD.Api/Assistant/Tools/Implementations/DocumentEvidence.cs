@@ -4,13 +4,16 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using ACUD.Api.Controllers;
 using ACUD.Data;
+using ACUD.Api.Assistant.Tools.Common;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.EntityFrameworkCore;
 
 namespace ACUD.Api.Assistant.Tools.Implementations;
 
-public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFactory clients)
+public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFactory clients, ACUDDbContext db)
 {
     private const int MaxFileBytes = 5 * 1024 * 1024;
-    private static readonly HashSet<string> Ignored = ["عايز", "ممكن", "المعلومة", "معلومة", "الحقيقية", "ايه", "ما", "هو", "هي", "اعرف", "جيب", "هات", "اطبع", "فين", "جوه", "جوة", "داخل", "ملف", "المستند", "المستندات", "ملفات", "الملف", "القطعه", "قطعه", "مذكور", "مكتوب", "النص", "نص", "من", "علي", "عن", "اللي", "the", "what", "from", "document", "file", "inside", "parcel", "show", "contained", "does", "according", "quote"];
+    private static readonly HashSet<string> Ignored = ["عايز", "ممكن", "المعلومة", "معلومة", "الحقيقية", "ايه", "ما", "هو", "هي", "اعرف", "جيب", "هات", "اطبع", "فين", "جوه", "جوة", "داخل", "فايل", "فايلين", "الأول", "التاني", "شرح", "ملف", "المستند", "المستندات", "ملفات", "الملف", "القطعه", "قطعه", "مذكور", "مكتوب", "النص", "نص", "من", "علي", "عن", "اللي", "the", "what", "from", "document", "file", "inside", "parcel", "show", "contained", "does", "according", "quote"];
 
     private static readonly Dictionary<string, string> FieldNames = new(StringComparer.Ordinal)
     {
@@ -24,13 +27,36 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
         ["ترخيص"] = "license", ["رخصه"] = "license", ["license"] = "license", ["licence"] = "license"
     };
 
-    public static bool IsContentQuestion(string question) => Reference().IsMatch(question) && (ContentLocation().IsMatch(question) || FileAttribute().IsMatch(question));
+    private static readonly MemoryCache TextIndex = new(new MemoryCacheOptions { SizeLimit = 12_000_000 });
+
+    public static bool IsContentQuestion(string question) =>
+        (Reference().IsMatch(question) && (ContentLocation().IsMatch(question) || FileAttribute().IsMatch(question) || ContentTask().IsMatch(question)))
+        || (Cv().IsMatch(question) && ContentTask().IsMatch(question))
+        || (Reference().IsMatch(question) && Regex.IsMatch(question, @"(?:فايلين|ملفين|two files|two documents).*(?:شبه|شرح|about|similar)", RegexOptions.IgnoreCase));
+
+    public static bool IsDocumentFollowup(string question) => ContentTask().IsMatch(question)
+        || Regex.IsMatch(question, @"(?:منه|منها|جواه|فيه|فيها|داخلها|inside it|in that|its area|its date|its deadline)", RegexOptions.IgnoreCase);
+
+    public static bool NamesAFile(string question) => Regex.IsMatch(question, @"\.(?:pdf|docx|xlsx|txt|csv)\b|(?:فايل|ملف|document|file)\s+(?:جديد|آخر|اخر|new|another)", RegexOptions.IgnoreCase);
+
+    public static bool IsReferenceToPrevious(string question) => Regex.IsMatch(question,
+        @"(?:جواه|جواها|اسمها|رقمه|رقمها|الملف ده|الملف دا|الملف السابق|نفس الملف|منه|منها|that (?:file|document)|its|his|her)", RegexOptions.IgnoreCase);
 
     internal sealed record Passage(string Location, string Text);
 
-    internal async Task<Passage[]> FindAsync(Guid actor, Guid feature, Guid document, int version, string question, CancellationToken token)
+    internal async Task<Passage[]> ReadAsync(Guid actor, AssistantDocumentItem item, CancellationToken token)
     {
-        var file = await store.ReadVersionContentAsync(feature, document, version, actor, token);
+        if (!item.CanOpen || item.SizeBytes > MaxFileBytes) return [];
+        var key = (item.DocumentId, item.VersionNo, item.ContentDigest);
+        if (TextIndex.TryGetValue<Passage[]>(key, out var indexed)) return indexed ?? [];
+
+        var file = item.SourceType switch
+        {
+            "feature_document" when item.FeatureId is Guid feature =>
+                await store.ReadVersionContentAsync(feature, item.DocumentId, item.VersionNo, actor, token),
+            "planning_cad_source" => await ReadPlanningAsync(actor, item.DocumentId, item.VersionNo, token),
+            _ => null
+        };
         if (file is null || file.Content.Length > MaxFileBytes) return [];
 
         var ext = Path.GetExtension(file.OriginalFilename).ToLowerInvariant();
@@ -49,8 +75,70 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
         {
             data = JsonSerializer.SerializeToElement(await FeatureDocumentsController.InspectContentAsync(file.OriginalFilename, file.ContentType, file.Content, token));
         }
-        return Rank(Passages(data), question);
+        var passages = Passages(data).Take(12_000).ToArray();
+        if (passages.Length > 0)
+            TextIndex.Set(key, passages, new MemoryCacheEntryOptions {
+                Size = passages.Sum(passage => 64L + passage.Text.Length * 2L),
+                SlidingExpiration = TimeSpan.FromMinutes(25)
+            });
+        return passages;
     }
+
+    private Task<DocumentContent?> ReadPlanningAsync(Guid actor, Guid document, int version, CancellationToken token) =>
+        db.Database.SqlQuery<DocumentContent>($"""
+            SELECT v.original_filename AS "OriginalFilename", v.content_type AS "ContentType", v.content AS "Content"
+            FROM docs.documents d JOIN docs.document_versions v USING (document_id)
+            LEFT JOIN operations.ticket_sources ts ON ts.document_id=v.document_id AND ts.version_no=v.version_no
+            LEFT JOIN operations.tickets t ON t.ticket_id=ts.ticket_id
+            WHERE d.document_id={document} AND v.version_no={version} AND d.context='planning'
+                AND operations.version_available(v.document_id,v.version_no)
+                AND (v.uploaded_by={actor} OR (t.ticket_id IS NOT NULL AND operations.can_open(t.ticket_id,{actor}))
+                    OR EXISTS (SELECT FROM auth.effective_grants g WHERE g.user_id={actor}
+                        AND g.layer_id=coalesce(t.layer_id,'cp_parcel')
+                        AND g.action IN ('ReadSource','UploadPlanningSource','ProposeEdit','Review')))
+            LIMIT 1
+            """).SingleOrDefaultAsync(token);
+
+    internal static int MatchScore(AssistantDocumentItem file, Passage[] passages, string question)
+    {
+        var text = string.Join("\n", passages.Select(p => p.Text));
+        var title = file.OriginalFilename + " " + file.Title;
+        var score = 4 * Words(title).Distinct().Intersect(Words(question)).Count()
+            + Words(text).Distinct().Intersect(Words(question)).Count();
+        if (question.Contains(file.OriginalFilename, StringComparison.OrdinalIgnoreCase)) score += 100;
+        if (Cv().IsMatch(question) && (Cv().IsMatch(title) || Cv().IsMatch(text) || (Phone().IsMatch(text) && text.Contains("experience", StringComparison.OrdinalIgnoreCase)))) score += 14;
+        return score;
+    }
+
+    internal static bool WantsPhone(string question) => Regex.IsMatch(question, @"(?:تليفون|تلفون|هاتف|موبايل|جوال|رقمه|phone|mobile)", RegexOptions.IgnoreCase);
+    internal static bool WantsName(string question) => Regex.IsMatch(question, @"(?:اسم الشخص|اسم المهندس|اسمه|اسم كامل|اسمه الكامل|full name|person.s name|name and)", RegexOptions.IgnoreCase);
+    internal static bool WantsFrequency(string question) => Regex.IsMatch(question, @"(?:أكثر كلمة|اكتر كلمه|أكتر كلمة|تكرار|تكررت|most frequent|most common|word frequency)", RegexOptions.IgnoreCase);
+
+    internal static Passage? RequestedPhone(Passage[] passages) =>
+        passages.FirstOrDefault(p => Phone().IsMatch(p.Text) && Regex.IsMatch(p.Text, @"phone|mobile|tel|هاتف|تليفون|موبايل", RegexOptions.IgnoreCase))
+        ?? passages.FirstOrDefault(p => Phone().IsMatch(p.Text));
+
+    internal static Passage? RequestedName(Passage[] passages)
+    {
+        var labeled = passages.FirstOrDefault(p => Regex.IsMatch(p.Text, @"^(?:full name|name|الاسم(?: الكامل)?)\s*[:：]", RegexOptions.IgnoreCase));
+        if (labeled is not null) return labeled;
+        var roleIndex = Array.FindIndex(passages, p => Regex.IsMatch(p.Text, @"GIS Engineer|مهندس نظم المعلومات", RegexOptions.IgnoreCase));
+        return roleIndex is > 0 and <= 3 && Regex.IsMatch(passages[roleIndex - 1].Text, @"^\p{L}+(?:[ '\-]+\p{L}+){1,4}$")
+            && !Cv().IsMatch(passages[roleIndex - 1].Text) ? passages[roleIndex - 1] : null;
+    }
+
+    internal static string PhoneValue(Passage passage) => Phone().Match(passage.Text).Value.Trim();
+    internal static (string Word, int Count)[] WordFrequency(Passage[] passages) =>
+        FrequencyToken().Matches(string.Join(" ", passages.Select(p => p.Location.Contains(" · ") && !p.Location.StartsWith("PDF · ", StringComparison.Ordinal)
+            ? string.Join(" ", p.Text.Split(" | ").Select(cell => cell[(cell.IndexOf(':' ) + 1)..])) : p.Text)).Normalize())
+            .Select(match => Diacritics().Replace(match.Value.ToLowerInvariant(), ""))
+            .Where(word => word.Length > 0)
+            .GroupBy(word => word, StringComparer.Ordinal).Select(group => (Word: group.Key, Count: group.Count()))
+            .OrderByDescending(item => item.Count).ThenBy(item => item.Word, StringComparer.Ordinal).Take(5).ToArray();
+
+    [GeneratedRegex(@"(?:\bcv\b|curriculum vitae|r[ée]sum[ée]|سير[ةه]\s+ذاتي[ةه]|GIS\s+Engineer)", RegexOptions.IgnoreCase)] internal static partial Regex Cv();
+    [GeneratedRegex(@"(?:تليفون|تلفون|موبايل|هاتف|جوال|رقمه|الاسم الكامل|اسم الشخص|اسمه|تكررت|تكرار|أكثر كلمة|اكتر كلمه|أكتر كلمة|phone|mobile|full name|most frequent|most common)", RegexOptions.IgnoreCase)] private static partial Regex ContentTask();
+    [GeneratedRegex(@"(?<![\p{L}\d])\+?\d(?:[ ()\-]*\d){8,14}(?![\p{L}\d])")] private static partial Regex Phone();
 
     private static IEnumerable<Passage> Passages(JsonElement data)
     {
@@ -114,10 +202,11 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
         .Where(word => !Ignored.Contains(word))
         .Select(word => FieldNames.GetValueOrDefault(word, word));
 
-    [GeneratedRegex(@"(?:ملف|مستند|مرفق|عقد|رخصة|خطاب|pdf|excel|xlsx|csv|docx|document|file|attachment|contract)", RegexOptions.IgnoreCase)] private static partial Regex Reference();
+    [GeneratedRegex(@"(?:فايل|ملف|مستند|مرفق|عقد|رخصة|خطاب|pdf|excel|xlsx|csv|docx|document|file|attachment|contract)", RegexOptions.IgnoreCase)] private static partial Regex Reference();
     [GeneratedRegex(@"(?:جوه|جوة|داخل|مذكور|مكتوب|اقرا|اقرأ|استشهد|نص\s+(?:الملف|البند|السطر|العقد)|inside|according to|quote|stated|extract)", RegexOptions.IgnoreCase)] private static partial Regex ContentLocation();
-    [GeneratedRegex(@"(?:مساح[هة]|مد[هة]|ميعاد|موعد|تاريخ|قيم[هة]|مبلغ|رقم|اسم|شرط|بند)\b[^؟.]{0,60}\b(?:في|بـ|حسب|من)\s+(?:ال)?(?:ملف|مستند|مرفق|عقد|رخص[هة]|خطاب)|(?:amount|date|deadline|clause|area)\b[^?.]{0,60}\b(?:in|from)\s+(?:the\s+)?(?:file|document|contract)", RegexOptions.IgnoreCase)] private static partial Regex FileAttribute();
+    [GeneratedRegex(@"(?:مساح[هة]|مد[هة]|ميعاد|موعد|تاريخ|قيم[هة]|مبلغ|رقم|اسم|شرط|بند)\b[^؟.]{0,60}\b(?:في|بـ|حسب|من)\s+(?:ال)?(?:فايل|ملف|مستند|مرفق|عقد|رخص[هة]|خطاب)|(?:amount|date|deadline|clause|area)\b[^?.]{0,60}\b(?:in|from)\s+(?:the\s+)?(?:file|document|contract)", RegexOptions.IgnoreCase)] private static partial Regex FileAttribute();
     [GeneratedRegex(@"\b[A-Z]{1,8}(?:-[A-Z0-9]+)+\b", RegexOptions.IgnoreCase)] private static partial Regex ReferenceCode();
+    [GeneratedRegex(@"[\p{L}\p{M}]+")] private static partial Regex FrequencyToken();
     [GeneratedRegex(@"\p{L}{2,}")] private static partial Regex Word();
     [GeneratedRegex(@"[\u064B-\u065F\u0670\u0640]")] private static partial Regex Diacritics();
     [GeneratedRegex(@"(?<=[.؛؟])\s+")] private static partial Regex SentenceBreak();

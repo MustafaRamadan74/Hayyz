@@ -244,13 +244,14 @@ public sealed class LayoutTemplatesController(
         [FromQuery] string orientation = "landscape",
         [FromQuery] string format = "pdf",
         [FromQuery] string lang = "ar",
+        [FromQuery] string basis = "count",
         CancellationToken token = default)
     {
         var actor = SessionAuthentication.UserId(User);
         if (!await CanViewLayoutsAsync(actor, token)) return Forbid();
         if (string.IsNullOrWhiteSpace(parcelId)) return BadRequest();
 
-        var parcelSvg = await mapBuilder.LoadParcelSvgAsync(actor, parcelId, token);
+        var parcelSvg = await mapBuilder.LoadLayoutAsync(actor, parcelId, token);
         if (parcelSvg is null) return NotFound();
 
         var arabic = string.Equals(lang, "ar", StringComparison.OrdinalIgnoreCase);
@@ -261,7 +262,7 @@ public sealed class LayoutTemplatesController(
         var effOrientation = tpl?.Orientation ?? (string.Equals(orientation, "landscape", StringComparison.OrdinalIgnoreCase) ? "landscape" : "portrait");
         var svgMarkup = tpl is not null && tpl.Name != StandardLayoutRenderer.RegisteredName
             ? TemplateOverlayRenderer.RenderCompositeSvg(tpl, parcelSvg, embedInlineBase64: true, null)
-            : StandardLayoutRenderer.BuildSvg(parcelSvg, effOrientation, arabic).SvgMarkup;
+            : StandardLayoutRenderer.BuildSvg(parcelSvg, effOrientation, arabic, basis == "area").SvgMarkup;
 
         if (string.Equals(format, "svg", StringComparison.OrdinalIgnoreCase))
         {
@@ -278,7 +279,6 @@ public sealed class LayoutTemplatesController(
 
         var pdfBytes = await res.Content.ReadAsByteArrayAsync(token);
         Response.Headers.ContentLanguage = arabic ? "ar" : "en";
-        Response.Headers.ContentDisposition = $"attachment; filename=\"acud-layout-{parcelSvg.ParcelNumber}.pdf\"";
         return File(pdfBytes, "application/pdf", $"acud-layout-{parcelSvg.ParcelNumber}.pdf");
     }
 

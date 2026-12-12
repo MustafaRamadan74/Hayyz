@@ -44,7 +44,6 @@ public sealed class FastPathDetectorTests
     [Theory]
     [InlineData("dashboard_metrics", "get_dashboard_metrics")]
     [InlineData("data_quality_audit", "run_data_quality_audit")]
-    [InlineData("optimize_portfolio", "optimize_land_portfolio")]
     [InlineData("all_parcels_table", "query_filtered_table")]
     [InlineData("executive_brief", "generate_executive_brief")]
     public void RoutesUiActionOverridesDirectly(string overrideKey, string expectedTool)
@@ -53,6 +52,12 @@ public sealed class FastPathDetectorTests
         Assert.NotNull(route);
         Assert.Equal(expectedTool, route!.ToolName);
         Assert.Equal("ui_action", route.Reason);
+    }
+
+    [Fact]
+    public void RemovedPortfolioActionDoesNotRoute()
+    {
+        Assert.Null(_detector.TryDetect("trigger", null, null, "optimize_portfolio", DefaultContext("NAC-A-01", "R7")));
     }
 
     [Theory]

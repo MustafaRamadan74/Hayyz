@@ -213,6 +213,7 @@ export type MatchCandidate = {
 };
 
 export type AssistantReplyPayload = {
+  lang?: "ar" | "en";
   sessionId?: string;
   sessionTitle?: string;
   status: "Answered" | "ChooseParcel" | "NoEvidence" | "NotRegistered" | "Stopped" | string;

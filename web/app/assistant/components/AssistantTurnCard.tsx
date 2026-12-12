@@ -58,7 +58,8 @@ export default function AssistantTurnCard({
   const model = providerModel && !reply.provider?.startsWith("acud-db") ? providerModel.split("/").at(-1) : undefined;
   const timeFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const time = (stamp: string) => <time className="ai-message-time" dateTime={stamp}>{timeFormat.format(new Date(stamp))}</time>;
-  const answer = ar ? (reply.answerAr || reply.answerEn || "") : (reply.answerEn || reply.answerAr || "");
+  const answerArabic = reply.lang ? reply.lang === "ar" : ar;
+  const answer = answerArabic ? (reply.answerAr || reply.answerEn || "") : (reply.answerEn || reply.answerAr || "");
 
   async function copyNarrative() {
     if (!answer) return;
@@ -74,7 +75,7 @@ export default function AssistantTurnCard({
     <article className="ai-turn">
       <div className="ai-user-msg">
         {turn.parcelHint && <span className="ai-parcel-pill">{turn.parcelHint}</span>}
-        <p dir={ar ? "rtl" : "auto"}>{turn.question}</p>
+        <p dir={answerArabic ? "rtl" : "auto"}>{turn.question}</p>
         {time(turn.askedAt)}
       </div>
 
@@ -98,7 +99,7 @@ export default function AssistantTurnCard({
           </div>
         )}
 
-        {answer && <div className="ai-answer-body" dir={ar ? "rtl" : "auto"}>{renderFormattedText(answer)}</div>}
+        {answer && <div className="ai-answer-body" dir={answerArabic ? "rtl" : "auto"}>{renderFormattedText(answer)}</div>}
 
         {/* ChooseParcel disambiguation list */}
         {reply.status === "ChooseParcel" && reply.matches && reply.matches.length > 0 && (
@@ -284,7 +285,7 @@ export default function AssistantTurnCard({
                   <div className="ai-doc-info">
                     <Icon name="file" size={16} />
                     <div>
-                      <strong>{doc.title || doc.originalFilename}</strong>
+                      <strong dir="auto">{doc.originalFilename}</strong>
                       <small>
                         {doc.parcelLabel ? `${doc.parcelLabel} · ` : ""}
                         {doc.fileExtension.toUpperCase()} · {(doc.sizeBytes / 1024).toFixed(1)} KB

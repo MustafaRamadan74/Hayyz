@@ -14,7 +14,7 @@ namespace ACUD.Api.Assistant.Tools.Implementations;
 public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder mapBuilder) : IAssistantTool
 {
     public string Name => "generate_parcel_layout";
-    public string Description => "Generate calibrated SVG/PDF parcel layouts or template overlays in EPSG:22992.";
+    public string Description => "Generate calibrated SVG/PDF parcel layouts or template overlays in WGS 1984 UTM Zone 36N.";
     public JsonElement ParametersSchema => default;
 
     public async Task<ToolExecutionResult> ExecuteAsync(Guid actor, JsonElement args, ToolExecutionContext context, CancellationToken token)
@@ -42,7 +42,8 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             };
         }
 
-        var parcelSvg = await mapBuilder.LoadParcelSvgAsync(actor, parcelId, token);
+        var parcelSvg = await mapBuilder.LoadLayoutAsync(actor, parcelId, token);
+        var byArea = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("by_area", out var basis) && basis.ValueKind == JsonValueKind.True;
         if (parcelSvg is null)
         {
             return new ToolExecutionResult
@@ -87,12 +88,12 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             mode = "standard";
             effOrientation = template?.Orientation ?? orientationHint;
             effectiveTemplateName = StandardLayoutRenderer.RegisteredName;
-            (svgMarkup, wPx, hPx) = StandardLayoutRenderer.BuildSvg(parcelSvg, effOrientation, context.Language == "ar");
+            (svgMarkup, wPx, hPx) = StandardLayoutRenderer.BuildSvg(parcelSvg, effOrientation, context.Language == "ar", byArea);
         }
 
         var tplParam = template is not null ? $"&templateId={template.TemplateId}" : $"&orientation={effOrientation}";
-        var pdfUrl = $"/api/v1/layouts/templates/render-parcel?parcelId={Uri.EscapeDataString(parcelSvg.FeatureId.ToString("D"))}{tplParam}&format=pdf&lang={context.Language}";
-        var svgUrl = $"/api/v1/layouts/templates/render-parcel?parcelId={Uri.EscapeDataString(parcelSvg.FeatureId.ToString("D"))}{tplParam}&format=svg&lang={context.Language}";
+        var pdfUrl = $"/api/v1/layouts/templates/render-parcel?parcelId={Uri.EscapeDataString(parcelId)}{tplParam}&basis={(byArea ? "area" : "count")}&format=pdf&lang={context.Language}";
+        var svgUrl = $"/api/v1/layouts/templates/render-parcel?parcelId={Uri.EscapeDataString(parcelId)}{tplParam}&basis={(byArea ? "area" : "count")}&format=svg&lang={context.Language}";
 
         var layoutResult = new AssistantLayoutResult(
             template?.TemplateId,
@@ -109,13 +110,13 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             pdfUrl,
             svgUrl);
 
-        var answerEn = template is not null
+        var answerEn = parcelSvg.IsGroup ? $"Generated the layout for **{parcelSvg.ParcelNumber}** using **{parcelSvg.ClassifiedParcels?.Length}** authorized parcels and shares by {(byArea ? "area" : "count")}." : template is not null
             ? $"Generated template-overlaid sheet for parcel **{parcelSvg.ParcelNumber}** ({parcelSvg.AreaSqM:N2} m² / {parcelSvg.AreaFeddan:0.####} Feddan) using official template **{template.Name}** with mask background coverage."
-            : $"Generated standard vector cartographic layout ({effOrientation}) for parcel **{parcelSvg.ParcelNumber}** ({parcelSvg.AreaSqM:N2} m² / {parcelSvg.AreaFeddan:0.####} Feddan) in EPSG:22992.";
+            : $"Generated standard vector cartographic layout ({effOrientation}) for parcel **{parcelSvg.ParcelNumber}** ({parcelSvg.AreaSqM:N2} m² / {parcelSvg.AreaFeddan:0.####} Feddan) in WGS 1984 UTM Zone 36N.";
 
-        var answerAr = template is not null
+        var answerAr = parcelSvg.IsGroup ? $"اتعملت لوحة **{parcelSvg.ParcelNumber}** من **{parcelSvg.ClassifiedParcels?.Length}** قطعة متاحة، والنسب حسب {(byArea ? "المساحة" : "عدد القطع")}." : template is not null
             ? $"تم إسقاط بيانات وخريطة القطعة **{parcelSvg.ParcelNumber}** ({parcelSvg.AreaSqM:N2} م² / {parcelSvg.AreaFeddan:0.####} فدان) فوق القالب المعتمد **{template.Name}** مع تفعيل التغطية اللونية للنصوص السابقة."
-            : $"تم توليد اللوحة المعمارية المتجهة ({(effOrientation == "landscape" ? "عرضي" : "طولي")}) للقطعة **{parcelSvg.ParcelNumber}** بمساحة **{parcelSvg.AreaSqM:N2} م²** ({parcelSvg.AreaFeddan:0.####} فدان) في نظام EPSG:22992.";
+            : $"تم توليد اللوحة المعمارية المتجهة ({(effOrientation == "landscape" ? "عرضي" : "طولي")}) للقطعة **{parcelSvg.ParcelNumber}** بمساحة **{parcelSvg.AreaSqM:N2} م²** ({parcelSvg.AreaFeddan:0.####} فدان) بنظام WGS 1984 UTM Zone 36N.";
 
         return new ToolExecutionResult
         {
@@ -141,8 +142,7 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
                 new("layout_mode", "Render Mode", "وضع التوليد", mode == "template" ? "Template Overlay" : "Vector Standard", effOrientation, effOrientation, "amber")
             ],
             Sources = [new AssistantSource(parcelSvg.FeatureId, 1, parcelSvg.ParcelNumber, parcelSvg.District, parcelSvg.AreaSqM, "parcel", $"/api/v1/features/{parcelSvg.FeatureId}")],
-            HighlightFeatureIds = [parcelSvg.FeatureId],
-            HighlightExtent = [parcelSvg.MinX, parcelSvg.MinY, parcelSvg.MaxX, parcelSvg.MaxY],
+            HighlightFeatureIds = parcelSvg.ClassifiedParcels?.Select(piece => piece.FeatureId).ToArray() ?? [parcelSvg.FeatureId],
             HighlightReasonEn = $"Layout sheet generated for {parcelSvg.ParcelNumber}",
             HighlightReasonAr = $"تم توليد لوحة للقطعة {parcelSvg.ParcelNumber}",
             Layout = layoutResult,
@@ -152,8 +152,8 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
                 new("Open Parcel Documents", "استعراض مستندات القطعة", $"Show documents for {parcelSvg.ParcelNumber}", "search_documents"),
                 new("Executive Brief PDF", "صياغة موجز تنفيذي للقطعة", $"Generate executive brief for parcel {parcelSvg.ParcelNumber}", "generate_executive_brief")
             ],
-            ContextFeatureIds = [parcelSvg.FeatureId],
-            ContextParcelLabel = parcelSvg.ParcelNumber,
+            ContextFeatureIds = parcelSvg.ClassifiedParcels?.Select(piece => piece.FeatureId).ToArray() ?? [parcelSvg.FeatureId],
+            ContextParcelLabel = parcelSvg.IsGroup ? null : parcelSvg.ParcelNumber,
             ContextDistrict = parcelSvg.District
         };
     }

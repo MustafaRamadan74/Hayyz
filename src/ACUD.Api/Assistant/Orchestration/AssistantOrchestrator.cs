@@ -68,7 +68,8 @@ public sealed partial class AssistantOrchestrator(
         CancellationToken token)
     {
         var sw = Stopwatch.StartNew();
-        var lang = string.Equals(request.Lang, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ar";
+        var lang = Regex.IsMatch(request.Question, @"[\u0620-\u064A\u066E-\u06D3]") ? "ar"
+            : Regex.IsMatch(request.Question, @"[A-Za-z]") ? "en" : request.Lang == "en" ? "en" : "ar";
         var isArabic = lang == "ar";
 
         if (emitSse is not null)
@@ -84,10 +85,20 @@ public sealed partial class AssistantOrchestrator(
             request.ActorId, request.SessionId, request.Question, lang, token);
 
         // Layer 3: Fast-Path Regex / UI Action Trigger (< 100ms, $0)
-        var documentQuestion = DocumentEvidence.IsContentQuestion(request.Question);
-        var fastRoute = documentQuestion
-            ? BuildDeterministicFallbackRoute(request.Question, request.Parcel, execContext)
-            : fastPath.TryDetect(request.Question, request.Parcel, request.FeatureId, request.ActionOverride, execContext);
+        var documentQuestion = DocumentEvidence.IsContentQuestion(request.Question)
+            || (execContext.LastDocumentIds.Length > 0 && execContext.LastToolName == "search_documents" && DocumentEvidence.IsDocumentFollowup(request.Question));
+        var layoutQuestion = !documentQuestion && LayoutRegex().IsMatch(request.Question);
+        var currentParcel = ParcelHintRegex().Match(FastPathDetector.NormalizeDigits(request.Question));
+        var parcelHint = currentParcel.Success ? currentParcel.Value : request.Parcel;
+        var exactDocumentScope = !layoutQuestion && DocRegex().IsMatch(request.Question)
+            && Regex.IsMatch(FastPathDetector.NormalizeDigits(request.Question), @"(?:parcel|قطعة).*?\d", RegexOptions.IgnoreCase);
+        var parcelFollowup = !currentParcel.Success && execContext.ActiveParcelLabel is { Length: > 0 }
+            && Regex.IsMatch(request.Question, @"(?:مساحتها|حالته[ا]?|ترخيصها|مطورها|\bits\s+(?:area|status|licen[cs]e|developer)\b)", RegexOptions.IgnoreCase);
+        var fastRoute = documentQuestion || exactDocumentScope
+            ? DocumentRoute(request.Question, request.Parcel, documentQuestion)
+            : layoutQuestion ? BuildDeterministicFallbackRoute(request.Question, parcelHint, execContext)
+            : parcelFollowup ? JsonRoute("search_parcels", new { query = execContext.ActiveParcelLabel })
+            : fastPath.TryDetect(request.Question, parcelHint, request.FeatureId, request.ActionOverride, execContext);
 
         string toolName;
         JsonElement toolArgs;
@@ -105,7 +116,7 @@ public sealed partial class AssistantOrchestrator(
         {
             // Layer 4: OpenRouter Router (openai/gpt-4o-mini, strict: true, temperature: 0.0)
             var decision = await openRouter.RouteAsync(
-                request.Question, request.Parcel, execContext, sliding, session.RollingSummary, token);
+                request.Question, parcelHint, execContext, sliding, session.RollingSummary, token);
 
             promptTokens += decision.PromptTokens;
             completionTokens += decision.CompletionTokens;
@@ -121,7 +132,7 @@ public sealed partial class AssistantOrchestrator(
             else
             {
                 // Layer 2.3 Offline / Circuit Breaker Deterministic Routing Fallback
-                var fallback = BuildDeterministicFallbackRoute(request.Question, request.Parcel, execContext);
+                var fallback = BuildDeterministicFallbackRoute(request.Question, parcelHint, execContext);
                 toolName = fallback?.ToolName ?? "clarify_request";
                 toolArgs = fallback?.Arguments ?? default;
                 provider = "acud-db";
@@ -254,7 +265,7 @@ public sealed partial class AssistantOrchestrator(
                 streamCompleted = false;
             }
 
-            if (!streamCompleted || abortedForHallucination || accumulated.Length < 10)
+            if (!streamCompleted || abortedForHallucination || accumulated.Length < 10 || !MatchesOutputLanguage(accumulated.ToString(), isArabic))
             {
                 finalNarrative = fallbackNarrative;
                 provider = guardIntercepted ? "acud-db (Verified Guard Fallback)" : "acud-db";
@@ -396,17 +407,30 @@ public sealed partial class AssistantOrchestrator(
         lang = isArabic ? "ar" : "en"
     };
 
+    private static bool MatchesOutputLanguage(string text, bool arabic)
+    {
+        var letters = text.Count(char.IsLetter);
+        var arabicLetters = Regex.Matches(text, @"[\u0620-\u064A\u066E-\u06D3]").Count;
+        return letters == 0 || (arabic ? arabicLetters * 10 >= letters : arabicLetters * 2 < letters);
+    }
+
+    private static FastPathRoute DocumentRoute(string question, string? parcel, bool readContent = true)
+    {
+        var normalized = FastPathDetector.NormalizeDigits(question);
+        var target = ParcelHintRegex().Match(normalized).Value;
+        var format = DocumentFormatRegex().Match(normalized).Value.ToLowerInvariant();
+        return JsonRoute("search_documents", new {
+            query = "", parcel_id = target.Length > 0 ? target : parcel,
+            file_type = format.Length == 0 ? null : format, include_unapproved = true, read_content = readContent
+        });
+    }
+
     private static FastPathRoute? BuildDeterministicFallbackRoute(string question, string? parcel, ToolExecutionContext context)
     {
         var q = FastPathDetector.NormalizeDigits(question);
         var pMatches = ParcelHintRegex().Matches(q);
 
-        if (DocumentEvidence.IsContentQuestion(q))
-        {
-            var target = pMatches.FirstOrDefault()?.Value ?? parcel ?? context.ActiveParcelLabel;
-            var type = DocumentFormatRegex().Match(q).Value.ToLowerInvariant();
-            return JsonRoute("search_documents", new { query = target ?? "", parcel_id = target, file_type = type.Length == 0 ? null : type, include_unapproved = true });
-        }
+        if (DocumentEvidence.IsContentQuestion(q)) return DocumentRoute(q, parcel);
 
         if (CompareRegex().IsMatch(q))
         {
@@ -422,9 +446,16 @@ public sealed partial class AssistantOrchestrator(
 
         if (LayoutRegex().IsMatch(q))
         {
-            var pid = !string.IsNullOrWhiteSpace(parcel) ? parcel : pMatches.FirstOrDefault()?.Value ?? context.ActiveParcelLabel;
+            var explicitParcels = pMatches.Select(match => match.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var districtTarget = ExtractDistrict(q);
+            var pid = explicitParcels.Length > 0 ? string.Join(',', explicitParcels)
+                : districtTarget is not null ? "district:" + districtTarget : parcel ?? context.ActiveParcelLabel
+                ?? (context.ActiveDistrict is { } active ? "district:" + active : null);
             if (string.IsNullOrWhiteSpace(pid)) return null;
-            return JsonRoute("generate_parcel_layout", new { parcel_id = pid, template_name = (string?)null, format = "pdf" });
+            var byArea = Regex.IsMatch(q, @"(?:حسب المساحة|بالمساحة|على أساس المساحة|by area|area-weighted)", RegexOptions.IgnoreCase);
+            var namedTemplate = Regex.Match(q, """["«]([^"»]+)["»]""");
+            return JsonRoute("generate_parcel_layout", new { parcel_id = pid,
+                template_name = namedTemplate.Success ? namedTemplate.Groups[1].Value : null, by_area = byArea, format = "pdf" });
         }
 
         if (HistoryRegex().IsMatch(q))
@@ -537,7 +568,7 @@ public sealed partial class AssistantOrchestrator(
     [GeneratedRegex(@"\b(?:NAC-[A-Z0-9]+-\d{1,3}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3})\b", RegexOptions.IgnoreCase)]
     private static partial Regex ParcelHintRegex();
     [GeneratedRegex(@"(?:compare|قارن|مقارنة|مقابل|\bvs\b)", RegexOptions.IgnoreCase)] private static partial Regex CompareRegex();
-    [GeneratedRegex(@"(?:layout|قالب|لوحة\s+(?:هندسية|مساحية|خرائطية|أفقية|طولية|(?:ال)?قطع[هة])|اسقاط|إسقاط|رسم\s+هندسي)", RegexOptions.IgnoreCase)] private static partial Regex LayoutRegex();
+    [GeneratedRegex(@"(?:layout|خريطة (?:موقف|تصنيف)|قالب|لوحة\s+(?:هندسية|مساحية|خرائطية|أفقية|طولية|(?:ال)?قطع[هة]|ل(?:ل)?منطقة|ل(?:ل)?مجموعة|للحي|للقطع|تصنيف)|اسقاط|إسقاط|رسم\s+هندسي)", RegexOptions.IgnoreCase)] private static partial Regex LayoutRegex();
     [GeneratedRegex(@"(?:history|timeline|geometry diff|audit trail|(?:سجل|تاريخ)\s+(?:ال)?(?:تعديلات|تغييرات|تحرير|تغيّر)|تعديلات|تغييرات|\bتغيّ?ر\b)", RegexOptions.IgnoreCase)] private static partial Regex HistoryRegex();
     [GeneratedRegex(@"(?:documents?|files?|pdf|cad|dwg|dxf|shapefile|مستند|ملف|عقد|مرفق)", RegexOptions.IgnoreCase)] private static partial Regex DocRegex();
     [GeneratedRegex(@"\b(?:pdf|cad|dwg|dxf|shapefile|gdb|excel|xlsx|csv)\b", RegexOptions.IgnoreCase)] private static partial Regex DocumentFormatRegex();
