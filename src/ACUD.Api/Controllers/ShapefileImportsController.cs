@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using ACUD.Api.Security;
 using ACUD.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Identity;
 
 namespace ACUD.Api.Controllers;
 
@@ -18,7 +19,7 @@ public sealed record RetryShapefile(Guid ClientJobId);
 [Route("api/v1/imports")]
 [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
 public sealed class ShapefileImportsController(ShapefileImports staging,AccessCatalog access,IHttpClientFactory clients,
-    WorkSignals signals) : ControllerBase
+    WorkSignals signals, UserManager<ACUDUser> users) : ControllerBase
 {
     private const int FileLimit = 250 * 1024 * 1024;
     private const int RequestLimit = FileLimit + 64 * 1024;
@@ -60,6 +61,11 @@ public sealed class ShapefileImportsController(ShapefileImports staging,AccessCa
         if (!await access.AllowsLayerScopeAsync(Actor,input.AuthorityLayerId,input.ScopeId,AccessAction.View,token)
             || !await access.AllowsLayerScopeAsync(Actor,input.AuthorityLayerId,input.ScopeId,AccessAction.ProposeEdit,token))
             return Forbid();
+        if (ext.ToLowerInvariant() is ".dwg" or ".dxf")
+        {
+            var account = await users.GetUserAsync(User);
+            if (account is null || !await users.IsInRoleAsync(account, "Planning Sector Engineer")) return Forbid();
+        }
         var bytes = new byte[(int)input.File.Length];
         await using (var file = input.File.OpenReadStream()) await file.ReadExactlyAsync(bytes,token);
         var target = new ImportTarget(input.ScopeId,input.AuthorityLayerId,input.TargetLayerId,

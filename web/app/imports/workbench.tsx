@@ -45,7 +45,6 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
   const canUpload = profile.grants.some(grant => grant.action === "ProposeEdit");
   const canEdit = job?.requestedBy === profile.id && profile.grants.some(grant => grant.action === "ProposeEdit"
     && grant.layerId === job.authorityLayerId && grant.scopeId === job.scopeId);
-  const scopeCode = (id: string) => profile.grants.find(grant => grant.scopeId === id)?.scopeCode ?? id.slice(0, 8);
   const rowData = preview.data ?? emptyRows;
 
   function choose(id: string) {
@@ -126,7 +125,7 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
           {jobs.data?.length === 0 && <p className="import-muted">{labels.noJobs}</p>}
           <ul className="import-jobs">{jobs.data?.map(row => <li key={row.jobId}>
             <button type="button" disabled={busy} aria-pressed={row.jobId === selected} onClick={() => { setError(""); choose(row.jobId); }}>
-              <strong><OfficeValue value={row.filename} /></strong><span>{scopeCode(row.scopeId)}</span>
+              <strong><OfficeValue value={row.filename} /></strong>
               <span className="review-badge">{labels[row.status]}</span>
             </button>
           </li>)}</ul>
@@ -139,7 +138,7 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
             <h2><OfficeValue value={job.filename} /></h2><span className="review-badge">{labels[job.status]}</span>
           </div>
           <p className="import-muted"><OfficeValue value={job.layerName ?? layers.find(layer => layer.layerId === job.targetLayerId)?.label
-            ?? job.targetLayerId} /> · {labels.scope} <bdi dir="ltr">{scopeCode(job.scopeId)}</bdi>
+            ?? job.targetLayerId} />
             {job.geometryType && <> · <bdi dir="ltr">{job.geometryType}</bdi></>}
             {job.sourceCrs && <> · <bdi dir="ltr">EPSG:{job.sourceCrs}</bdi></>}
             {job.encoding && <> · <bdi dir="ltr">{job.encoding}</bdi></>}
@@ -330,7 +329,7 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
         <label className="import-check"><input type="checkbox" name="inheritReaders" value="true" />{labels.readers}</label>
       </>}
       <label>{labels.file}<input type="file" name="file" required
-        accept=".zip,.rar,.dwg,.dxf,.geojson,.json,.gpkg,.kml,.kmz,application/zip,application/vnd.rar,application/x-rar-compressed,application/geo+json,application/json,application/geopackage+sqlite3,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" /></label>
+        accept=".zip,.rar,.geojson,.json,.gpkg,.kml,.kmz,application/zip,application/vnd.rar,application/x-rar-compressed,application/geo+json,application/json,application/geopackage+sqlite3,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" /></label>
       <input ref={folderInputRef} type="file" hidden multiple
         {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
         onChange={event => void handleGdbFolder(event.currentTarget.files)} />
