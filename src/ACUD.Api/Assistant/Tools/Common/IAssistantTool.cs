@@ -12,6 +12,7 @@ public sealed class ToolExecutionContext
     public Guid[] LastDocumentIds { get; init; } = [];
     public string? ActiveParcelLabel { get; init; }
     public string? ActiveDistrict { get; init; }
+    public string? ActiveLayoutTarget { get; init; }
     public string? ActiveDeveloper { get; init; }
     public Guid? LastExportId { get; init; }
     public Guid? LastPlanId { get; init; }

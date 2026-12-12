@@ -81,7 +81,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
 
   // Navigation & Panels
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [mapOpen, setMapOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(true);
 
   // Persistent DB Sessions
   const [sessions, setSessions] = useState<SessionSummaryDto[]>([]);
@@ -649,7 +649,7 @@ export default function AssistantWorkbench({ profile, roles }: { profile: Profil
                       rows={2}
                       className="ai-question-input"
                       disabled={switchingSession}
-                      dir={ar ? "rtl" : textDirection(question)}
+                      dir={textDirection(question)}
                       value={question}
                       onChange={e => setQuestion(e.target.value)}
                       onKeyDown={e => {

@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { Icon } from "../../icons";
+import { getTextDirection } from "../../lib/bidi";
+import { usePdfPreview } from "../../lib/pdf-preview";
 import type { AssistantDocumentItem } from "../types";
 import { downloadBlobWithProgress } from "./api";
 
@@ -14,18 +16,19 @@ export default function DocumentPreviewModal({
   locale: "ar" | "en";
   onClose: () => void;
 }) {
-  if (!doc) return null;
   const ar = locale === "ar";
+  const isPdf = doc?.contentType === "application/pdf" || /\.pdf$/i.test(doc?.originalFilename ?? "");
+  const src = doc?.previewUrl || doc?.downloadUrl || "";
+  const pdf = usePdfPreview(doc?.canOpen && isPdf && src ? src : null);
+  if (!doc) return null;
   const isImage = doc.contentType.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(doc.originalFilename);
-  const isPdf = doc.contentType === "application/pdf" || /\.pdf$/i.test(doc.originalFilename);
-  const src = doc.previewUrl || doc.downloadUrl || "";
 
   return (
     <div className="ai-modal-backdrop" role="dialog" aria-modal="true" aria-label={doc.title}>
       <div className="ai-modal-card ai-modal-wide">
         <header className="ai-modal-head">
           <div>
-            <h3>{doc.title || doc.originalFilename}</h3>
+            <h3 dir={getTextDirection(doc.title || doc.originalFilename)}>{doc.title || doc.originalFilename}</h3>
             <p className="review-subtle">
               {doc.parcelLabel ? `${doc.parcelLabel} · ` : ""}
               {doc.originalFilename} · {(doc.sizeBytes / 1024).toFixed(1)} KB ·{" "}
@@ -72,7 +75,12 @@ export default function DocumentPreviewModal({
           ) : isImage ? (
             <img src={src} alt={doc.title} className="ai-doc-img" />
           ) : isPdf ? (
-            <iframe src={src} title={doc.title} className="ai-doc-frame" />
+            pdf?.url ? <iframe src={pdf.url} title={doc.title} className="ai-doc-frame" />
+              : <p role={pdf?.failed ? "alert" : "status"} className="ai-doc-blocked">
+                {pdf?.failed
+                  ? (ar ? "تعذرت معاينة الملف. جرّب تنزيل النسخة الأصلية." : "Preview unavailable. Try downloading the original file.")
+                  : (ar ? "جارٍ تحميل المعاينة…" : "Loading preview…")}
+              </p>
           ) : (
             <div className="ai-doc-blocked">
               <Icon name="file" size={28} />

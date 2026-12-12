@@ -143,7 +143,9 @@ public sealed class DirectMessagesController(DirectMessages chat, AttachmentLimi
         if (inline)
         {
             Response.Headers.ContentType = mediaType;
-            Response.Headers.ContentDisposition = $"inline; filename=\"{filename.Replace("\"", "_")}\"";
+            var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+            disposition.SetHttpFileName(filename);
+            Response.Headers.ContentDisposition = disposition.ToString();
             return File(file.Content, mediaType);
         }
         return File(file.Content, mediaType, filename);

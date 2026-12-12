@@ -555,6 +555,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       marker={marker} sketchWkt={(formDirty || operation === "split") ? (liveSketch ?? "") : ""} onSelect={choose} onSketch={onSketch}
       onCancel={cancelMapEdit}
       onClearSelection={clearSelection}
+      onSaveReview={!busy && (canSubmit || (canSave && dirty)) ? saveAndSubmit : undefined}
       onBoxToggle={() => { setBox(v => !v); setDrawing(null); setTrace(null); }}
       onStylePreview={() => { setStylePreview(true); cancelMapEdit(); }}
       onToolSelect={op => {

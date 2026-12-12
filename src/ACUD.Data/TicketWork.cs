@@ -16,7 +16,7 @@ public sealed record AssignmentSummary(Guid TicketId,long TicketNumber,string La
 
 public sealed class TicketWork(ACUDDbContext database)
 {
-    public Task<List<TicketSummary>> ListAsync(Guid actor, Guid? ticket, int page, CancellationToken token) =>
+    public Task<List<TicketSummary>> ListAsync(Guid actor, Guid? ticket, int page, CancellationToken token, bool pendingPlanning = false) =>
         database.Database.SqlQuery<TicketSummary>($"""
             SELECT t.ticket_id AS "TicketId",t.ticket_no AS "TicketNumber",t.title AS "Title",t.status AS "Status",
                 t.source_type AS "SourceType",t.layer_id AS "LayerId",creator."UserName" AS "CreatedBy",
@@ -27,7 +27,7 @@ public sealed class TicketWork(ACUDDbContext database)
                 coalesce(work.stage='Edit' AND work.assigned_to={actor} AND t.source_type='feature_document'
                     AND operations.covers(t.ticket_id,{actor},'ProposeEdit'),false) AS "CanSubmitDocument",
                 (review.review_id IS NOT NULL AND review.submitted_by<>{actor} AND t.created_by<>{actor}
-                    AND operations.covers(t.ticket_id,{actor},'Review')) AS "CanDecideDocument",
+                    AND operations.covers(t.ticket_id,{actor},'Review') AND review.is_gis_reviewer({actor})) AS "CanDecideDocument",
                 proposal.request_id AS "ProposalId",operations.can_discuss(t.ticket_id,{actor}) AS "CanDiscuss",
                 NOT EXISTS (SELECT FROM operations.proposal_sources p JOIN docs.documents d USING (document_id)
                     WHERE p.request_id=proposal.request_id AND p.version_no<>d.last_version) AS "ProposalSourceIsCurrent"
@@ -42,6 +42,9 @@ public sealed class TicketWork(ACUDDbContext database)
                 ORDER BY r.created_at DESC,r.request_id LIMIT 1
             ) proposal ON true
             WHERE ({ticket}::uuid IS NULL OR t.ticket_id={ticket}) AND operations.can_open(t.ticket_id,{actor})
+                AND (NOT {pendingPlanning} OR (t.source_type='planning' AND t.status='AwaitingReview'
+                    AND review.review_id IS NOT NULL AND review.is_gis_reviewer({actor})
+                    AND operations.covers(t.ticket_id,{actor},'Review')))
             ORDER BY t.updated_at DESC,t.ticket_id LIMIT 30 OFFSET {(page - 1) * 30}
             """).ToListAsync(token);
 
@@ -110,7 +113,8 @@ public sealed class TicketWork(ACUDDbContext database)
     public Task<bool> DecideDocumentAsync(Guid ticket, Guid actor, int revision, bool accept, string? reason,
         CancellationToken token) =>
         database.Database.SqlQuery<bool>($"""
-            SELECT operations.decide_document({ticket},{actor},{revision},{accept},{reason}) AS "Value"
+            SELECT CASE WHEN review.is_gis_reviewer({actor})
+                THEN operations.decide_document({ticket},{actor},{revision},{accept},{reason}) ELSE false END AS "Value"
             """).SingleAsync(token);
 
     public Task<List<AssignmentSummary>> AssignmentQueueAsync(Guid actor,int page,CancellationToken token) =>

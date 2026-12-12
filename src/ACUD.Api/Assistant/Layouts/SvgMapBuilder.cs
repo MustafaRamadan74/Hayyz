@@ -6,7 +6,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ACUD.Api.Assistant.Layouts;
 
-public sealed record ClassifiedMapParcel(string Code, string Path, string Classification, double X, double Y, bool Target, double Area = 0, Guid FeatureId = default);
+public sealed record ClassifiedMapParcel(string Code, string Path, string Classification, double X, double Y, bool Target,
+    double Area = 0, Guid FeatureId = default, int LicenseStatus = 0);
 
 public sealed record SvgParcelGeometryResult(
     Guid FeatureId,
@@ -124,7 +125,8 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
     public async Task<SvgParcelGeometryResult?> LoadLayoutAsync(Guid actor, string target, CancellationToken token)
     {
         var isDistrict = target.StartsWith("district:", StringComparison.OrdinalIgnoreCase);
-        var isGroup = isDistrict || target.Contains(',');
+        var isPortfolio = target.Equals("portfolio:all", StringComparison.OrdinalIgnoreCase);
+        var isGroup = isPortfolio || isDistrict || target.Contains(',');
         var requested = (isDistrict ? target["district:".Length..] : target).Trim();
         var labels = requested.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var district = isDistrict ? requested : null;
@@ -134,7 +136,7 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                 SELECT p.feature_id, p.label, p.district, p.project,
                     p.attributes->>'developer_name' AS developer,
                     coalesce(nullif(p.attributes->>'total_area','')::double precision, public.ST_Area(p.shape)) AS recorded,
-                    public.ST_Transform(p.shape,32636) AS shape,
+                    p.shape, s.license_status,
                     CASE WHEN s.category='utility' THEN 'utility'
                          WHEN coalesce((p.attributes->>'status_id')::int,0)=3 OR s.violation_status>0 THEN 'issue'
                          WHEN s.category='untransacted' THEN 'untransacted'
@@ -143,7 +145,7 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                 JOIN gis.parcel_health_scores({actor}) s USING(feature_id)
                 WHERE p.layer_id='cp_parcel' AND NOT r.archived AND p.shape IS NOT NULL
                   AND docs.feature_has_grant(p.feature_id,{actor},'View')
-                  AND CASE WHEN {district}::text IS NOT NULL THEN
+                  AND CASE WHEN {isPortfolio} THEN true WHEN {district}::text IS NOT NULL THEN
                     catalog.normalize_ar(p.district)=catalog.normalize_ar(catalog.resolve_alias('district',{district}))
                     OR catalog.normalize_ar(p.district) LIKE '%' || catalog.normalize_ar({district}) || '%'
                   ELSE EXISTS (
@@ -151,13 +153,13 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                     WHERE p.feature_id::text=requested_label OR catalog.normalize_ar(p.label)=catalog.normalize_ar(requested_label)
                   ) END
             ), coordinates AS (
-                SELECT public.ST_SetSRID(public.ST_Extent(shape)::geometry,32636) AS bounds FROM classified
+                SELECT public.ST_SetSRID(public.ST_Extent(shape)::geometry,22992) AS bounds FROM classified
             ), roads AS (
-                SELECT public.ST_AsSVG(public.ST_Intersection(public.ST_Transform(p.shape,32636),public.ST_Expand(c.bounds,20)),0,2) AS path
+                SELECT public.ST_AsSVG(public.ST_Intersection(p.shape,public.ST_Expand(c.bounds,20)),0,2) AS path
                 FROM catalog.feature_read p JOIN gis.feature_registry r USING(feature_id) CROSS JOIN coordinates c
                 WHERE NOT r.archived AND p.layer_id ~* '(^|_)(road|roads|street|streets)($|_)'
                   AND public.ST_GeometryType(p.shape) IN ('ST_LineString','ST_MultiLineString')
-                  AND p.shape && public.ST_Transform(public.ST_Expand(c.bounds,20),22992)
+                  AND p.shape && public.ST_Expand(c.bounds,20)
                   AND docs.feature_has_grant(p.feature_id,{actor},'View')
             )
             SELECT jsonb_build_object(
@@ -173,10 +175,11 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                 'ClassifiedParcels', jsonb_agg(jsonb_build_object(
                     'Code', label, 'Path', public.ST_AsSVG(shape,0,2), 'Classification', classification,
                     'X', public.ST_X(public.ST_PointOnSurface(shape)), 'Y', public.ST_Y(public.ST_PointOnSurface(shape)),
-                    'Area', public.ST_Area(shape), 'FeatureId', feature_id, 'Target', NOT {isGroup}) ORDER BY label)
+                    'Area', public.ST_Area(shape), 'FeatureId', feature_id, 'LicenseStatus', license_status,
+                    'Target', NOT {isGroup}) ORDER BY label)
                 )::text AS "Value"
             FROM classified
-            HAVING count(*) > 0 AND ({isDistrict} OR count(*)=cardinality({labels}))
+            HAVING count(*) > 0 AND ({isPortfolio} OR {isDistrict} OR count(*)=cardinality({labels}))
             """).SingleOrDefaultAsync(token);
 
         if (raw is null) return null;
@@ -185,7 +188,7 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
         var area = Math.Round(row.AreaSqM, 2);
         return new(pieces[0].FeatureId, row.ParcelNumber, row.District, row.Project, row.Developer, null, area,
             Math.Round(area / 4200.8335, 4), null, row.MinX, row.MinY, row.MaxX, row.MaxY, pieces[0].Path,
-            [], pieces, Math.Round(row.GeometricAreaSqM, 2), 32636, row.RoadPaths, isGroup);
+            [], pieces, Math.Round(row.GeometricAreaSqM, 2), 22992, row.RoadPaths, isGroup);
     }
 
     private sealed record LayoutRow(string ParcelNumber, string? District, string? Project, string? Developer,
@@ -273,7 +276,8 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                 var path = WebUtility.HtmlEncode(p.Path);
                 var code = WebUtility.HtmlEncode(p.Code);
                 sb.Append($"""<path d="{path}" fill="{fill}" stroke="{(p.Target ? "#102537" : "#ffffff")}" stroke-width="{(p.Target ? strokePrimary : strokeNeighbor)}" fill-rule="evenodd"><title>{code}</title></path>""");
-                sb.Append($"""<text x="{F(p.X)}" y="{F(-p.Y)}" text-anchor="middle" dominant-baseline="central" font-size="{F(Math.Clamp(vbWidth * (p.Target ? .018 : .011), 2.0, 8.0))}" font-weight="700" fill="white">{code}</text>""");
+                if (shapes.Length <= 35)
+                    sb.Append($"""<text x="{F(p.X)}" y="{F(-p.Y)}" text-anchor="middle" dominant-baseline="central" font-size="{F(Math.Clamp(vbWidth * (p.Target ? .018 : .011), 2.0, 8.0))}" font-weight="700" fill="white">{code}</text>""");
             }
         }
         else

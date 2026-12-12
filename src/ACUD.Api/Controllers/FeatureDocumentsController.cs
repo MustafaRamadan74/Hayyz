@@ -285,7 +285,9 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
             return File(file.Content, mediaType ?? file.ContentType ?? "application/octet-stream", filename ?? "document");
         if (mediaType is null || (!mediaType.StartsWith("image/", StringComparison.Ordinal) && mediaType != "application/pdf"))
             return Problem(statusCode: 415, title: "This document version must be inspected or downloaded.");
-        Response.Headers.ContentDisposition = "inline";
+        var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+        disposition.SetHttpFileName(filename!);
+        Response.Headers.ContentDisposition = disposition.ToString();
         return File(file.Content, mediaType);
     }
 

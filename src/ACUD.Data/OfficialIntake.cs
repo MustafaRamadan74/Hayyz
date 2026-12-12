@@ -100,6 +100,9 @@ public sealed class OfficialIntake(ACUDDbContext database, DocumentStore documen
                 ELSE ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON({context.Area}::text),22992)) END) AS "Value"
             """).SingleAsync(token);
 
+        if (context.FeatureId is null)
+            await database.Database.ExecuteSqlAsync($"SELECT operations.queue_planning_review({ticket},{actor},{target},{version},{reason})", token);
+
         await PlanCopyAsync(ticket, target, version, actor, upload.OriginalFilename, context.RootId, token);
         await database.Database.ExecuteSqlAsync($"""
             INSERT INTO operations.intake_requests (actor_id,upload_key,request_hash,ticket_id,document_id,version_no)

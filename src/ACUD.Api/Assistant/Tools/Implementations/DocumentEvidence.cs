@@ -46,7 +46,15 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
 
     internal async Task<Passage[]> ReadAsync(Guid actor, AssistantDocumentItem item, CancellationToken token)
     {
-        if (!item.CanOpen || item.SizeBytes > MaxFileBytes) return [];
+        if (!item.CanOpen) return [];
+        var indexedPages = await db.Database.SqlQuery<IndexedPage>($"""
+            SELECT page_number AS "Number",page_label AS "Label",extracted_text AS "Text"
+            FROM docs.document_text_index WHERE document_id={item.DocumentId} AND version_no={item.VersionNo}
+            ORDER BY page_number
+            """).ToListAsync(token);
+        if (indexedPages.Count > 0) return PagePassages(indexedPages, item.FileExtension);
+
+        if (item.SizeBytes > MaxFileBytes) return [];
         var key = (item.DocumentId, item.VersionNo, item.ContentDigest);
         if (TextIndex.TryGetValue<Passage[]>(key, out var indexed)) return indexed ?? [];
 
@@ -60,6 +68,19 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
         if (file is null || file.Content.Length > MaxFileBytes) return [];
 
         var ext = Path.GetExtension(file.OriginalFilename).ToLowerInvariant();
+        using var documentReader = clients.CreateClient("shapefile-reader");
+        if (documentReader.BaseAddress is not null)
+        {
+            using var source = new ByteArrayContent(file.Content);
+            using var response = await documentReader.PostAsync("/extract-text?filename=" + Uri.EscapeDataString(file.OriginalFilename), source, token);
+            if (response.IsSuccessStatusCode)
+            {
+                var decoded = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: token);
+                var pages = decoded.GetProperty("pages").EnumerateArray().Select(page => new IndexedPage(
+                    page.GetProperty("page").GetInt32(), page.GetProperty("label").GetString(), page.GetProperty("text").GetString() ?? ""));
+                return PagePassages(pages, ext);
+            }
+        }
         JsonElement data;
         if (ext == ".pdf")
         {
@@ -83,6 +104,12 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
             });
         return passages;
     }
+
+    private sealed record IndexedPage(int Number, string? Label, string Text);
+
+    private static Passage[] PagePassages(IEnumerable<IndexedPage> pages, string extension) =>
+        pages.SelectMany(page => Lines(page.Text).Select(line => new Passage(
+            page.Label ?? $"{extension.TrimStart('.').ToUpperInvariant()} · {page.Number}", line))).ToArray();
 
     private Task<DocumentContent?> ReadPlanningAsync(Guid actor, Guid document, int version, CancellationToken token) =>
         db.Database.SqlQuery<DocumentContent>($"""
@@ -110,9 +137,16 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
         return score;
     }
 
+    internal static string IndexTerms(string question) => string.Join(" OR ", Word().Matches(question)
+        .Select(word => word.Value.ToLowerInvariant()).Where(word => !Ignored.Contains(word))
+        .Distinct().Take(24));
+
     internal static bool WantsPhone(string question) => Regex.IsMatch(question, @"(?:تليفون|تلفون|هاتف|موبايل|جوال|رقمه|phone|mobile)", RegexOptions.IgnoreCase);
     internal static bool WantsName(string question) => Regex.IsMatch(question, @"(?:اسم الشخص|اسم المهندس|اسمه|اسم كامل|اسمه الكامل|full name|person.s name|name and)", RegexOptions.IgnoreCase);
     internal static bool WantsFrequency(string question) => Regex.IsMatch(question, @"(?:أكثر كلمة|اكتر كلمه|أكتر كلمة|تكرار|تكررت|most frequent|most common|word frequency)", RegexOptions.IgnoreCase);
+
+    internal static bool WantsAnalysis(string question) => Reference().IsMatch(question) && Regex.IsMatch(question,
+        @"(?:حل[ّ]?ل|لخ[ّ]?ص|استنتج|قارن|تحليل|ملخص|\banaly[sz]e\b|\bsummari[sz]e\b|\bcompare\b)", RegexOptions.IgnoreCase);
 
     internal static Passage? RequestedPhone(Passage[] passages) =>
         passages.FirstOrDefault(p => Phone().IsMatch(p.Text) && Regex.IsMatch(p.Text, @"phone|mobile|tel|هاتف|تليفون|موبايل", RegexOptions.IgnoreCase))
@@ -203,7 +237,7 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
         .Select(word => FieldNames.GetValueOrDefault(word, word));
 
     [GeneratedRegex(@"(?:فايل|ملف|مستند|مرفق|عقد|رخصة|خطاب|pdf|excel|xlsx|csv|docx|document|file|attachment|contract)", RegexOptions.IgnoreCase)] private static partial Regex Reference();
-    [GeneratedRegex(@"(?:جوه|جوة|داخل|مذكور|مكتوب|اقرا|اقرأ|استشهد|نص\s+(?:الملف|البند|السطر|العقد)|inside|according to|quote|stated|extract)", RegexOptions.IgnoreCase)] private static partial Regex ContentLocation();
+    [GeneratedRegex(@"(?:جوه|جوة|داخل|مذكور|مكتوب|اقرا|اقرأ|استشهد|حل[ّ]?ل|لخ[ّ]?ص|استنتج|قارن|تحليل|ملخص|نص\s+(?:الملف|البند|السطر|العقد)|inside|according to|quote|stated|extract|analy[sz]e|summari[sz]e|compare)", RegexOptions.IgnoreCase)] private static partial Regex ContentLocation();
     [GeneratedRegex(@"(?:مساح[هة]|مد[هة]|ميعاد|موعد|تاريخ|قيم[هة]|مبلغ|رقم|اسم|شرط|بند)\b[^؟.]{0,60}\b(?:في|بـ|حسب|من)\s+(?:ال)?(?:فايل|ملف|مستند|مرفق|عقد|رخص[هة]|خطاب)|(?:amount|date|deadline|clause|area)\b[^?.]{0,60}\b(?:in|from)\s+(?:the\s+)?(?:file|document|contract)", RegexOptions.IgnoreCase)] private static partial Regex FileAttribute();
     [GeneratedRegex(@"\b[A-Z]{1,8}(?:-[A-Z0-9]+)+\b", RegexOptions.IgnoreCase)] private static partial Regex ReferenceCode();
     [GeneratedRegex(@"[\p{L}\p{M}]+")] private static partial Regex FrequencyToken();

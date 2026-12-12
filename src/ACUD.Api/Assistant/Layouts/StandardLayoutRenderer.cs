@@ -24,13 +24,13 @@ public static class StandardLayoutRenderer
     {
         var landscape = string.Equals(orientation, "landscape", StringComparison.OrdinalIgnoreCase);
         var width = landscape ? 1600 : 1000;
-        var height = landscape ? 900 : 1420;
-        var mapWidth = landscape ? 1180 : 936;
-        var mapHeight = landscape ? 724 : 848;
-        var panelX = landscape ? 1244 : 32;
+        var height = landscape ? 1131 : 1420;
+        var mapWidth = landscape ? 1140 : 936;
+        var mapHeight = landscape ? height - 176 : 848;
+        var panelX = landscape ? 1200 : 32;
         var panelY = landscape ? 28 : 1030;
-        var panelWidth = landscape ? 320 : 936;
-        var panelHeight = landscape ? 820 : 358;
+        var panelWidth = landscape ? 368 : 936;
+        var panelHeight = landscape ? height - 64 : 358;
         var center = panelX + panelWidth / 2;
         var bodyDir = arabic ? "rtl" : "ltr";
         var legendRight = landscape ? panelX + panelWidth : panelX + 270;
@@ -68,6 +68,7 @@ public static class StandardLayoutRenderer
         {
             var (key, label) = legend[i];
             var count = pieces.Count(item => item.Classification == key);
+            if (count == 0) continue;
             var percentage = tenths[i] / 10d;
             var color = SvgMapBuilder.ClassificationColor(key);
             var y = panelY + 206 + i * 29;
@@ -82,7 +83,9 @@ public static class StandardLayoutRenderer
         var metaX = arabic ? panelX + panelWidth - 20 : landscape ? panelX + 20 : panelX + 520;
         var metaY = panelY + (landscape ? 600 : 125);
         var observedArea = parcel.GeometricAreaSqM is double measured ? $"{measured:N2} m²" : "—";
-        var areaName = string.IsNullOrWhiteSpace(parcel.District) ? parcel.ParcelNumber : parcel.District;
+        var areaName = parcel.ParcelNumber == "portfolio:all" ? (arabic ? "كل الأراضي المتاحة" : "Full authorized portfolio")
+            : parcel.District ?? parcel.ParcelNumber;
+        var licensed = pieces.Length > 0 ? 100d * pieces.Count(piece => piece.LicenseStatus is 1 or 3) / pieces.Length : 0;
         var subtitle = arabic ? $"العاصمة الإدارية الجديدة - {areaName} | قطاع التخطيط والمساحة - إدارة نظم المعلومات الجغرافية (GIS)"
             : $"New Administrative Capital - {areaName} | Planning and Survey - GIS Department";
         var roadLegend = parcel.RoadPaths is { Length: > 0 }
@@ -114,11 +117,12 @@ public static class StandardLayoutRenderer
               {{pie}}
               <g transform="translate({{metaX}},{{metaY}})" direction="{{bodyDir}}" text-anchor="start">
                 <text x="0" y="0" font-size="17" font-weight="750">{{Enc(arabic ? "بيانات اللوحة" : "Sheet information")}}</text>
-                <text x="0" y="30" font-size="13">{{Enc(parcel.IsGroup ? (arabic ? "المنطقة أو المجموعة" : "Area or group") : (arabic ? "رقم القطعة" : "Parcel"))}} · {{Enc(parcel.ParcelNumber)}}</text>
-                <text x="0" y="55" font-size="12">{{Enc(arabic ? "المساحة المسجّلة" : "Recorded area")}} · {{parcel.AreaSqM:N2}} m²</text>
+                <text x="0" y="30" font-size="13">{{Enc(parcel.IsGroup ? areaName : parcel.ParcelNumber)}} · {{pieces.Length}} {{Enc(arabic ? "قطعة" : "parcels")}}</text>
+                <text x="0" y="55" font-size="12">{{Enc(arabic ? "المساحة المسجّلة" : "Recorded area")}} · {{parcel.AreaSqM:N2}} m² · {{parcel.AreaFeddan:N3}} {{Enc(arabic ? "فدان" : "feddan")}}</text>
                 <text x="0" y="80" font-size="12">{{Enc(arabic ? "مساحة الشكل" : "Geometry area")}} · {{Enc(observedArea)}}</text>
-                <text x="0" y="105" font-size="12">{{Enc(crs)}}</text>
-                <text x="0" y="130" font-size="12">{{DateTimeOffset.UtcNow:yyyy-MM-dd}} · {{Enc("ACUD-GIS-" + parcel.ParcelNumber)}}</text>
+                <text x="0" y="105" font-size="12">{{Enc(arabic ? "نسبة القطع المرخصة" : "Licensed parcels")}} · {{licensed:0.#}}%</text>
+                <text x="0" y="130" font-size="12">{{Enc(crs)}}</text>
+                <text x="0" y="155" font-size="12">{{DateTimeOffset.UtcNow:yyyy-MM-dd}} · {{Enc("ACUD-GIS-" + parcel.ParcelNumber)}}</text>
               </g>
             </svg>
             """;
@@ -131,14 +135,13 @@ public static class StandardLayoutRenderer
 
     public static string WrapPrintHtml(string svgMarkup, string orientation, bool arabic)
     {
-        var wide = svgMarkup.Contains("""viewBox="0 0 1600 900" """, StringComparison.Ordinal);
-        var pageRule = wide ? "400mm 225mm" : string.Equals(orientation, "landscape", StringComparison.OrdinalIgnoreCase) ? "A4 landscape" : "A4 portrait";
+        var pageRule = string.Equals(orientation, "landscape", StringComparison.OrdinalIgnoreCase) ? "A4 landscape" : "A4 portrait";
         return $$"""
             <!doctype html><html lang="{{(arabic ? "ar" : "en")}}" dir="ltr"><head><meta charset="utf-8">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">
             <style>
             {{PdfFonts.CairoStyleRules}}
-            @page { size: {{pageRule}}; margin: {{(wide ? "0" : "8mm")}}; }
+            @page { size: {{pageRule}}; margin: 0; }
             html, body { margin: 0; padding: 0; background: #fff; font-family: 'Cairo', 'Noto Sans', 'Noto Sans Arabic', sans-serif; }
             svg { display: block; width: 100%; height: auto; max-height: 100vh; }
             </style></head><body>{{svgMarkup}}</body></html>

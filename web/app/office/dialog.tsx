@@ -7,6 +7,7 @@ import { usePreferences } from "../preferences";
 import { officeCopy } from "./copy";
 import type { InspectDocumentPayload } from "./types";
 import { textDirection } from "../lib/workspace";
+import { usePdfPreview } from "../lib/pdf-preview";
 
 export function OfficeDialog({ title, locked, onClose, children }: {
   title: string; locked?: boolean; onClose: () => void; children: ReactNode;
@@ -80,6 +81,9 @@ function PdfPreviewFrame({ title, source, download, name }: {
   const { locale } = usePreferences();
   const labels = officeCopy(locale);
   const ar = locale === "ar";
+  const isBlob = source.startsWith("blob:");
+  const preview = usePdfPreview(isBlob ? null : source);
+  const pdfUrl = isBlob ? source : preview?.url;
   const [isMobile, setIsMobile] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [pageCount, setPageCount] = useState(0);
@@ -94,7 +98,7 @@ function PdfPreviewFrame({ title, source, download, name }: {
   }, []);
 
   useEffect(() => {
-    if (!isMobile || !source || !canvasWrap.current) return;
+    if (!isMobile || !pdfUrl || !canvasWrap.current) return;
     let cancelled = false;
     const container = canvasWrap.current;
     container.innerHTML = "";
@@ -105,7 +109,7 @@ function PdfPreviewFrame({ title, source, download, name }: {
       try {
         const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        const loadingTask = pdfjs.getDocument({ url: source });
+        const loadingTask = pdfjs.getDocument({ url: pdfUrl });
         const pdf = await loadingTask.promise;
         if (cancelled) return;
         setPageCount(pdf.numPages);
@@ -138,10 +142,18 @@ function PdfPreviewFrame({ title, source, download, name }: {
     return () => {
       cancelled = true;
     };
-  }, [isMobile, source]);
+  }, [isMobile, pdfUrl]);
+
+  if (!pdfUrl) {
+    return <p className="office-note" role={preview?.failed ? "alert" : "status"}>
+      {preview?.failed
+        ? (ar ? "تعذرت معاينة الملف. جرّب تنزيل النسخة الأصلية." : "Preview unavailable. Try downloading the original file.")
+        : (ar ? "جارٍ تحميل المعاينة…" : "Loading preview…")}
+    </p>;
+  }
 
   if (!isMobile) {
-    return <iframe title={title} src={source} />;
+    return <iframe title={title} src={pdfUrl} />;
   }
 
   return (
@@ -152,7 +164,7 @@ function PdfPreviewFrame({ title, source, download, name }: {
           className="ui-button primary"
           onClick={event => {
             event.stopPropagation();
-            window.open(source, "_blank", "noopener,noreferrer");
+            window.open(pdfUrl, "_blank", "noopener,noreferrer");
           }}
         >
           <Icon name="file" size={16} />

@@ -10,6 +10,7 @@ public sealed class ActiveSessionContextState
     public List<Guid> ActiveFeatureIds { get; set; } = [];
     public string? ActiveParcelLabel { get; set; }
     public string? ActiveDistrict { get; set; }
+    public string? ActiveLayoutTarget { get; set; }
     public string? ActiveDeveloper { get; set; }
     public Guid[] LastDocumentIds { get; set; } = [];
     public string? LastToolName { get; set; }
@@ -167,7 +168,7 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
         var state = DeserializeContext(session.ActiveContextJson);
         state.PreferredLang = string.IsNullOrWhiteSpace(lang) ? state.PreferredLang : lang;
 
-        // Tier 2: Sliding window of last 6 messages (3 exchanges), stripping structured payloads (Zero-Stale-Data rule)
+        // Keep twelve exchanges and carry forward entity pointers. Fetch current facts from their source.
         var recent = await db.AssistantMessages
             .AsNoTracking()
             .Where(m => m.SessionId == session.SessionId)
@@ -195,6 +196,7 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
             LastDocumentIds = state.LastDocumentIds,
             LastToolName = state.LastToolName,
             ActiveDistrict = state.ActiveDistrict,
+            ActiveLayoutTarget = state.ActiveLayoutTarget,
             ActiveDeveloper = state.ActiveDeveloper,
             LastExportId = state.LastExportId,
             LastPlanId = state.LastPlanId
@@ -247,10 +249,20 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
         // Tier 1: Persist entity IDs & active pointers into active_context_json
         var state = DeserializeContext(session.ActiveContextJson);
         state.LastToolName = result.ToolName;
+        if (result.Layout is not null && toolParamsJson is not null)
+        {
+            using var parameters = JsonDocument.Parse(toolParamsJson);
+            if (parameters.RootElement.TryGetProperty("parcel_id", out var target) && target.ValueKind == JsonValueKind.String)
+                state.ActiveLayoutTarget = target.GetString();
+        }
         if (result.Documents is { Length: > 0 } files) state.LastDocumentIds = files.Where(file => file.CanOpen).Select(file => file.DocumentId).Distinct().Take(12).ToArray();
-        if (result.ContextFeatureIds is { Length: > 0 }) state.ActiveFeatureIds = result.ContextFeatureIds.ToList();
+        if (result.ContextFeatureIds is { Length: > 0 } ids) state.ActiveFeatureIds = ids.ToList();
         if (!string.IsNullOrWhiteSpace(result.ContextParcelLabel)) state.ActiveParcelLabel = result.ContextParcelLabel;
-        if (!string.IsNullOrWhiteSpace(result.ContextDistrict)) state.ActiveDistrict = result.ContextDistrict;
+        if (!string.IsNullOrWhiteSpace(result.ContextDistrict))
+        {
+            state.ActiveDistrict = result.ContextDistrict;
+            if (result.ContextParcelLabel is null) state.ActiveParcelLabel = null;
+        }
         if (!string.IsNullOrWhiteSpace(result.ContextDeveloper)) state.ActiveDeveloper = result.ContextDeveloper;
         if (result.ContextExportId is Guid eid) state.LastExportId = eid;
         if (result.ContextPlanId is Guid pid) state.LastPlanId = pid;

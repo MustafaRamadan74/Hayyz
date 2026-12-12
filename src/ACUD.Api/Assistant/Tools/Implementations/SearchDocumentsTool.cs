@@ -35,7 +35,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         var followup = DocumentEvidence.IsReferenceToPrevious(question) ||
             (DocumentEvidence.IsDocumentFollowup(question) && !Regex.IsMatch(question, @"فايلين|ملفين|\btwo\b|\bnew\b|جديد", RegexOptions.IgnoreCase));
         var previousDocuments = followup && !shortCode.Success && !DocumentEvidence.NamesAFile(question)
-            && (string.IsNullOrWhiteSpace(parcelId) || DocumentEvidence.IsReferenceToPrevious(question)) ? context.LastDocumentIds : [];
+            && string.IsNullOrWhiteSpace(parcelId) ? context.LastDocumentIds : [];
         if (previousDocuments.Length == 0 && followup && !DocumentEvidence.NamesAFile(question) && string.IsNullOrWhiteSpace(parcelId))
             parcelId = context.ActiveParcelLabel;
 
@@ -67,6 +67,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             parcelId = candidates[0].Label;
         }
         var normSearch = contentSearch || featureFilter.HasValue || previousDocuments.Length > 0 || rawQuery.Length == 0 ? null : rawQuery;
+        var textQuery = contentSearch ? DocumentEvidence.IndexTerms(question) : "";
 
         var rows = await db.Database.SqlQuery<UnifiedDocRow>($"""
             WITH all_docs AS (
@@ -182,6 +183,18 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                     SELECT 1 FROM auth.effective_grants g
                     WHERE g.user_id = {actor} AND g.scope_id = si.scope_id AND g.layer_id = si.layer_id AND g.action = 'View'
                 )
+                UNION ALL
+
+                SELECT 'message_attachment', v.document_id, v.version_no, NULL::uuid, NULL::text,
+                    v.title, v.original_filename, lower(coalesce(substring(v.original_filename FROM '\.[^.]+$'),'')),
+                    v.content_type, v.size_bytes::bigint, v.sha256_hex, v.uploaded_at,
+                    true, true,
+                    '/api/v1/chat/messages/' || v.message_id || '/attachments/' || v.document_id || '?inline=1',
+                    '/api/v1/chat/messages/' || v.message_id || '/attachments/' || v.document_id,
+                    NULL::text
+                FROM chat.message_document_versions v
+                WHERE EXISTS (SELECT FROM chat.members m JOIN auth.users u ON u."Id"=m.user_id
+                    WHERE m.conversation_id=v.conversation_id AND m.user_id={actor} AND u."IsActive")
             )
             SELECT
                 source_type AS "SourceType",
@@ -220,7 +233,10 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                       ELSE file_extension LIKE '%' || {fileType} || '%'
                   END
               ))
-            ORDER BY approved DESC, uploaded_at DESC
+            ORDER BY (CASE WHEN {textQuery} <> '' AND can_open THEN EXISTS (
+                SELECT FROM docs.document_text_index i WHERE i.document_id=all_docs.document_id AND i.version_no=all_docs.version_no
+                    AND i.tsv @@ websearch_to_tsquery('simple', {textQuery})
+            ) ELSE false END) DESC, approved DESC, uploaded_at DESC
             LIMIT CASE WHEN {contentSearch} THEN 251 ELSE 40 END
             """).ToListAsync(token);
 
@@ -233,7 +249,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         {
             var readable = new List<(AssistantDocumentItem File, DocumentEvidence.Passage[] Text, int Score)>();
             var incomplete = items.Length > 250;
-            foreach (var file in items.Where(item => item.CanOpen && item.SourceType is "feature_document" or "planning_cad_source")
+            foreach (var file in items.Where(item => item.CanOpen && item.SourceType is "feature_document" or "planning_cad_source" or "message_attachment")
                 .DistinctBy(item => (item.DocumentId, item.VersionNo)).Take(250))
             {
                 try
@@ -253,6 +269,9 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             var ar = new List<string>();
             var en = new List<string>();
             var cited = new List<AssistantDocumentItem>();
+            var analysis = DocumentEvidence.WantsAnalysis(question) && !DocumentEvidence.WantsPhone(question)
+                && !DocumentEvidence.WantsName(question) && !DocumentEvidence.WantsFrequency(question);
+            var excerpts = new List<object>();
             void Add(AssistantDocumentItem file, string arabic, string english)
             {
                 ar.Add(arabic); en.Add(english); cited.Add(file);
@@ -310,9 +329,13 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             if (!DocumentEvidence.WantsPhone(question) && !DocumentEvidence.WantsName(question) && !DocumentEvidence.WantsFrequency(question))
             {
                 foreach (var entry in sorted.Take(5))
-                    foreach (var passage in DocumentEvidence.Rank(entry.Text, question).Take(1))
+                    foreach (var passage in DocumentEvidence.Rank(entry.Text, question).Take(analysis ? 2 : 1))
+                    {
+                        if (entry.File.SourceType != "message_attachment")
+                            excerpts.Add(new { file = entry.File.OriginalFilename, parcel = entry.File.ParcelLabel, passage.Location, passage.Text });
                         Add(entry.File, $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}",
                             $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}");
+                    }
             }
 
             var shown = cited.DistinctBy(file => (file.DocumentId, file.VersionNo)).ToArray();
@@ -330,7 +353,8 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             {
                 Status = cited.Count > 0 ? "Answered" : "NoEvidence", ToolName = Name, Mode = "document_content",
                 AnswerAr = string.Join("\n\n", ar), AnswerEn = string.Join("\n\n", en),
-                SummaryFacts = new { files = shown.Length }, Documents = shown,
+                SummaryFacts = new { files = shown.Length, excerpts }, Documents = shown,
+                AllowDocumentNarration = analysis && excerpts.Count > 0 && shown.All(file => file.SourceType != "message_attachment"),
                 HighlightFeatureIds = shown.Where(file => file.FeatureId.HasValue).Select(file => file.FeatureId!.Value).Distinct().ToArray(),
                 ContextParcelLabel = parcelId
             };

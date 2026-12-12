@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fragment, useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "../../icons";
+import { getTextDirection } from "../../lib/bidi";
 import type {
   AssistantDocumentItem,
   AssistantLayoutResult,
@@ -51,15 +52,14 @@ export default function AssistantTurnCard({
   onRegenerate: (turn: ConversationTurn) => void;
   onExportBriefPdf: (turn: ConversationTurn) => void;
 }) {
-  const ar = locale === "ar";
-  const inspectRole = primaryParcelRole(roles);
   const { reply } = turn;
+  const ar = (reply.lang ?? locale) === "ar";
+  const inspectRole = primaryParcelRole(roles);
   const providerModel = reply.provider?.match(/\(([^)]+)\)/)?.[1] ?? reply.provider;
   const model = providerModel && !reply.provider?.startsWith("acud-db") ? providerModel.split("/").at(-1) : undefined;
   const timeFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const time = (stamp: string) => <time className="ai-message-time" dateTime={stamp}>{timeFormat.format(new Date(stamp))}</time>;
-  const answerArabic = reply.lang ? reply.lang === "ar" : ar;
-  const answer = answerArabic ? (reply.answerAr || reply.answerEn || "") : (reply.answerEn || reply.answerAr || "");
+  const answer = (ar ? reply.answerAr : reply.answerEn) ?? "";
 
   async function copyNarrative() {
     if (!answer) return;
@@ -75,7 +75,7 @@ export default function AssistantTurnCard({
     <article className="ai-turn">
       <div className="ai-user-msg">
         {turn.parcelHint && <span className="ai-parcel-pill">{turn.parcelHint}</span>}
-        <p dir={answerArabic ? "rtl" : "auto"}>{turn.question}</p>
+        <p dir={getTextDirection(turn.question)}>{turn.question}</p>
         {time(turn.askedAt)}
       </div>
 
@@ -99,7 +99,7 @@ export default function AssistantTurnCard({
           </div>
         )}
 
-        {answer && <div className="ai-answer-body" dir={answerArabic ? "rtl" : "auto"}>{renderFormattedText(answer)}</div>}
+        {answer && <div className="ai-answer-body" dir={getTextDirection(answer)}>{renderFormattedText(answer)}</div>}
 
         {/* ChooseParcel disambiguation list */}
         {reply.status === "ChooseParcel" && reply.matches && reply.matches.length > 0 && (
@@ -285,7 +285,7 @@ export default function AssistantTurnCard({
                   <div className="ai-doc-info">
                     <Icon name="file" size={16} />
                     <div>
-                      <strong dir="auto">{doc.originalFilename}</strong>
+                      <strong dir={getTextDirection(doc.originalFilename)} title={doc.originalFilename}>{doc.originalFilename}</strong>
                       <small>
                         {doc.parcelLabel ? `${doc.parcelLabel} · ` : ""}
                         {doc.fileExtension.toUpperCase()} · {(doc.sizeBytes / 1024).toFixed(1)} KB

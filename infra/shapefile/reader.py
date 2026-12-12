@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from cad import DWG_VERSIONS, MAX_CAD_UPLOAD, UNIT_METRES, convert_dwg_to_dxf
+from document_reader import MAX_DOCUMENT_BYTES, extract_document
 
 MAX_UPLOAD = 250 * 1024 * 1024
 MAX_EXPANDED = 768 * 1024 * 1024
@@ -683,6 +684,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route = urlsplit(self.path)
+        if route.path == "/extract-text":
+            self.read_document(parse_qs(route.query))
+            return
         if route.path == "/cad":
             self.read_cad(parse_qs(route.query))
             return
@@ -713,6 +717,24 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError, RuntimeError, UnicodeError, struct.error) as error:
             message = str(error) if isinstance(error, ValueError) else f"The spatial file could not be decoded ({type(error).__name__})."
             self.send_json(422, {"message": message})
+        finally:
+            SLOTS.release()
+
+    def read_document(self, query):
+        if not SLOTS.acquire(blocking=False):
+            self.send_json(503, {"message": "Document reader is busy."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= MAX_DOCUMENT_BYTES:
+                self.send_json(413, {"message": "Document is empty or too large to index."})
+                return
+            source = self.rfile.read(length)
+            if len(source) != length:
+                raise ValueError("Incomplete document body.")
+            self.send_json(200, extract_document(query.get("filename", [""])[0], source))
+        except Exception as error:
+            self.send_json(422, {"message": "Unable to extract document text.", "type": type(error).__name__})
         finally:
             SLOTS.release()
 

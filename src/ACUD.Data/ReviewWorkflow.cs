@@ -48,6 +48,7 @@ public sealed class ReviewWorkflow(ACUDDbContext db, ReviewPublication publicati
             FROM review.change_requests r
             WHERE review.request_access(r.request_id, {actor})
               AND r.status = 'submitted'
+              AND review.is_gis_reviewer({actor})
             """).SingleAsync(token);
 
     public Task<List<PendingReviewFeature>> PendingFeaturesAsync(Guid actor, CancellationToken token) =>
@@ -272,6 +273,7 @@ public sealed class ReviewWorkflow(ACUDDbContext db, ReviewPublication publicati
 
     public async Task ApproveAsync(Guid id, Guid actor, CancellationToken token, string? decisionReason = null)
     {
+        if (!await IsReviewerAsync(actor, token)) throw Forbidden("Only a GIS reviewer can decide submissions.");
         var request = await ReadAsync(id, actor, token) ?? throw Missing();
         if (request.ProposerId == actor) throw Forbidden("A proposer cannot approve their own request.");
         if (request.Status == "approved" && request.ReviewerId == actor) return;
@@ -305,6 +307,7 @@ public sealed class ReviewWorkflow(ACUDDbContext db, ReviewPublication publicati
 
     public async Task RejectAsync(Guid id, Guid actor, string reason, CancellationToken token)
     {
+        if (!await IsReviewerAsync(actor, token)) throw Forbidden("Only a GIS reviewer can decide submissions.");
         await using var transaction = await db.Database.BeginTransactionAsync(token);
         var request = await LockAsync(id, actor, token);
         if (request.ProposerId == actor) throw Forbidden("A proposer cannot reject their own request.");
@@ -317,6 +320,9 @@ public sealed class ReviewWorkflow(ACUDDbContext db, ReviewPublication publicati
             """, token);
         await transaction.CommitAsync(token);
     }
+
+    private Task<bool> IsReviewerAsync(Guid actor, CancellationToken token) =>
+        db.Database.SqlQuery<bool>($"SELECT review.is_gis_reviewer({actor}) AS \"Value\"").SingleAsync(token);
 
     public async Task<Guid> ReviseAsync(Guid id, Guid actor, CancellationToken token)
     {

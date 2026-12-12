@@ -52,7 +52,7 @@ try
             await DemoFixtures.ApplyAsync(db, profile, legacyFixtures);
             break;
         default:
-            Console.Error.WriteLine("Use accounts provision --if-missing, accounts reset USER, or seed --profile small|medium|stress|city50.");
+            Console.Error.WriteLine("Use accounts provision --if-missing, accounts reset USER, or seed --profile small|medium|stress|city50|nac259.");
             return 2;
     }
     return 0;

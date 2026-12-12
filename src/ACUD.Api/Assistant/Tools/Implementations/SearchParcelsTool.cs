@@ -14,6 +14,9 @@ public sealed class SearchParcelsTool(ACUDDbContext db) : IAssistantTool
 
     public async Task<ToolExecutionResult> ExecuteAsync(Guid actor, JsonElement args, ToolExecutionContext context, CancellationToken token)
     {
+        if (GetBool(args, "district_summary") == true)
+            return await SummarizeDistrictsAsync(actor, token);
+
         var query = GetString(args, "query");
         var district = GetString(args, "district");
         var developer = GetString(args, "developer");
@@ -203,11 +206,35 @@ public sealed class SearchParcelsTool(ACUDDbContext db) : IAssistantTool
             HighlightReasonAr = totalMatches == 1 ? $"تظليل القطعة {first.ParcelNumber}" : $"تظليل {items.Length} قطعة مطابقة",
             Followups = followups,
             ContextFeatureIds = items.Take(10).Select(i => i.FeatureId).ToArray(),
-            ContextParcelLabel = totalMatches == 1 ? first.ParcelNumber : null,
+            ContextParcelLabel = totalMatches == 1 && district is null ? first.ParcelNumber : null,
             ContextDistrict = district ?? (items.Select(i => i.District).Distinct().Count() == 1 ? first.District : null),
             ContextDeveloper = developer
         };
     }
+
+    private async Task<ToolExecutionResult> SummarizeDistrictsAsync(Guid actor, CancellationToken token)
+    {
+        var districts = await db.Database.SqlQuery<DistrictSummary>($"""
+            SELECT trim(p.district) AS "District", count(*)::int AS "ParcelCount",
+                   sum(coalesce(nullif(p.attributes->>'total_area','')::double precision,public.ST_Area(p.shape))) AS "AreaSqM"
+            FROM catalog.feature_read p JOIN gis.feature_registry r USING(feature_id)
+            WHERE p.layer_id='cp_parcel' AND NOT r.archived AND nullif(trim(p.district),'') IS NOT NULL
+                AND docs.feature_has_grant(p.feature_id,{actor},'View')
+            GROUP BY trim(p.district)
+            ORDER BY trim(p.district)
+            """).ToListAsync(token);
+        return new ToolExecutionResult
+        {
+            Status = districts.Count > 0 ? "Answered" : "NoEvidence", ToolName = Name, Mode = "district_summary",
+            AnswerAr = districts.Count == 0 ? "مفيش أحياء مسجلة ضمن القطع المتاحة لك."
+                : string.Join("\n\n", districts.Select(d => $"**{d.District}** — {d.ParcelCount} قطعة · {d.AreaSqM:N2} م² · {d.AreaSqM / 4200.8335:N3} فدان")),
+            AnswerEn = districts.Count == 0 ? "No districts are registered for your authorized parcels."
+                : string.Join("\n\n", districts.Select(d => $"**{d.District}** — {d.ParcelCount} parcels · {d.AreaSqM:N2} m² · {d.AreaSqM / 4200.8335:N3} feddan")),
+            SummaryFacts = new { districts }
+        };
+    }
+
+    private sealed record DistrictSummary(string District, int ParcelCount, double AreaSqM);
 
     private static string? GetString(JsonElement el, string key) =>
         el.ValueKind == JsonValueKind.Object && el.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.String

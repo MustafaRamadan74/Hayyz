@@ -183,6 +183,7 @@ public sealed class ToolExecutionResult
     public Guid? ExportToken { get; init; }
     public AssistantTablePreview? Table { get; init; }
     public AssistantDocumentItem[]? Documents { get; init; }
+    public bool AllowDocumentNarration { get; init; }
     public AssistantComparisonPayload? Comparison { get; init; }
     public AssistantHistoryEntry[]? History { get; init; }
     public AssistantQualityAuditPayload? QualityAudit { get; init; }

@@ -223,12 +223,12 @@ public sealed partial class PlanningSourcesController(
                 "planning_source_uploaded",
                 $"Planning source uploaded: {title}",
                 $"تم رفع ملف تخطيط جديد: {title}",
-                "/workspace/editor",
+                receipt.TicketId is Guid submitted ? $"/workspace/review?ticket={submitted}" : "/workspace/review",
                 layerId,
                 resolvedScope,
                 features.Length > 0 ? features[0] : null,
                 null,
-                nameof(AccessAction.ProposeEdit)));
+                nameof(AccessAction.Review)));
             return CreatedAtRoute(nameof(TicketsController.Ticket), new { ticketId = receipt.TicketId }, receipt);
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
@@ -290,7 +290,9 @@ public sealed partial class PlanningSourcesController(
         if (download)
             return File(file.Content, mediaType, filename);
         Response.Headers.ContentType = mediaType;
-        Response.Headers.ContentDisposition = $"inline; filename=\"{filename.Replace("\"", "_")}\"";
+        var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+        disposition.SetHttpFileName(filename);
+        Response.Headers.ContentDisposition = disposition.ToString();
         return File(file.Content, mediaType);
     }
 

@@ -188,6 +188,7 @@ export default function EditMap({
   onClearSelection,
   onToolSelect,
   onStylePreview,
+  onSaveReview,
   selectedCount,
   cadTraceControl,
   cad,
@@ -227,6 +228,7 @@ export default function EditMap({
   onClearSelection: () => void;
   onToolSelect: (op: Operation) => void;
   onStylePreview: () => void;
+  onSaveReview?: () => void;
   cad: CadOverlay | undefined;
   trace: TraceMode | null;
   onTrace: (wkt: string) => void;
@@ -861,6 +863,10 @@ export default function EditMap({
               <Icon name={item.icon} size={17} />
             </button>
           ))}
+          <button type="button" className="editor-rail-btn" disabled={!onSaveReview}
+            title={locale === "ar" ? "حفظ وإرسال للمراجعة" : "Save and submit for review"} onClick={onSaveReview}>
+            {locale === "ar" ? "حفظ" : "Save"}
+          </button>
           {cadTraceControl && (
             <button
               type="button"

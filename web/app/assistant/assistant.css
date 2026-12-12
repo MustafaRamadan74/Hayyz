@@ -617,20 +617,21 @@
 .ai-pager { display: flex; justify-content: flex-end; align-items: center; gap: 10px; font-size: 0.8rem; }
 
 /* Documents & Timeline & Audit */
-.ai-doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+.ai-doc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 8px; }
 .ai-doc-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 9px 11px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.ai-doc-info { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ai-doc-info { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 150px; }
 .ai-doc-info div { display: flex; flex-direction: column; min-width: 0; }
-.ai-doc-info strong { font-size: 0.81rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-doc-info strong { font-size: 0.81rem; overflow-wrap: anywhere; }
 .ai-doc-info small { font-size: 0.72rem; color: var(--muted); }
 
 .ai-audit-list { display: flex; flex-direction: column; gap: 8px; }

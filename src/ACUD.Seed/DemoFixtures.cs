@@ -12,9 +12,10 @@ internal static class DemoFixtures
 
     public static async Task ApplyAsync(ACUDDbContext db, string profile, bool legacyFixtures = false)
     {
-        if (profile == "city50")
+        if (profile is "city50" or "nac259")
         {
             await ApplyCityAsync(db);
+            if (profile == "nac259") await ApplyNacAsync(db);
             return;
         }
         var extra = profile switch
@@ -22,7 +23,7 @@ internal static class DemoFixtures
             "small" => 0,
             "medium" => 1000,
             "stress" => 10000,
-            _ => throw new InvalidOperationException("Select a seed profile: small, medium, stress or city50.")
+            _ => throw new InvalidOperationException("Select a seed profile: small, medium, stress, city50 or nac259.")
         };
         await using var transaction = await db.Database.BeginTransactionAsync();
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(22992, 601)");
@@ -58,6 +59,16 @@ internal static class DemoFixtures
         }
         await transaction.CommitAsync();
         Console.WriteLine($"Demo fixtures are ready for profile {profile}.");
+    }
+
+    private static async Task ApplyNacAsync(ACUDDbContext db)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(22992, 601)");
+        await db.Database.ExecuteSqlAsync($"SELECT set_config('hayyiz.actor_id', {DemoAccount.Active[3].Id.ToString()}, true)");
+        await ExecuteResourceAsync(db, "demo-nac259.sql");
+        await transaction.CommitAsync();
+        Console.WriteLine("NAC seed checked: 259 new-source parcels and the original City50 records.");
     }
 
     private static async Task ApplyCityAsync(ACUDDbContext db)
@@ -122,6 +133,13 @@ internal static class DemoFixtures
         command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction()
             ?? throw new InvalidOperationException("Fixture SQL requires an active transaction.");
         var sql = await reader.ReadToEndAsync();
+        if (name == "demo-nac259.sql")
+        {
+            using var dataset = new StreamReader(DevelopmentSetup.Resource("nac_real_lands_final.geojson"));
+            var geoJson = await dataset.ReadToEndAsync();
+            if (geoJson.Contains("$nac259$", StringComparison.Ordinal)) throw new InvalidOperationException("Invalid NAC dataset delimiter.");
+            sql = sql.Replace("__NAC259_GEOJSON__", geoJson, StringComparison.Ordinal);
+        }
         command.CommandText = name == "demo-city50.sql" ? Round7Footprints.Bind(sql) : sql;
         await command.ExecuteNonQueryAsync();
     }

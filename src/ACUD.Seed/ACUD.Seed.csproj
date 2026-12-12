@@ -4,6 +4,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../ACUD.Data/ACUD.Data.csproj" />
     <EmbeddedResource Include="../ACUD.Data/Schema/demo-*.sql" Link="Sql/%(Filename)%(Extension)" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../ACUD.Data/Schema/nac_real_lands_final.geojson" LogicalName="nac_real_lands_final.geojson" />
     <EmbeddedResource Include="Samples/*" LogicalName="sample.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

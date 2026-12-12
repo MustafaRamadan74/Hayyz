@@ -76,7 +76,7 @@ export default async function RoleWorkspace({ params, searchParams }: {
   const initialShare = Number.isFinite(saved) ? clampShare(saved) : workspaceShare(role);
   const shell = (child: React.ReactNode) => <WorkspaceShell roles={roles} profile={profile}>{child}</WorkspaceShell>;
 
-  if (role === "review") return shell(<ReviewWorkbench profile={profile} initialShare={initialShare} initialRequest={readId(query.request)} initialFeature={readId(query.feature)} />);
+  if (role === "review") return shell(<ReviewWorkbench profile={profile} initialShare={initialShare} initialRequest={readId(query.request)} initialFeature={readId(query.feature)} initialTicket={readId(query.ticket)} />);
   if (role === "editor") {
     const catalog = await readCatalog();
     const samples = catalog.extent && catalog.primaryLayer

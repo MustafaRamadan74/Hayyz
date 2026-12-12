@@ -15,6 +15,7 @@ import { importCopy } from "../imports/copy";
 import { jobLink } from "../imports/model";
 import { reviewCopy } from "./copy";
 import ReviewComparison from "./comparison";
+import PlanningReview from "./planning-review";
 import { RequestHistory } from "./history";
 import { idLabel, requestPath, type ReviewEvidence, type ReviewItem, type ReviewRecord, type ReviewSummary, type Status } from "./model";
 import ParcelFile, { type FileTab } from "../office/parcel-file";
@@ -26,8 +27,8 @@ const empty: ReviewItem[] = [];
 const pageSize = 10;
 type Decision = "approve" | "reject";
 
-export default function ReviewWorkbench({ initialShare, initialRequest, initialFeature, profile }: {
-  initialShare: number; initialRequest?: string; initialFeature?: string; profile: Profile;
+export default function ReviewWorkbench({ initialShare, initialRequest, initialFeature, initialTicket, profile }: {
+  initialShare: number; initialRequest?: string; initialFeature?: string; initialTicket?: string; profile: Profile;
 }) {
   const { locale, copy } = usePreferences();
   const labels = reviewCopy(locale);
@@ -149,6 +150,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
   }
 
   const panel = <div className="pane-inner review-panel">
+    <PlanningReview initialTicket={initialTicket} />
     <section aria-labelledby={uid + "-queue"} className="review-queue-panel">
       <div className="review-row"><h2 id={uid + "-queue"}>{copy.reviewQueue}</h2>
         <label>{labels.statusFilter}<select value={filter} disabled={busy} onChange={event => {

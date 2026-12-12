@@ -101,6 +101,7 @@ builder.Services.AddScoped<ExportTokenManager>();
 builder.Services.AddScoped<SvgMapBuilder>();
 builder.Services.AddScoped<IAssistantTool, SearchParcelsTool>();
 builder.Services.AddScoped<DocumentEvidence>();
+builder.Services.AddHostedService<DocumentTextWorker>();
 builder.Services.AddScoped<IAssistantTool, SearchDocumentsTool>();
 builder.Services.AddScoped<IAssistantTool, GetDashboardMetricsTool>();
 builder.Services.AddScoped<IAssistantTool, GenerateParcelLayoutTool>();

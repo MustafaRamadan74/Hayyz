@@ -24,7 +24,7 @@ public sealed class TicketsController(TicketWork work, WorkSignals signals) : Co
 
     [HttpGet]
     public Task<List<TicketSummary>> List([FromQuery, Range(1, 10_000)] int page = 1,
-        CancellationToken token = default) => work.ListAsync(Actor, null, page, token);
+        [FromQuery] bool pendingPlanning = false, CancellationToken token = default) => work.ListAsync(Actor, null, page, token, pendingPlanning);
 
     [HttpGet("assignment-queue")]
     public Task<List<AssignmentSummary>> AssignmentQueue([FromQuery, Range(1,10_000)] int page = 1,

@@ -14,7 +14,7 @@ namespace ACUD.Api.Assistant.Tools.Implementations;
 public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder mapBuilder) : IAssistantTool
 {
     public string Name => "generate_parcel_layout";
-    public string Description => "Generate calibrated SVG/PDF parcel layouts or template overlays in WGS 1984 UTM Zone 36N.";
+    public string Description => "Generate calibrated SVG/PDF layouts for parcels, districts, or the authorized portfolio in EPSG:22992.";
     public JsonElement ParametersSchema => default;
 
     public async Task<ToolExecutionResult> ExecuteAsync(Guid actor, JsonElement args, ToolExecutionContext context, CancellationToken token)
@@ -110,13 +110,21 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             pdfUrl,
             svgUrl);
 
-        var answerEn = parcelSvg.IsGroup ? $"Generated the layout for **{parcelSvg.ParcelNumber}** using **{parcelSvg.ClassifiedParcels?.Length}** authorized parcels and shares by {(byArea ? "area" : "count")}." : template is not null
+        var fullPortfolio = parcelId.Equals("portfolio:all", StringComparison.OrdinalIgnoreCase);
+        var scopeEn = fullPortfolio ? "the full authorized portfolio" : parcelSvg.District ?? parcelSvg.ParcelNumber;
+        var scopeAr = fullPortfolio ? "كل الأراضي المتاحة لك" : parcelSvg.District ?? parcelSvg.ParcelNumber;
+        var arabic = context.Language == "ar";
+        var opposite = effOrientation == "portrait" ? "landscape" : "portrait";
+        var oppositeAr = opposite == "portrait" ? "طولية" : "أفقية";
+        var changeOrientation = new AssistantSuggestedAction("Switch orientation", "تبديل اتجاه اللوحة",
+            arabic ? $"اعمل اللوحة الهندسية الحالية {oppositeAr}" : $"Generate the current layout in {opposite}", Name);
+        var answerEn = parcelSvg.IsGroup ? $"Generated the layout for **{scopeEn}** using **{parcelSvg.ClassifiedParcels?.Length}** authorized parcels and shares by {(byArea ? "area" : "count")}." : template is not null
             ? $"Generated template-overlaid sheet for parcel **{parcelSvg.ParcelNumber}** ({parcelSvg.AreaSqM:N2} m² / {parcelSvg.AreaFeddan:0.####} Feddan) using official template **{template.Name}** with mask background coverage."
-            : $"Generated standard vector cartographic layout ({effOrientation}) for parcel **{parcelSvg.ParcelNumber}** ({parcelSvg.AreaSqM:N2} m² / {parcelSvg.AreaFeddan:0.####} Feddan) in WGS 1984 UTM Zone 36N.";
+            : $"Generated standard vector cartographic layout ({effOrientation}) for parcel **{parcelSvg.ParcelNumber}** ({parcelSvg.AreaSqM:N2} m² / {parcelSvg.AreaFeddan:0.####} Feddan) in EPSG:22992.";
 
-        var answerAr = parcelSvg.IsGroup ? $"اتعملت لوحة **{parcelSvg.ParcelNumber}** من **{parcelSvg.ClassifiedParcels?.Length}** قطعة متاحة، والنسب حسب {(byArea ? "المساحة" : "عدد القطع")}." : template is not null
+        var answerAr = parcelSvg.IsGroup ? $"اتعملت لوحة **{scopeAr}** من **{parcelSvg.ClassifiedParcels?.Length}** قطعة متاحة، والنسب حسب {(byArea ? "المساحة" : "عدد القطع")}." : template is not null
             ? $"تم إسقاط بيانات وخريطة القطعة **{parcelSvg.ParcelNumber}** ({parcelSvg.AreaSqM:N2} م² / {parcelSvg.AreaFeddan:0.####} فدان) فوق القالب المعتمد **{template.Name}** مع تفعيل التغطية اللونية للنصوص السابقة."
-            : $"تم توليد اللوحة المعمارية المتجهة ({(effOrientation == "landscape" ? "عرضي" : "طولي")}) للقطعة **{parcelSvg.ParcelNumber}** بمساحة **{parcelSvg.AreaSqM:N2} م²** ({parcelSvg.AreaFeddan:0.####} فدان) بنظام WGS 1984 UTM Zone 36N.";
+            : $"تم توليد اللوحة الهندسية ({(effOrientation == "landscape" ? "عرضية" : "طولية")}) للقطعة **{parcelSvg.ParcelNumber}** بمساحة **{parcelSvg.AreaSqM:N2} م²** ({parcelSvg.AreaFeddan:0.####} فدان) بنظام الإحداثيات EPSG:22992.";
 
         return new ToolExecutionResult
         {
@@ -146,12 +154,10 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             HighlightReasonEn = $"Layout sheet generated for {parcelSvg.ParcelNumber}",
             HighlightReasonAr = $"تم توليد لوحة للقطعة {parcelSvg.ParcelNumber}",
             Layout = layoutResult,
-            Followups =
-            [
-                new("Switch Orientation", "تبديل الاتجاه (طولي/عرضي)", $"Generate {(effOrientation == "portrait" ? "landscape" : "portrait")} layout for {parcelSvg.ParcelNumber}", "generate_parcel_layout"),
-                new("Open Parcel Documents", "استعراض مستندات القطعة", $"Show documents for {parcelSvg.ParcelNumber}", "search_documents"),
-                new("Executive Brief PDF", "صياغة موجز تنفيذي للقطعة", $"Generate executive brief for parcel {parcelSvg.ParcelNumber}", "generate_executive_brief")
-            ],
+            Followups = parcelSvg.IsGroup ? [changeOrientation] :
+                [changeOrientation,
+                    new("Open parcel documents", "استعراض مستندات القطعة", arabic ? $"اعرض مستندات {parcelSvg.ParcelNumber}" : $"Show documents for {parcelSvg.ParcelNumber}", "search_documents"),
+                    new("Executive brief PDF", "موجز تنفيذي للقطعة", arabic ? $"اعمِل موجز تنفيذي للقطعة {parcelSvg.ParcelNumber}" : $"Generate executive brief for parcel {parcelSvg.ParcelNumber}", "generate_executive_brief")],
             ContextFeatureIds = parcelSvg.ClassifiedParcels?.Select(piece => piece.FeatureId).ToArray() ?? [parcelSvg.FeatureId],
             ContextParcelLabel = parcelSvg.IsGroup ? null : parcelSvg.ParcelNumber,
             ContextDistrict = parcelSvg.District

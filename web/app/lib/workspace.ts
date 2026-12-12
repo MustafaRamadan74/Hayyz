@@ -49,9 +49,4 @@ export const canUseAssistant = (profile: Profile) => profile.grants.some(allowed
 export const primaryParcelRole = (roles: WorkspaceRole[]): WorkspaceRole =>
   roles.find(r => r === "office" || r === "planning" || r === "board" || r === "editor") ?? roles[0];
 
-export function textDirection(value: string): "ltr" | "rtl" {
-  for (const letter of value) {
-    if (/\p{Letter}/u.test(letter) && /\p{Script_Extensions=Arabic}/u.test(letter)) return "rtl";
-  }
-  return "ltr";
-}
+export { getTextDirection as textDirection } from "./bidi";

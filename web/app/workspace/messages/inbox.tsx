@@ -8,6 +8,7 @@ import { usePreferences } from "../../preferences";
 import { readOffice } from "../../office/data";
 import { FilePreview } from "../../office/dialog";
 import { sessionUpload, sessionWrite } from "../../lib/session-client";
+import { getTextDirection } from "../../lib/bidi";
 import "./inbox.css";
 
 type Person = { userId: string; userName: string };
@@ -343,12 +344,12 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
             className="ui-button secondary">{labels.history}</button>}
           {messages.length ? <ol className="chat-history" aria-live="polite">{messages.map(message => <li key={message.messageId}
             className={message.senderId === actor ? "chat-own" : undefined}>
-            {message.replyToId && <blockquote dir="auto">{message.replyBody || labels.unnamed}</blockquote>}
-            {message.body && <p dir="auto">{message.body}</p>}
+            {message.replyToId && <blockquote dir={getTextDirection(message.replyBody || labels.unnamed)}>{message.replyBody || labels.unnamed}</blockquote>}
+            {message.body && <p dir={getTextDirection(message.body)}>{message.body}</p>}
             {message.attachments.map(file => <button key={file.documentId} type="button" className="chat-file-btn"
               disabled={openingDoc}
               onClick={() => void openDocument("/api/v1/chat/messages/" + message.messageId + "/attachments/" + file.documentId, file.name)}>
-              <bdi dir="auto">{file.name}</bdi></button>)}
+              <bdi dir={getTextDirection(file.name)}>{file.name}</bdi></button>)}
             {message.hasFeatureDocument && <button type="button" className="chat-file-btn" disabled={openingDoc}
               onClick={() => void openDocument("/api/v1/chat/messages/" + message.messageId + "/feature-document", labels.attached)}>
               {labels.attached}</button>}
@@ -358,11 +359,11 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
               }}>{labels.reply}</button></div>
           </li>)}</ol> : <p>{labels.empty}</p>}
           {current?.active === false ? <p>{labels.inactive}</p> : <form className="chat-compose" onSubmit={send}>
-            {reply && <div className="chat-reference"><blockquote dir="auto">{reply.body || labels.unnamed}</blockquote>
+            {reply && <div className="chat-reference"><blockquote dir={getTextDirection(reply.body || labels.unnamed)}>{reply.body || labels.unnamed}</blockquote>
               <button type="button" disabled={busy} onClick={() => { setReply(undefined); key.current = null; }}>{labels.cancel}</button></div>}
             {linked && <div className="chat-reference">{labels.attached}
               <button type="button" disabled={busy} onClick={() => { setLinked(undefined); key.current = null; }}>{labels.unlink}</button></div>}
-            <label>{labels.text}<textarea dir="auto" rows={3} maxLength={4000} value={body} disabled={busy}
+            <label>{labels.text}<textarea dir={getTextDirection(body)} rows={3} maxLength={4000} value={body} disabled={busy}
               onChange={event => { setBody(event.target.value); key.current = null; }} /></label>
             <label>{labels.attachments}<input ref={input} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.xlsx,.xls,.csv,.docx,.doc,.pptx,.ppt,.txt,.dwg,.dxf,.zip" disabled={busy}
               onChange={event => { setFiles(Array.from(event.target.files ?? [])); key.current = null; }} /></label>

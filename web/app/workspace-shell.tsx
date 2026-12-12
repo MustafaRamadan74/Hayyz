@@ -122,10 +122,10 @@ function NotificationBell({ roles }: { roles: WorkspaceRole[] }) {
                       className={"bell-item-btn" + (entry.readAt ? "" : " unread") + (entry.action === "review_rejected" ? " rejected" : "")}
                       onClick={() => void openEntry(entry)}
                     >
-                      <span className="bell-item-title">{title}</span>
+                      <span className="bell-item-title" dir={textDirection(title)}>{title}</span>
                       {!entry.readAt && <span className="bell-unread-dot" aria-hidden="true" />}
                       <span className="bell-item-meta">
-                        <bdi>{entry.actorName}</bdi> · <span dir="ltr">{time}</span>
+                        <bdi dir={textDirection(entry.actorName)}>{entry.actorName}</bdi> · <span dir="ltr">{time}</span>
                       </span>
                     </button>
                   </li>
