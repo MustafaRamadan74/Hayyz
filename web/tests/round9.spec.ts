@@ -17,7 +17,7 @@ async function signIn(page: Page, user: string) {
   await page.getByLabel("Username").fill(user);
   await page.getByLabel("Password", { exact: true }).fill(password!);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.waitForURL("**/workspace/**");
+  await page.waitForURL(/\/workspace(?:\/|$)/, { timeout: 25_000, waitUntil: "domcontentloaded" });
 }
 
 async function read(page: Page, path: string) {
@@ -145,6 +145,10 @@ test("finds only the exact Arabic filename, returns verified text and links the 
   expect(await downloaded.body()).toEqual(contents);
   const missing = await post(page, "assistant/ask", { question: 'Find the file named "not-a-real-parcel-file.txt"' });
   expect(missing.documents).toEqual([]);
+  const attachments = await post(page, "assistant/ask", { question: 'Find the file named "survey.jpg"' });
+  expect(attachments.documents).toEqual(expect.arrayContaining([
+    expect.objectContaining({ sourceType: "message_attachment", originalFilename: "survey.jpg", parcelLabel: null }),
+  ]));
 });
 
 function textPdf(text: string) {

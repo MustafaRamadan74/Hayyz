@@ -460,7 +460,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         Guid DocumentId,
         int VersionNo,
         Guid? FeatureId,
-        string ParcelLabel,
+        string? ParcelLabel,
         string Title,
         string OriginalFilename,
         string FileExtension,
