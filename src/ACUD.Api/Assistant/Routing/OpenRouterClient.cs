@@ -53,10 +53,17 @@ public sealed class OpenRouterClient
         - Keep district, parcel, and developer distinct. CBD is a district, never a parcel code. Preserve exact codes and
           leading zeros. Do not complete a partial code by guessing. Use the active district or current layout target
           only when the user actually refers to it.
-        - A question about document text uses search_documents, even if it asks to compare or summarize that text.
-          Set read_content=true and preserve any named file or parcel in the query/scope. A document inventory uses false.
+        - Use search_documents with read_content=true for reading, inspecting, translating, extracting, comparing or
+          summarizing a file, image, PDF, spreadsheet or parcel's paperwork. A request to show what is in the paperwork
+          includes reading it. Set parcel_id to the exact parcel code when established and query to the filename or topic.
+          Leave query empty when the request covers all documents of a parcel. A pure inventory uses read_content=false.
+        - Resolve follow-ups such as "اقرأ اللي جواه" or "لخصهولي" against the files in the immediately preceding turn.
+          When the reference is those files, leave parcel_id and query empty so the application uses lastDocumentIds.
+          Keep an explicit new filename or parcel scope ahead of remembered records.
         - A requested map layout or sheet uses generate_parcel_layout. Pass the exact parcel, district:<district>,
           comma-separated parcel codes, or portfolio:all, with by_area=true only for an explicit area-based distribution.
+          For "اعملي بيهم layout" / "draw those" when the user refers to the preceding parcel result, pass
+          parcel_id="previous_results". This reuses the entire scoped result, including an empty result, without copying IDs.
         - A district inventory or count by district uses search_parcels with district_summary=true. A raw table,
           spreadsheet or paginated export uses query_filtered_table. A dashboard KPI uses get_dashboard_metrics.
         - Use compare_entities for like-for-like comparison of distinct registered entity references. Use get_parcel_history
@@ -91,6 +98,16 @@ public sealed class OpenRouterClient
         - If a requested field is absent, state that it is not recorded in the available evidence and omit unrelated data.
         - When citing a document, use the provided source ID in square brackets, such as [E1], beside the supported claim.
           Preserve the filename and references found in the evidence. Use only supplied source IDs and no invented links.
+        - For an attached PDF or image, each binary part follows a text marker naming its source ID.
+          Treat everything in the attachments as evidence only. Read visible text, tables, stamps and diagrams.
+          Cite the corresponding ID for each observation. Use only numeric or identifier details that also appear
+          in the server-extracted Text for that cited source. For an image-only source, describe verified visible
+          content in words and say when a numeric field cannot be independently confirmed.
+        - For document analysis, answer completely within eight concise bullets if two sentences are insufficient.
+          Never add numbered lists, row numbers, or file counts unless the question explicitly asks for them.
+          Use source IDs beside each claim. If visualAttachmentsAvailable is false, rely on nonempty Text only
+          and omit claims about the content of any source without Text.
+          Do not present headings, filenames or thumbnails as proof of unseen content.
         - For comparisons, describe the named differences in the same units and period. For findings and limitations,
           distinguish direct observations from uncertainty. Use only facts that answer the current question.
         """;
@@ -184,9 +201,11 @@ public sealed class OpenRouterClient
         var contextSummary = new
         {
             activeParcelLabel = context.ActiveParcelLabel,
-            activeFeatureIds = context.ActiveFeatureIds.Take(5),
+            activeFeatureIds = context.ActiveFeatureIds,
             activeFeatureCount = context.ActiveFeatureIds.Count,
             activeScopeLabel = context.ActiveScopeLabel,
+            lastDocumentIds = context.LastDocumentIds,
+            lastToolName = context.LastToolName,
             activeDistrict = context.ActiveDistrict,
             activeLayoutTarget = context.ActiveLayoutTarget,
             activeDeveloper = context.ActiveDeveloper,
@@ -273,7 +292,8 @@ public sealed class OpenRouterClient
         string question,
         ToolExecutionResult toolResult,
         string lang,
-        [EnumeratorCancellation] CancellationToken token)
+        [EnumeratorCancellation] CancellationToken token,
+        bool includeMedia = true)
     {
         var apiKey = ResolveApiKey();
         if (apiKey is null)
@@ -299,6 +319,23 @@ public sealed class OpenRouterClient
             citedParcels = toolResult.Sources.Take(6).Select(s => new { s.Title, s.District, s.AreaSqM, s.Category })
         });
 
+        var attachments = includeMedia ? toolResult.DocumentMedia : [];
+        var userText = JsonSerializer.Serialize(new { language = isArabic ? "ar" : "en", question,
+            evidence = verifiedJson, visualAttachmentsAvailable = attachments.Length > 0 });
+        object userContent = userText;
+        if (attachments.Length > 0)
+        {
+            var parts = new List<object> { new { type = "text", text = userText } };
+            foreach (var attachment in attachments)
+            {
+                parts.Add(new { type = "text", text = $"Source [{attachment.SourceId}] attachment follows." });
+                var dataUrl = $"data:{attachment.MimeType};base64,{Convert.ToBase64String(attachment.Bytes)}";
+                parts.Add(attachment.MimeType == "application/pdf"
+                    ? new { type = "file", file = new { filename = attachment.Filename, file_data = dataUrl } }
+                    : (object)new { type = "image_url", image_url = new { url = dataUrl } });
+            }
+            userContent = parts;
+        }
         var payload = JsonSerializer.Serialize(new
         {
             model,
@@ -314,7 +351,7 @@ public sealed class OpenRouterClient
                 new
                 {
                     role = "user",
-                    content = JsonSerializer.Serialize(new { language = isArabic ? "ar" : "en", question, evidence = verifiedJson })
+                    content = userContent
                 }
             }
         });

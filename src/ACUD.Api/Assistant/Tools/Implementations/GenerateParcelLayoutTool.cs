@@ -22,6 +22,11 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
         var parcelId = (GetString(args, "parcel_id") ?? string.Empty).Trim();
         var requestedIds = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("feature_ids", out var ids)
             && ids.ValueKind == JsonValueKind.Array ? ids.Deserialize<Guid[]>() : null;
+        if (parcelId.Equals("previous_results", StringComparison.OrdinalIgnoreCase))
+        {
+            requestedIds = context.ActiveFeatureIds.ToArray();
+            parcelId = "";
+        }
         if (requestedIds is null && parcelId.Length == 0 && context.ActiveScopeLabel is not null)
             requestedIds = context.ActiveFeatureIds.ToArray();
         if (requestedIds is null && parcelId.Length == 0)

@@ -36,6 +36,36 @@ public sealed class OpenRouterStreamTests
         Assert.Equal(completed, chunks.Any(chunk => chunk.Completed));
     }
 
+    [Fact]
+    public async Task SendsBinaryPartsOnlyOnTheMultimodalAttempt()
+    {
+        using var transport = new StaticStreamTransport(Delta + "data: [DONE]\n\n");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["ACUD:Assistant:ApiKey"] = "test-only" }).Build();
+        var client = new OpenRouterClient(config, transport, NullLogger<OpenRouterClient>.Instance);
+        var evidence = new ToolExecutionResult
+        {
+            ToolName = "search_documents", Mode = "document_content",
+            SummaryFacts = new { excerpts = new[] { new { id = "E1", Text = "First and last workbook rows." } } },
+            DocumentMedia = [new("E1", "original.pdf", "application/pdf", [65]), new("E2", "original.png", "image/png", [66])]
+        };
+        await foreach (var _ in client.StreamNarrateAsync("Read the evidence.", evidence, "en", CancellationToken.None)) { }
+        using var first = JsonDocument.Parse(transport.Body!);
+        var content = first.RootElement.GetProperty("messages")[1].GetProperty("content");
+        Assert.Equal("data:application/pdf;base64,QQ==", content[2].GetProperty("file").GetProperty("file_data").GetString());
+        Assert.Equal("original.pdf", content[2].GetProperty("file").GetProperty("filename").GetString());
+        Assert.Equal("data:image/png;base64,Qg==", content[4].GetProperty("image_url").GetProperty("url").GetString());
+
+        await foreach (var _ in client.StreamNarrateAsync("Read the evidence.", evidence, "en", CancellationToken.None, includeMedia: false)) { }
+        using var retry = JsonDocument.Parse(transport.Body!);
+        var text = retry.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!;
+        using var userRequest = JsonDocument.Parse(text);
+        Assert.False(userRequest.RootElement.GetProperty("visualAttachmentsAvailable").GetBoolean());
+        Assert.Contains("First and last workbook rows.", text);
+        Assert.DoesNotContain("data:", text);
+        Assert.False(JsonSerializer.SerializeToElement(evidence).TryGetProperty("DocumentMedia", out _));
+    }
+
     [Theory]
     [InlineData("{\"entity_type\":\"parcel\",\"entity_ids\":[\"QA-1\",\"QA-2\"]}", true)]
     [InlineData("{\"entity_type\":\"parcel\",\"entity_ids\":[3]}", false)]
@@ -63,12 +93,16 @@ public sealed class OpenRouterStreamTests
 
     private sealed class StaticStreamTransport(string body) : HttpMessageHandler, IHttpClientFactory
     {
+        public string? Body { get; private set; }
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(body, Encoding.UTF8, "text/event-stream")
-            });
+            };
+        }
     }
 }

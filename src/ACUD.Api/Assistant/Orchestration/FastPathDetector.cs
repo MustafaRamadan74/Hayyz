@@ -8,12 +8,20 @@ namespace ACUD.Api.Assistant.Orchestration;
 public sealed record FastPathRoute(string ToolName, JsonElement Arguments, string Reason);
 
 /// <summary>
-/// High-speed Regex & explicit UI action detector (Layer 3).
-/// Bypasses OpenRouter LLM completely (< 100ms, $0 cost) for direct parcel codes, quick-action buttons,
-/// or explicit "all parcels" inventory triggers.
+/// Resolves explicit UI actions and provides deterministic routing when the model is unavailable.
 /// </summary>
 public sealed partial class FastPathDetector
 {
+    public static FastPathRoute? TryAction(string? action, ToolExecutionContext context) =>
+        action?.Trim().ToLowerInvariant() switch
+        {
+            "dashboard_metrics" or "get_dashboard_metrics" => Route("get_dashboard_metrics", new { district = context.ActiveDistrict, landuse = (string?)null, date_from = (string?)null, date_to = (string?)null }, "ui_action"),
+            "data_quality_audit" or "run_data_quality_audit" => Route("run_data_quality_audit", new { district = (string?)null, category = (string?)null, threshold_days = 7 }, "ui_action"),
+            "all_parcels_table" or "query_filtered_table" => Route("query_filtered_table", new { filters = EmptyFilters(), sort_by = "parcel_number", sort_order = "asc", page = 1, page_size = 50 }, "ui_action"),
+            "executive_brief" or "generate_executive_brief" => Route("generate_executive_brief", new { level = context.ActiveParcelLabel is not null ? "parcel" : "portfolio", target_id = context.ActiveParcelLabel, language = context.Language }, "ui_action"),
+            _ => null
+        };
+
     public FastPathRoute? TryDetect(
         string question,
         string? explicitParcel,
@@ -21,19 +29,7 @@ public sealed partial class FastPathDetector
         string? actionOverride,
         ToolExecutionContext context)
     {
-        // 1. Explicit UI deterministic triggers (quick action cards, sliders, pagination/export actions)
-        if (!string.IsNullOrWhiteSpace(actionOverride))
-        {
-            var normalizedAction = actionOverride.Trim().ToLowerInvariant();
-            if (normalizedAction is "dashboard_metrics" or "get_dashboard_metrics")
-                return Route("get_dashboard_metrics", new { district = context.ActiveDistrict, landuse = (string?)null, date_from = (string?)null, date_to = (string?)null }, "ui_action");
-            if (normalizedAction is "data_quality_audit" or "run_data_quality_audit")
-                return Route("run_data_quality_audit", new { district = (string?)null, category = (string?)null, threshold_days = 7 }, "ui_action");
-            if (normalizedAction is "all_parcels_table" or "query_filtered_table")
-                return Route("query_filtered_table", new { filters = EmptyFilters(), sort_by = "parcel_number", sort_order = "asc", page = 1, page_size = 50 }, "ui_action");
-            if (normalizedAction is "executive_brief" or "generate_executive_brief")
-                return Route("generate_executive_brief", new { level = context.ActiveParcelLabel is not null ? "parcel" : "portfolio", target_id = context.ActiveParcelLabel, language = context.Language }, "ui_action");
-        }
+        if (TryAction(actionOverride, context) is { } action) return action;
 
         // 2. Explicit FeatureId selected from map/choose-parcel UI
         if (explicitFeatureId is Guid fid)

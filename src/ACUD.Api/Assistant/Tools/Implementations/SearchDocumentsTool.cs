@@ -34,7 +34,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             if (phrase.Trim().Length >= 3) return phrase.Trim().TrimEnd('.');
         }
         var withExtension = Regex.Match(question,
-            @"(?<name>[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]*\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|geojson|json|dwg|dxf|shp|zip|kml|gdb|gpkg|png|jpe?g))\b",
+            @"(?<name>[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]*\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|geojson|json|dwg|dxf|shp|zip|kml|gdb|gpkg|png|jpe?g|webp))\b",
             RegexOptions.IgnoreCase);
         return withExtension.Success ? withExtension.Groups["name"].Value : null;
     }
@@ -48,19 +48,33 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
 
         var question = context.RawQuestion ?? rawQuery;
         var normalized = Orchestration.FastPathDetector.NormalizeDigits(question);
-        var filenameQuery = FilenameQuery(question);
+        var explicitName = FilenameQuery(question);
+        var routedFilename = FilenameQuery(rawQuery);
+        var filenameQuery = explicitName;
+        if (filenameQuery is null && routedFilename is not null)
+            filenameQuery = rawQuery.EndsWith(routedFilename, StringComparison.OrdinalIgnoreCase) ? rawQuery : routedFilename;
         if (filenameQuery is not null) fileType = null;
-        var namedFact = filenameQuery is not null && Regex.IsMatch(question,
-            @"(?:\b(?:what|when|who|why|how\s+(?:many|much)|read|summari[sz]e|extract|analy[sz]e)\b|(?:إيه|ايه|كام|امتى|استخرج|اقرأ|اقرا|لخص|حلل|ماذا|اذكر|هل))",
-            RegexOptions.IgnoreCase);
-        var contentSearch = GetBool(args, "read_content") == true || DocumentEvidence.IsContentQuestion(question) || namedFact;
-        var shortCode = Regex.Match(normalized, @"(?:قطعة|القطعة|parcel)\s*(?:(?:اللي\s+فيها\s+)?(?:رقم|no\.?|number|#)\s*)?(\d{1,5})(?![\d-])", RegexOptions.IgnoreCase);
-        if (shortCode.Success) parcelId = shortCode.Groups[1].Value;
-        var followup = DocumentEvidence.IsReferenceToPrevious(question) ||
-            (DocumentEvidence.IsDocumentFollowup(question) && !Regex.IsMatch(question, @"فايلين|ملفين|\btwo\b|\bnew\b|جديد", RegexOptions.IgnoreCase));
-        var previousDocuments = followup && !shortCode.Success && filenameQuery is null && !DocumentEvidence.NamesAFile(question)
-            && string.IsNullOrWhiteSpace(parcelId) ? context.LastDocumentIds : [];
-        if (previousDocuments.Length == 0 && followup && filenameQuery is null && !DocumentEvidence.NamesAFile(question) && string.IsNullOrWhiteSpace(parcelId))
+        var contentSearch = GetBool(args, "read_content") ?? DocumentEvidence.IsContentQuestion(question);
+        var targetText = explicitName is null ? normalized : normalized.Replace(
+            Orchestration.FastPathDetector.NormalizeDigits(explicitName), " ", StringComparison.OrdinalIgnoreCase);
+        var fullCode = Regex.Match(targetText, @"\b(?:NAC-(?:[A-Z0-9]+-)?\d{1,5}|CITY-[AB]-\d{1,5}|MU[\s-]?\d{1,5})\b", RegexOptions.IgnoreCase);
+        var shortCode = Regex.Match(targetText, @"(?:قطعة|القطعة|parcel)\s*(?:(?:اللي\s+فيها\s+)?(?:رقم|no\.?|number|#)\s*)?(\d{1,5})(?![\d-])", RegexOptions.IgnoreCase);
+        if (fullCode.Success) parcelId = fullCode.Value;
+        else if (shortCode.Success) parcelId = shortCode.Groups[1].Value;
+
+        var previousReference = DocumentEvidence.IsReferenceToPrevious(question);
+        var useRecentDocuments = contentSearch && context.LastToolName == Name && explicitName is null
+            && !fullCode.Success && !shortCode.Success
+            && (previousReference || (string.IsNullOrWhiteSpace(parcelId) && rawQuery.Length == 0))
+            && !Regex.IsMatch(question, @"كل الملفات|جميع الملفات|فايلين|ملفين|\b(?:archive|(?:(?:two|all|another|new)\s+(?:files?|documents?)))\b", RegexOptions.IgnoreCase);
+        var previousDocuments = useRecentDocuments ? context.LastDocumentIds : [];
+        if (useRecentDocuments)
+        {
+            filenameQuery = null;
+            parcelId = null;
+        }
+        if (filenameQuery is null && string.IsNullOrWhiteSpace(parcelId)
+            && previousReference && context.LastToolName != Name)
             parcelId = context.ActiveParcelLabel;
 
         Guid? featureFilter = null;
@@ -91,7 +105,8 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             parcelId = candidates[0].Label;
         }
         var normSearch = filenameQuery is not null || contentSearch || featureFilter.HasValue || previousDocuments.Length > 0 || rawQuery.Length == 0 ? null : rawQuery;
-        var textQuery = contentSearch ? DocumentEvidence.IndexTerms(question) : "";
+        var textQuery = contentSearch && filenameQuery is null && featureFilter is null && previousDocuments.Length == 0
+            ? DocumentEvidence.IndexTerms(rawQuery.Length == 0 ? question : rawQuery) : "";
 
         var rows = await db.Database.SqlQuery<UnifiedDocRow>($"""
             WITH all_docs AS (
@@ -229,7 +244,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 FROM all_docs
                 WHERE ({includeUnapproved} OR approved)
                   AND ({featureFilter}::uuid IS NULL OR feature_id={featureFilter})
-                  AND (cardinality({previousDocuments})=0 OR document_id=ANY({previousDocuments}))
+                  AND (NOT {useRecentDocuments} OR document_id=ANY({previousDocuments}))
                   AND ({filenameQuery}::text IS NULL OR can_open)
             )
             SELECT
@@ -248,7 +263,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 can_open AS "CanOpen",
                 CASE WHEN can_open THEN preview_url ELSE NULL END AS "PreviewUrl",
                 CASE WHEN can_open THEN download_url ELSE NULL END AS "DownloadUrl",
-                CASE WHEN can_open THEN inspect_url ELSE NULL END AS "InspectUrl"
+                CASE WHEN can_open THEN inspect_url ELSE NULL END AS "InspectUrl", count(*) OVER() AS "MatchedCount"
             FROM scoped
             WHERE ({filenameQuery}::text IS NULL OR (filename_rank>0 AND filename_rank=(SELECT max(filename_rank) FROM scoped)))
               AND ({normSearch}::text IS NULL OR (
@@ -270,7 +285,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             ORDER BY (CASE WHEN {textQuery} <> '' AND can_open THEN EXISTS (
                 SELECT FROM docs.document_text_index i WHERE i.document_id=scoped.document_id AND i.version_no=scoped.version_no
                     AND i.tsv @@ websearch_to_tsquery('simple', {textQuery})
-            ) ELSE false END) DESC, approved DESC, uploaded_at DESC
+            ) ELSE false END) DESC, uploaded_at DESC, version_no DESC, document_id
             LIMIT CASE WHEN {contentSearch} THEN 251 ELSE 40 END
             """).ToListAsync(token);
 
@@ -281,126 +296,134 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
 
         if (contentSearch)
         {
-            var readable = new List<(AssistantDocumentItem File, DocumentEvidence.Passage[] Text, int Score)>();
-            var incomplete = items.Length > 250;
-            foreach (var file in items.Where(item => item.CanOpen && item.SourceType is "feature_document" or "planning_cad_source" or "message_attachment")
-                .DistinctBy(item => (item.DocumentId, item.VersionNo)).Take(250))
-            {
-                try
-                {
-                    var passages = await evidence.ReadAsync(actor, file, token);
-                    if (passages.Length > 0) readable.Add((file, passages, DocumentEvidence.MatchScore(file, passages, question)));
-                    else incomplete = true;
-                }
-                catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or JsonException or IOException or InvalidDataException or OperationCanceledException)
-                {
-                    incomplete = true;
-                }
-            }
-
-            var sorted = readable.Where(item => item.Score > 0 || filenameQuery is not null || featureFilter.HasValue || previousDocuments.Length > 0)
-                .OrderByDescending(item => item.Score).ThenByDescending(item => item.File.VersionNo).ToArray();
+            const int maxFiles = 3;
+            const int textBudget = 24_000;
+            var shown = items.DistinctBy(file => (file.DocumentId, file.VersionNo)).ToArray();
+            var selection = shown.Where(file => file.CanOpen
+                && file.SourceType is "feature_document" or "planning_cad_source" or "message_attachment")
+                .DistinctBy(file => file.DocumentId).Take(maxFiles).ToArray();
+            var media = new List<AssistantDocumentMedia>();
+            var excerpts = new List<object>();
+            var readable = new List<(AssistantDocumentItem File, DocumentEvidence.Passage[] Text)>();
             var ar = new List<string>();
             var en = new List<string>();
-            var cited = new List<AssistantDocumentItem>();
-            var analysis = (DocumentEvidence.WantsAnalysis(question) || namedFact) && !DocumentEvidence.WantsPhone(question)
-                && !DocumentEvidence.WantsName(question) && !DocumentEvidence.WantsFrequency(question);
-            var excerpts = new List<object>();
-            void Add(AssistantDocumentItem file, string arabic, string english)
+            var remaining = textBudget;
+            var remainingMediaBytes = 8 * 1024 * 1024;
+            var truncated = false;
+            for (var i = 0; i < selection.Length; i++)
             {
-                ar.Add(arabic); en.Add(english); cited.Add(file);
+                var file = selection[i];
+                if (file.SizeBytes > DocumentEvidence.MaxFileBytes)
+                {
+                    ar.Add($"{file.OriginalFilename} أكبر من حد القراءة التلقائية (5 ميبي بايت).");
+                    en.Add($"{file.OriginalFilename} exceeds the 5 MiB automatic reading limit.");
+                    continue;
+                }
+                var original = await evidence.ReadFileBytesAsync(actor, file, token);
+                if (original is null)
+                {
+                    ar.Add($"تعذّر تحميل محتوى {file.OriginalFilename} للقراءة.");
+                    en.Add($"The content of {file.OriginalFilename} could not be loaded.");
+                    continue;
+                }
+                var id = $"E{i + 1}";
+                var attachment = DocumentEvidence.Media(id, original);
+                if (attachment is not null && attachment.Bytes.Length > remainingMediaBytes) attachment = null;
+                if (attachment is not null)
+                {
+                    remainingMediaBytes -= attachment.Bytes.Length;
+                    media.Add(attachment);
+                }
+                var pages = await evidence.ReadPagesAsync(file, original, token);
+                var budget = remaining / (selection.Length - i);
+                var excerpt = new System.Text.StringBuilder();
+                foreach (var page in pages)
+                {
+                    var heading = $"[{page.Label ?? $"Page {page.Number}"}]\n";
+                    var available = budget - excerpt.Length - heading.Length - Environment.NewLine.Length;
+                    if (available <= 0) { truncated = true; break; }
+                    var count = Math.Min(available, page.Text.Length);
+                    if (count < page.Text.Length && char.IsHighSurrogate(page.Text[count - 1])) count--;
+                    excerpt.Append(heading).Append(page.Text.AsSpan(0, count)).AppendLine();
+                    if (count < page.Text.Length) { truncated = true; break; }
+                }
+                if (excerpt.Length > 0)
+                    readable.Add((file, DocumentEvidence.PagePassages(pages, file.FileExtension)));
+                if (excerpt.Length > 0 || attachment is not null)
+                    excerpts.Add(new { id, file = file.OriginalFilename, parcel = file.ParcelLabel, Text = excerpt.ToString(), visual = attachment is not null });
+                else
+                {
+                    ar.Add($"تعذّرت القراءة التلقائية لمحتوى {file.OriginalFilename}. استخدم رابط الملف لمراجعته.");
+                    en.Add($"{file.OriginalFilename} could not be read automatically. Open the file to review it.");
+                }
+                remaining = Math.Max(0, remaining - excerpt.Length);
             }
 
-            if (DocumentEvidence.WantsPhone(question) || DocumentEvidence.WantsName(question))
+            var countMatched = rows.FirstOrDefault()?.MatchedCount ?? 0;
+            var additional = Math.Max(0, countMatched - selection.Length);
+            if (additional > 0)
             {
-                var candidates = sorted
-                    .Where(item => !DocumentEvidence.Cv().IsMatch(question) || DocumentEvidence.Cv().IsMatch(item.File.OriginalFilename + " " + string.Join(' ', item.Text.Select(line => line.Text))))
-                    .Where(item => !Regex.IsMatch(question, @"GIS\s+Engineer", RegexOptions.IgnoreCase)
-                        || item.Text.Any(line => Regex.IsMatch(line.Text, @"GIS\s+Engineer", RegexOptions.IgnoreCase)))
-                    .Where(item => !DocumentEvidence.WantsPhone(question) || DocumentEvidence.RequestedPhone(item.Text) is not null)
-                    .Where(item => !DocumentEvidence.WantsName(question) || DocumentEvidence.RequestedName(item.Text) is not null)
-                    .DistinctBy(item => item.File.DocumentId).Take(4).ToArray();
-                var named = candidates.Where(entry => question.Contains(entry.File.OriginalFilename, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (named.Length > 0) candidates = named;
-                if (candidates.Length > 1)
-                {
-                    ar.Add("أكتر من ملف يطابق وصف الشخص. حدّد اسم الملف أو الكود الكامل للقطعة علشان أجيب بيانات الشخص الصحيح.");
-                    en.Add("More than one file matches the person described. Specify the filename or full parcel code to identify the right person.");
-                    cited.AddRange(candidates.Select(entry => entry.File));
-                    candidates = [];
-                }
-                foreach (var entry in candidates)
-                {
-                    if (DocumentEvidence.WantsName(question) && DocumentEvidence.RequestedName(entry.Text) is { } name)
-                    {
-                        var value = name.Text.Split(':', '：').Last().Trim();
-                        Add(entry.File, $"**الاسم:** {value} ({entry.File.OriginalFilename} · {name.Location})",
-                            $"**Name:** {value} ({entry.File.OriginalFilename} · {name.Location})");
-                    }
-                    if (DocumentEvidence.WantsPhone(question) && DocumentEvidence.RequestedPhone(entry.Text) is { } phone)
-                    {
-                        var value = DocumentEvidence.PhoneValue(phone);
-                        Add(entry.File, $"**رقم الهاتف:** \u2066{value}\u2069 ({entry.File.OriginalFilename} · {phone.Location})",
-                            $"**Phone:** {value} ({entry.File.OriginalFilename} · {phone.Location})");
-                    }
-                }
+                ar.Add($"تم عرض الملفات المطابقة. التحليل يراجع حتى {maxFiles} ملفات، وهناك {additional} نتيجة إضافية.");
+                en.Add($"Matching file links are listed below. Analysis covers up to {maxFiles} files, with {additional} additional matches.");
+            }
+            if (truncated)
+            {
+                ar.Add("تم اقتطاع النص بعد الوصول إلى حد القراءة. راجع الملف الأصلي لباقي المحتوى.");
+                en.Add("Text was truncated at the reading limit. Open the original for the remaining content.");
             }
 
-            if (DocumentEvidence.WantsFrequency(question))
+            var limitationsAr = string.Join("\n\n", ar);
+            var limitationsEn = string.Join("\n\n", en);
+
+            // Deterministic offline answers keep exact lookups and counts usable without a provider.
+            if (DocumentEvidence.WantsFrequency(question) && readable.FirstOrDefault() is { File: { } frequencyFile, Text: { } frequencyText }
+                && DocumentEvidence.WordFrequency(frequencyText) is [var top, ..])
             {
-                var frequencyFiles = sorted.Where(item => !cited.Any(file => file.DocumentId == item.File.DocumentId)
-                    || !Regex.IsMatch(question, @"(?:التاني|الثاني|الآخر|other|second)", RegexOptions.IgnoreCase))
-                    .DistinctBy(item => item.File.DocumentId).Take(1);
-                foreach (var entry in frequencyFiles)
+                ar.Insert(0, $"**أكثر كلمة تكرارًا في النص المقروء من {frequencyFile.OriginalFilename}:** «{top.Word}» — **{top.Count}** مرة.");
+                en.Insert(0, $"**Most frequent word in the readable text of {frequencyFile.OriginalFilename}:** “{top.Word}” — **{top.Count}** times.");
+            }
+            else if ((DocumentEvidence.WantsPhone(question) || DocumentEvidence.WantsName(question)) && readable.Count == 1)
+            {
+                var (file, passages) = readable[0];
+                if (DocumentEvidence.WantsName(question) && DocumentEvidence.RequestedName(passages) is { } name)
                 {
-                    var frequency = DocumentEvidence.WordFrequency(entry.Text);
-                    if (frequency is [var top, ..])
-                        Add(entry.File, $"**أكثر كلمة تكرارًا في النص المقروء من {entry.File.OriginalFilename}:** «{top.Word}» — **{top.Count}** مرة.",
-                            $"**Most frequent word in the readable text of {entry.File.OriginalFilename}:** “{top.Word}” — **{top.Count}** times.");
+                    ar.Insert(0, $"**الاسم:** {name.Text} ({file.OriginalFilename})");
+                    en.Insert(0, $"**Name:** {name.Text} ({file.OriginalFilename})");
+                }
+                if (DocumentEvidence.WantsPhone(question) && DocumentEvidence.RequestedPhone(passages) is { } phone)
+                {
+                    ar.Insert(0, $"**رقم الهاتف:** {DocumentEvidence.PhoneValue(phone)} ({file.OriginalFilename})");
+                    en.Insert(0, $"**Phone:** {DocumentEvidence.PhoneValue(phone)} ({file.OriginalFilename})");
                 }
             }
-
-            if (!DocumentEvidence.WantsPhone(question) && !DocumentEvidence.WantsName(question) && !DocumentEvidence.WantsFrequency(question))
+            else if (readable.Count > 0)
             {
-                var summaryRequested = filenameQuery is not null && Regex.IsMatch(question,
-                    @"(?:summari[sz]e|summary|لخ[ّ]?ص|ملخص)", RegexOptions.IgnoreCase);
-                foreach (var entry in sorted.Take(5))
+                foreach (var (file, passages) in readable)
                 {
-                    var contentQuestion = question.Replace(entry.File.OriginalFilename, " ", StringComparison.OrdinalIgnoreCase);
-                    if (filenameQuery is not null)
-                        contentQuestion = contentQuestion.Replace(filenameQuery, " ", StringComparison.OrdinalIgnoreCase);
-                    var ranked = DocumentEvidence.Rank(entry.Text, contentQuestion);
-                    var passages = summaryRequested
-                        ? ranked.Concat(entry.Text.Where(passage => passage.Text.Length <= 650)).DistinctBy(passage => passage.Text).Take(8)
-                        : ranked.Take(analysis ? 2 : 1);
-                    foreach (var passage in passages)
-                    {
-                        if (entry.File.SourceType != "message_attachment")
-                            excerpts.Add(new { id = $"E{excerpts.Count + 1}", file = entry.File.OriginalFilename, parcel = entry.File.ParcelLabel, passage.Location, passage.Text });
-                        Add(entry.File, $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}",
-                            $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}");
-                    }
+                    var sample = string.Join("\n", DocumentEvidence.Rank(passages, question).Concat(passages)
+                        .DistinctBy(passage => passage.Text).Take(4).Select(passage => passage.Text));
+                    if (sample.Length > 900) sample = sample[..900] + "…";
+                    ar.Insert(0, $"**مقتطف من {file.OriginalFilename}**\n{sample}");
+                    en.Insert(0, $"**Excerpt from {file.OriginalFilename}**\n{sample}");
                 }
             }
-
-            var shown = (filenameQuery is null ? cited.AsEnumerable() : items)
-                .DistinctBy(file => (file.DocumentId, file.VersionNo)).ToArray();
             if (ar.Count == 0)
             {
-                ar.Add("لم أجد المعلومة المطلوبة بشكل يمكن تأكيده من النص المقروء للملفات المتاحة لك.");
-                en.Add("I couldn't verify the requested information in the readable text of the files available to you.");
+                ar.Add(media.Count > 0 ? "الملفات متاحة للمعاينة. لم تتوفر قراءة نصية مؤكدة."
+                    : "لم يتوفر نص قابل للقراءة للطلب ضمن الملفات المتاحة لك.");
+                en.Add(media.Count > 0 ? "The files are available to preview. Verified text could not be extracted."
+                    : "No readable text for the request was available within your permissions.");
             }
-            if (incomplete)
-            {
-                ar.Add("بعض الملفات لها محتوى غير قابل للقراءة أو تتجاوز حدود المعالجة.");
-                en.Add("Some files have unreadable content or exceed the processing limits.");
-            }
+
             return new ToolExecutionResult
             {
-                Status = cited.Count > 0 ? "Answered" : "NoEvidence", ToolName = Name, Mode = "document_content",
+                Status = excerpts.Count > 0 ? "Answered" : "NoEvidence", ToolName = Name, Mode = "document_content",
                 AnswerAr = string.Join("\n\n", ar), AnswerEn = string.Join("\n\n", en),
-                SummaryFacts = new { files = shown.Length, excerpts }, Documents = shown,
-                AllowDocumentNarration = analysis && excerpts.Count > 0 && shown.All(file => file.SourceType != "message_attachment"),
+                DocumentNotesAr = limitationsAr, DocumentNotesEn = limitationsEn,
+                SummaryFacts = new { files = countMatched, analyzedFiles = excerpts.Count, additionalMatches = additional, truncated, excerpts },
+                Documents = shown,
+                AllowDocumentNarration = excerpts.Count > 0,
+                DocumentMedia = media.ToArray(),
                 HighlightFeatureIds = shown.Where(file => file.FeatureId.HasValue).Select(file => file.FeatureId!.Value).Distinct().ToArray(),
                 ContextParcelLabel = parcelId
             };
@@ -472,5 +495,6 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         bool CanOpen,
         string? PreviewUrl,
         string? DownloadUrl,
-        string? InspectUrl);
+        string? InspectUrl,
+        long MatchedCount);
 }

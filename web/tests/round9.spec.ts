@@ -172,6 +172,100 @@ function textPdf(text: string) {
   return Buffer.from(pdf + "trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n" + start + "\n%%EOF\n");
 }
 
+test("Round 10 reads parcel workbook rows and keeps private attachments inside their conversation", async ({ page, browser }, info) => {
+  test.skip(process.env.ACUD_RUN_SYNTHETIC_OPENROUTER !== "1", "Opt in to send disposable fixture files to Gemini.");
+  test.setTimeout(160_000);
+  await signIn(page, "clerk01");
+  const { items } = await read(page, "features/search?q=MU%2021");
+  const featureId = items.find((item: { label: string }) => item.label === "MU 21").featureId;
+  const workbook = readFileSync(join(process.cwd(), "../src/ACUD.Seed/Samples/allocation.xlsx"));
+  const upload = await page.request.post("/api/v1/features/" + featureId + "/documents", {
+    headers: { ...await csrf(page), "Idempotency-Key": crypto.randomUUID() },
+    multipart: { file: { name: "qa-allocation.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: workbook },
+      title: "QA allocation workbook", reason: "Round 10 synthetic workbook" },
+  });
+  expect(upload.ok(), await upload.text()).toBe(true);
+  const question = "وريني إيه الورق الموجود على القطعة MU 21 وقولي إيه الموجود في صفوف الشيت بتاع التخصيص";
+  const parcel = await post(page, "assistant/ask", { question });
+  expect(parcel).toMatchObject({ toolName: "search_documents", mode: "document_content", fastPath: false,
+    provider: "~google/gemini-hydrogen-latest", verifierPassed: true });
+  expect(parcel.answerAr).toMatch(/[\u0600-\u06ff]/);
+  expect(parcel.answerAr).toMatch(/MU[\s-]*21/);
+  expect(parcel.answerAr).toMatch(/MU[\s-]*22/);
+  expect(parcel.answerAr).toMatch(/\[E\d+\]/);
+  expect(parcel.documents.every((file: { featureId: string }) => file.featureId === featureId)).toBe(true);
+  const file = parcel.documents.find((document: { originalFilename: string }) => document.originalFilename === "qa-allocation.xlsx");
+  const inspect = await page.request.get(file.inspectUrl);
+  expect(inspect.ok(), await inspect.text()).toBe(true);
+  expect(await inspect.json()).toMatchObject({ kind: "spreadsheet", filename: "qa-allocation.xlsx" });
+  expect(await (await page.request.get(file.downloadUrl)).body()).toEqual(workbook);
+
+  const [recipient] = await read(page, "chat/people?q=editor01");
+  const attachmentName = "qa-private-board-note.pdf";
+  const sent = await page.request.post("/api/v1/chat/messages", {
+    headers: await csrf(page),
+    multipart: { recipientId: recipient.userId, clientMessageId: crypto.randomUUID(), body: "Synthetic review note",
+      files: { name: attachmentName, mimeType: "application/pdf", buffer: textPdf("Review postponed until Wednesday.") } },
+  });
+  expect(sent.ok(), await sent.text()).toBe(true);
+  const privateQuestion = 'Which day was the review postponed until in the file "' + attachmentName + '"?';
+  const member = await browser.newPage();
+  const outsider = await browser.newPage();
+  await Promise.all([signIn(member, "editor01"), signIn(outsider, "board01")]);
+  const [allowed, denied] = await Promise.all([
+    post(member, "assistant/ask", { question: privateQuestion }),
+    post(outsider, "assistant/ask", { question: privateQuestion }),
+  ]);
+  expect(allowed).toMatchObject({ fastPath: false, provider: "~google/gemini-hydrogen-latest", verifierPassed: true });
+  expect(allowed.answerEn).toContain("Wednesday");
+  expect(allowed.answerEn).toMatch(/\[E\d+\]/);
+  expect(allowed.documents).toEqual([expect.objectContaining({ sourceType: "message_attachment", originalFilename: attachmentName })]);
+  expect((await member.request.get(allowed.documents[0].previewUrl)).ok()).toBe(true);
+  expect(denied.documents).toEqual([]);
+  expect(denied.answerEn).not.toContain("Wednesday");
+  expect((await outsider.request.get(allowed.documents[0].downloadUrl)).status()).toBe(404);
+
+  await page.goto("/workspace/assistant");
+  await expect(page.locator(".ai-turn").first().locator(".ai-answer-body")).toContainText(/MU[\s-]*22/);
+  await page.getByRole("button", { name: /Show 1 on Map|عرض 1 على الخريطة/i }).click();
+  await expect(page.locator(".ai-map-pane [data-basemap-ready=true]")).toBeVisible({ timeout: 25_000 });
+  await page.screenshot({ path: info.outputPath("round10-workbook-and-map.png"), fullPage: true });
+  await member.goto("/workspace/assistant");
+  await expect(member.locator(".ai-turn").first().locator(".ai-answer-body")).toContainText("Wednesday");
+  await expect(member.locator(".ai-map-pane [data-basemap-ready=true]")).toBeVisible({ timeout: 25_000 });
+  await member.screenshot({ path: info.outputPath("round10-private-pdf.png"), fullPage: true });
+  const followup = await post(member, "assistant/ask", {
+    question: "Can you repeat just the new day from that file?", sessionId: allowed.sessionId,
+  });
+  expect(followup.answerEn).toContain("Wednesday");
+  expect(followup.documents.map((document: { originalFilename: string }) => document.originalFilename)).toEqual([attachmentName]);
+  await Promise.all([member.close(), outsider.close()]);
+});
+
+test("Round 10 preserves district layouts, workbook exports and both PDF exports", async ({ page }) => {
+  await signIn(page, "board01");
+  const district = await post(page, "assistant/ask", { question: "Generate a layout for district R7" });
+  expect(district.toolName).toBe("generate_parcel_layout");
+  expect(district.layout.downloadPdfUrl).toBeTruthy();
+  const table = await post(page, "assistant/ask", {
+    question: "Show the full parcel inventory in a table", actionOverride: "query_filtered_table",
+  });
+  expect(table.fastPath).toBe(true);
+  const base = "/api/v1/assistant/export/" + table.table.exportToken;
+  const spreadsheet = await page.request.get(base + "?format=xlsx&lang=en");
+  expect(spreadsheet.ok(), await spreadsheet.text()).toBe(true);
+  const archive = unzipSync(await spreadsheet.body());
+  expect(Object.keys(archive).some(path => /^xl\/worksheets\/[^/]+\.xml$/.test(path))).toBe(true);
+  const [tablePdf, dashboardPdf] = await Promise.all([
+    page.request.get(base + "?format=pdf&lang=en"),
+    page.request.post("/api/v1/dashboard/export-pdf", { headers: await csrf(page), data: { lang: "ar" } }),
+  ]);
+  for (const pdf of [tablePdf, dashboardPdf]) {
+    expect(pdf.ok(), `${pdf.url()} returned ${pdf.status()}`).toBe(true);
+    expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  }
+});
+
 test("reads an exact PDF when the primary document reader is unavailable", async ({ page }) => {
   test.skip(process.env.ACUD_TEST_PDF_FALLBACK !== "1", "Use a fixture API without a Python reader.");
   await signIn(page, "clerk01");

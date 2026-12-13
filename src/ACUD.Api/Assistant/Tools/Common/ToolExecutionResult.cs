@@ -32,6 +32,8 @@ public sealed record AssistantDocumentItem(
     [System.Text.Json.Serialization.JsonIgnore] public string? ContentDigest { get; init; }
 }
 
+public sealed record AssistantDocumentMedia(string SourceId, string Filename, string MimeType, byte[] Bytes);
+
 public sealed record AssistantTableColumn(string Key, string LabelEn, string LabelAr, bool Numeric = false);
 
 public sealed record AssistantTablePreview(
@@ -184,6 +186,10 @@ public sealed class ToolExecutionResult
     public AssistantTablePreview? Table { get; init; }
     public AssistantDocumentItem[]? Documents { get; init; }
     public bool AllowDocumentNarration { get; init; }
+    public string? DocumentNotesAr { get; init; }
+    public string? DocumentNotesEn { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public AssistantDocumentMedia[] DocumentMedia { get; init; } = [];
     public AssistantComparisonPayload? Comparison { get; init; }
     public AssistantHistoryEntry[]? History { get; init; }
     public AssistantQualityAuditPayload? QualityAudit { get; init; }

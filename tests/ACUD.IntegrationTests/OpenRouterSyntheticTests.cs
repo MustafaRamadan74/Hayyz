@@ -1,6 +1,7 @@
 using ACUD.Api.Assistant.Orchestration;
 using ACUD.Api.Assistant.Routing;
 using ACUD.Api.Assistant.Tools.Common;
+using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -18,6 +19,89 @@ public sealed class SyntheticOpenRouterFactAttribute : FactAttribute
 
 public sealed class OpenRouterSyntheticTests
 {
+    [SyntheticOpenRouterFact]
+    public async Task RoutesNaturalEgyptianArabicAndPreservesTheExactParcelAndAuditScope()
+    {
+        using var factory = new ProviderHttpFactory();
+        var client = new OpenRouterClient(BuildConfiguration(), factory, NullLogger<OpenRouterClient>.Instance);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var route = await client.RouteAsync("وريني إيه الورق الموجود على القطعة NAC-A-02 وقولي فيه إيه", null,
+            new ToolExecutionContext { ActorId = Guid.Empty, Language = "ar", ActiveParcelLabel = "NAC-A-21" }, [], null, deadline.Token);
+        Assert.True(route.Succeeded, $"The router returned {route.Status}.");
+        Assert.Equal("search_documents", route.ToolName);
+        Assert.Equal("NAC-A-02", route.Arguments.GetProperty("parcel_id").GetString());
+        Assert.True(route.Arguments.GetProperty("read_content").GetBoolean());
+
+        var layout = await client.RouteAsync("اعملي بيهم layout", null, new ToolExecutionContext
+        {
+            ActorId = Guid.Empty,
+            Language = "ar",
+            ActiveDistrict = "R7",
+            ActiveScopeLabel = "R7 audit: missing land use",
+            ActiveFeatureIds = [Guid.NewGuid(), Guid.NewGuid()],
+            LastToolName = "run_data_quality_audit"
+        }, [], null, deadline.Token);
+        Assert.True(layout.Succeeded, $"The router returned {layout.Status}.");
+        Assert.Equal("generate_parcel_layout", layout.ToolName);
+        Assert.Equal("previous_results", layout.Arguments.GetProperty("parcel_id").GetString());
+    }
+
+    [SyntheticOpenRouterFact]
+    public async Task ReadsAnIndependentPdfAndImageFromTheirBinaryPayloads()
+    {
+        const string image = "iVBORw0KGgoAAAANSUhEUgAAAGQAAAA3CAIAAAB1mnhaAAAAg0lEQVR4nO3QQQkAIAAAMUP4MYT9yxjGGCc4WIKNM9eD1j4PGvmLLFmy8hdZsmTlL7JkycpfZMmSlb/IkiUrf5ElS1b+IkuWrPxFlixZ+YssWbLyF1myZOUvsmTJyl9kyZKVv8iSJSt/kSVLVv4iS5as/EWWLFn5iyxZsvIXWbLm71kXH/ZLRGmC8O0AAAAASUVORK5CYII=";
+        var result = new ToolExecutionResult
+        {
+            ToolName = "search_documents", Mode = "document_content", AllowDocumentNarration = true,
+            SummaryFacts = new
+            {
+                excerpts = new[]
+                {
+                    new { id = "E1", file = "qa-page.pdf", Text = "", visual = true },
+                    new { id = "E2", file = "qa-image.png", Text = "", visual = true }
+                }
+            },
+            DocumentMedia =
+            [
+                new("E1", "qa-page.pdf", "application/pdf", BuildPdf("Planning meeting moved from Monday to Thursday.")),
+                new("E2", "qa-image.png", "image/png", Convert.FromBase64String(image))
+            ]
+        };
+        var answer = await NarrateDocumentAsync(result,
+            "On which day will the planning meeting take place in the PDF, and which colors appear from left to right in the image? Cite each source.", "en");
+        Assert.Contains("Thursday", answer, StringComparison.OrdinalIgnoreCase);
+        Assert.Matches("(?i)red.{0,50}blue", answer);
+        Assert.Contains("[E1]", answer);
+        Assert.Contains("[E2]", answer);
+        Assert.True(new NumericFactVerifier().VerifyText(answer, result).Passed);
+        Assert.True(NumericFactVerifier.UsesRecordedCitations(answer, result));
+    }
+
+    private static byte[] BuildPdf(string text)
+    {
+        var contents = $"BT /F1 14 Tf 20 100 Td ({text}) Tj ET";
+        string[] objects =
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 430 150] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            $"<< /Length {contents.Length} >>\nstream\n{contents}\nendstream"
+        ];
+        var pdf = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int>();
+        foreach (var value in objects)
+        {
+            offsets.Add(pdf.Length);
+            pdf.Append($"{offsets.Count} 0 obj\n{value}\nendobj\n");
+        }
+        var xref = pdf.Length;
+        pdf.Append("xref\n0 6\n0000000000 65535 f \n");
+        foreach (var offset in offsets) pdf.Append($"{offset:D10} 00000 n \n");
+        pdf.Append($"trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n{xref}\n%%EOF\n");
+        return Encoding.ASCII.GetBytes(pdf.ToString());
+    }
+
     [SyntheticOpenRouterFact]
     public async Task UsesTheApplicationToolCatalogAndStreamsVerifiedArabicEvidence()
     {

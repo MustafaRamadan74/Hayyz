@@ -252,7 +252,8 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
         var state = DeserializeContext(session.ActiveContextJson);
         state.LastToolName = result.ToolName;
         if (result.ContextLayoutTarget is { } layoutTarget) state.ActiveLayoutTarget = layoutTarget;
-        if (result.Documents is { Length: > 0 } files) state.LastDocumentIds = files.Where(file => file.CanOpen).Select(file => file.DocumentId).Distinct().Take(12).ToArray();
+        if (result.ToolName == "search_documents")
+            state.LastDocumentIds = (result.Documents ?? []).Where(file => file.CanOpen).Select(file => file.DocumentId).Distinct().Take(12).ToArray();
         if (result.ContextFeatureIds is { } ids)
         {
             state.ActiveFeatureIds = ids.Distinct().ToList();

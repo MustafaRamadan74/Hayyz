@@ -84,26 +84,8 @@ public sealed partial class AssistantOrchestrator(
         var (session, execContext, sliding) = await sessions.LoadOrCreateContextAsync(
             request.ActorId, request.SessionId, request.Question, lang, token);
 
-        // Layer 3: Fast-Path Regex / UI Action Trigger (< 100ms, $0)
-        var documentQuestion = DocumentEvidence.IsContentQuestion(request.Question)
-            || (execContext.LastDocumentIds.Length > 0 && execContext.LastToolName == "search_documents" && DocumentEvidence.IsDocumentFollowup(request.Question));
-        var namedDocument = SearchDocumentsTool.FilenameQuery(request.Question) is not null;
-        var layoutQuestion = !namedDocument && (LayoutRegex().IsMatch(request.Question) || DrawPrevious(request.Question))
-            && !DocumentEvidence.IsContentQuestion(request.Question);
-        var currentParcel = ParcelHintRegex().Match(FastPathDetector.NormalizeDigits(request.Question));
-        var parcelHint = currentParcel.Success ? currentParcel.Value : request.Parcel;
-        var exactDocumentScope = !layoutQuestion && DocRegex().IsMatch(request.Question)
-            && Regex.IsMatch(FastPathDetector.NormalizeDigits(request.Question), @"(?:parcel|قطعة).*?\d", RegexOptions.IgnoreCase);
-        var parcelFollowup = !currentParcel.Success && execContext.ActiveParcelLabel is { Length: > 0 }
-            && Regex.IsMatch(request.Question, @"(?:مساحتها|حالته[ا]?|ترخيصها|مطورها|\bits\s+(?:area|status|licen[cs]e|developer)\b)", RegexOptions.IgnoreCase);
-        var fastRoute = layoutQuestion ? BuildDeterministicFallbackRoute(request.Question, parcelHint, execContext)
-            : documentQuestion || exactDocumentScope || namedDocument
-            ? DocumentRoute(request.Question, request.Parcel, documentQuestion)
-            : DistrictListRegex().IsMatch(request.Question) ? JsonRoute("search_parcels", new { district_summary = true })
-            : ExtractDistrict(request.Question) is not null && !currentParcel.Success
-                ? BuildDeterministicFallbackRoute(request.Question, null, execContext)
-            : parcelFollowup ? JsonRoute("search_parcels", new { query = execContext.ActiveParcelLabel })
-            : fastPath.TryDetect(request.Question, parcelHint, request.FeatureId, request.ActionOverride, execContext);
+        var explicitParcel = request.Parcel ?? request.FeatureId?.ToString("D");
+        var fastRoute = FastPathDetector.TryAction(request.ActionOverride, execContext);
 
         string toolName;
         JsonElement toolArgs;
@@ -121,7 +103,7 @@ public sealed partial class AssistantOrchestrator(
         {
             // Layer 4: OpenRouter tool selection for requests without a deterministic route.
             var decision = await openRouter.RouteAsync(
-                request.Question, parcelHint, execContext, sliding, session.RollingSummary, token);
+                request.Question, explicitParcel, execContext, sliding, session.RollingSummary, token);
 
             promptTokens += decision.PromptTokens;
             completionTokens += decision.CompletionTokens;
@@ -133,12 +115,21 @@ public sealed partial class AssistantOrchestrator(
             {
                 toolName = routed;
                 toolArgs = decision.Arguments;
+                if (routed == "generate_parcel_layout" && execContext.ActiveScopeLabel is not null
+                    && explicitParcel is null && ReferencesPreviousResults(request.Question)
+                    && !ParcelHintRegex().IsMatch(FastPathDetector.NormalizeDigits(request.Question))
+                    && ExtractDistrict(request.Question) is null && !PortfolioScopeRegex().IsMatch(request.Question))
+                {
+                    var values = toolArgs.Deserialize<Dictionary<string, JsonElement>>()!;
+                    values["parcel_id"] = JsonSerializer.SerializeToElement("previous_results");
+                    toolArgs = JsonSerializer.SerializeToElement(values);
+                }
                 provider = openRouter.Model;
             }
             else
             {
                 // Layer 2.3 Offline / Circuit Breaker Deterministic Routing Fallback
-                var fallback = BuildDeterministicFallbackRoute(request.Question, parcelHint, execContext);
+                var fallback = RouteOffline(request, execContext);
                 toolName = fallback?.ToolName ?? "clarify_request";
                 toolArgs = fallback?.Arguments ?? default;
                 provider = "acud-db";
@@ -187,44 +178,59 @@ public sealed partial class AssistantOrchestrator(
                 });
             }
 
-            var accumulated = new StringBuilder();
-            var streamCompleted = false;
-            try
+            var (candidate, streamCompleted) = await Narrate(includeMedia: true);
+            var accepted = IsVerified(candidate, streamCompleted);
+            if (!accepted && result.DocumentMedia.Length > 0
+                && JsonSerializer.SerializeToElement(result.SummaryFacts).GetProperty("excerpts").EnumerateArray()
+                    .Any(source => !string.IsNullOrWhiteSpace(source.GetProperty("Text").GetString())))
             {
-                await foreach (var chunk in openRouter.StreamNarrateAsync(request.Question, result, lang, token))
-                {
-                    if (chunk.Completed)
-                    {
-                        streamCompleted = true;
-                        promptTokens += chunk.PromptTokens;
-                        completionTokens += chunk.CompletionTokens;
-                        cachedTokens += chunk.CachedTokens;
-                        break;
-                    }
-                    accumulated.Append(chunk.Delta);
-                }
-            }
-            catch (Exception exception) when (!token.IsCancellationRequested &&
-                exception is IOException or HttpRequestException or OperationCanceledException)
-            {
-                logger.LogWarning("OpenRouter narration ended before completion ({ErrorType}).", exception.GetType().Name);
+                (candidate, streamCompleted) = await Narrate(includeMedia: false);
+                accepted = IsVerified(candidate, streamCompleted);
             }
 
-            var candidate = accumulated.ToString().Trim();
+            bool IsVerified(string answer, bool completed) => completed && answer.Length >= 10
+                && verifier.VerifyText(answer, result).Passed && MatchesOutputLanguage(answer, isArabic)
+                && (!narrateDocuments || NumericFactVerifier.UsesRecordedCitations(answer, result));
+
+            async Task<(string Candidate, bool Completed)> Narrate(bool includeMedia)
+            {
+                var accumulated = new StringBuilder();
+                try
+                {
+                    await foreach (var chunk in openRouter.StreamNarrateAsync(request.Question, result, lang, token, includeMedia))
+                    {
+                        if (chunk.Completed)
+                        {
+                            promptTokens += chunk.PromptTokens;
+                            completionTokens += chunk.CompletionTokens;
+                            cachedTokens += chunk.CachedTokens;
+                            return (accumulated.ToString().Trim(), true);
+                        }
+                        accumulated.Append(chunk.Delta);
+                    }
+                }
+                catch (Exception exception) when (!token.IsCancellationRequested &&
+                    exception is IOException or HttpRequestException or OperationCanceledException)
+                {
+                    logger.LogWarning("OpenRouter narration ended before completion ({ErrorType}).", exception.GetType().Name);
+                }
+                return ("", false);
+            }
+
             if (streamCompleted && candidate.Length >= 10)
             {
-                verifierPassed = verifier.VerifyText(candidate, result).Passed
-                    && MatchesOutputLanguage(candidate, isArabic)
-                    && (!narrateDocuments || NumericFactVerifier.UsesRecordedCitations(candidate, result));
+                verifierPassed = accepted;
                 guardIntercepted = !verifierPassed;
                 if (verifierPassed)
                 {
-                    finalNarrative = candidate;
+                    var notes = isArabic ? result.DocumentNotesAr : result.DocumentNotesEn;
+                    finalNarrative = string.IsNullOrWhiteSpace(notes) ? candidate : candidate + "\n\n" + notes;
                     provider = openRouter.Model;
                 }
             }
-            if (!streamCompleted || candidate.Length < 10 || guardIntercepted)
-                provider = guardIntercepted ? "acud-db (Verified Guard Fallback)" : "acud-db";
+            if (guardIntercepted)
+                logger.LogInformation("Narration fell back to database evidence after validation.");
+
         }
 
         if (emitSse is not null)
@@ -353,6 +359,31 @@ public sealed partial class AssistantOrchestrator(
         return letters == 0 || (arabic ? arabicLetters * 10 >= letters : arabicLetters * 2 < letters);
     }
 
+    private FastPathRoute? RouteOffline(OrchestratorRequest request, ToolExecutionContext context)
+    {
+        var documentQuestion = DocumentEvidence.IsContentQuestion(request.Question)
+            || (context.LastDocumentIds.Length > 0 && context.LastToolName == "search_documents" && DocumentEvidence.IsDocumentFollowup(request.Question));
+        var namedDocument = SearchDocumentsTool.FilenameQuery(request.Question) is not null;
+        var layoutQuestion = !namedDocument && (LayoutRegex().IsMatch(request.Question) || DrawPrevious(request.Question))
+            && !DocumentEvidence.IsContentQuestion(request.Question);
+        var currentParcel = ParcelHintRegex().Match(FastPathDetector.NormalizeDigits(request.Question));
+        var parcelHint = currentParcel.Success ? currentParcel.Value : request.Parcel;
+        var exactDocumentScope = !layoutQuestion && DocRegex().IsMatch(request.Question)
+            && Regex.IsMatch(FastPathDetector.NormalizeDigits(request.Question), @"(?:parcel|قطعة).*?\d", RegexOptions.IgnoreCase);
+        var parcelFollowup = !currentParcel.Success && context.ActiveParcelLabel is { Length: > 0 }
+            && Regex.IsMatch(request.Question, @"(?:مساحتها|حالته[ا]?|ترخيصها|مطورها|\bits\s+(?:area|status|licen[cs]e|developer)\b)", RegexOptions.IgnoreCase);
+        return layoutQuestion ? BuildDeterministicFallbackRoute(request.Question, parcelHint, context)
+            : documentQuestion || exactDocumentScope || namedDocument
+            ? DocumentRoute(request.Question, request.Parcel, documentQuestion)
+            : DistrictListRegex().IsMatch(request.Question) ? JsonRoute("search_parcels", new { district_summary = true })
+            : ExtractDistrict(request.Question) is not null && !currentParcel.Success
+                ? BuildDeterministicFallbackRoute(request.Question, null, context)
+            : parcelFollowup ? JsonRoute("search_parcels", new { query = context.ActiveParcelLabel })
+            : fastPath.TryDetect(request.Question, parcelHint, request.FeatureId, null, context)
+                ?? BuildDeterministicFallbackRoute(request.Question, parcelHint, context);
+
+    }
+
     private static FastPathRoute DocumentRoute(string question, string? parcel, bool readContent = true)
     {
         var normalized = FastPathDetector.NormalizeDigits(question);
@@ -392,7 +423,7 @@ public sealed partial class AssistantOrchestrator(
             var groupReference = Regex.IsMatch(q, @"(?:المنطق[هة]\s*(?:دي|هذه)|الحي\s*(?:ده|دا|هذا)|(?:this|that)\s+(?:district|area))", RegexOptions.IgnoreCase);
             var usePreviousSet = explicitParcels.Length == 0 && districtTarget is null
                 && !PortfolioScopeRegex().IsMatch(q) && !groupReference
-                && (DrawPrevious(q) || Regex.IsMatch(q, @"(?:بيهم|بهم|عليهم|دول|النتائج|\b(?:them|these parcels|those parcels|these results)\b)", RegexOptions.IgnoreCase)
+                && (ReferencesPreviousResults(q)
                     || (context.ActiveScopeLabel is not null && context.ActiveLayoutTarget is null));
             var pid = explicitParcels.Length > 0 ? string.Join(',', explicitParcels)
                 : districtTarget is not null ? "district:" + districtTarget
@@ -536,11 +567,13 @@ public sealed partial class AssistantOrchestrator(
         return new FastPathRoute(name, doc.RootElement.Clone(), "deterministic_fallback");
     }
 
-    [GeneratedRegex(@"\b(?:NAC-[A-Z0-9]+-\d{1,3}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3})\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:NAC-(?:[A-Z0-9]+-)?\d{1,3}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3})\b", RegexOptions.IgnoreCase)]
     private static partial Regex ParcelHintRegex();
     [GeneratedRegex(@"(?:compare|قارن|مقارنة|مقابل|\bvs\b)", RegexOptions.IgnoreCase)] private static partial Regex CompareRegex();
     private static bool DrawPrevious(string question) =>
         Regex.IsMatch(question, @"(?:ارسمهم|إرسمهم|ارسمها|\b(?:draw|map)\s+(?:them|those parcels)\b)", RegexOptions.IgnoreCase);
+    private static bool ReferencesPreviousResults(string question) => DrawPrevious(question)
+        || Regex.IsMatch(question, @"(?:بيهم|بهم|عليهم|دول|النتائج|\b(?:them|these parcels|those parcels|these results)\b)", RegexOptions.IgnoreCase);
 
     [GeneratedRegex(@"(?:\blayout\b|لاي\s*اوت|لاي\s*أوت|خريطة (?:موقف|تصنيف)|قالب|لوحة\s+(?:خريطة|هندسية|مساحية|خرائطية|أفقية|طولية|(?:ال)?قطع[هة]|ل(?:ل)?منطقة|ل(?:ل)?مجموعة|للحي|للقطع|تصنيف)|اسقاط|إسقاط|رسم\s+هندسي)", RegexOptions.IgnoreCase)] private static partial Regex LayoutRegex();
     [GeneratedRegex(@"(?:(?:كل|جميع)\s+(?:ال)?(?:[اأ]راضي|[اأ]رض|قطع)|(?:full|entire)\s+portfolio|all\s+(?:the\s+)?(?:parcels?|lands?))", RegexOptions.IgnoreCase)] private static partial Regex PortfolioScopeRegex();
