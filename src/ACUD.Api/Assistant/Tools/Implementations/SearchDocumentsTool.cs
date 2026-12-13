@@ -237,7 +237,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 document_id AS "DocumentId",
                 version_no AS "VersionNo",
                 feature_id AS "FeatureId",
-                parcel_label AS "ParcelLabel",
+                coalesce(parcel_label, '') AS "ParcelLabel",
                 title AS "Title",
                 original_filename AS "OriginalFilename",
                 file_extension AS "FileExtension",
@@ -275,7 +275,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             """).ToListAsync(token);
 
         var items = rows.Select(r => new AssistantDocumentItem(
-            r.SourceType, r.DocumentId, r.VersionNo, r.FeatureId, r.ParcelLabel,
+            r.SourceType, r.DocumentId, r.VersionNo, r.FeatureId, r.ParcelLabel.Length == 0 ? null : r.ParcelLabel,
             r.Title, r.OriginalFilename, r.FileExtension, r.ContentType, r.SizeBytes,
             r.UploadedAt, r.Approved, r.CanOpen, r.PreviewUrl, r.DownloadUrl, r.InspectUrl) { ContentDigest = r.ContentDigest }).ToArray();
 
@@ -460,7 +460,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         Guid DocumentId,
         int VersionNo,
         Guid? FeatureId,
-        string? ParcelLabel,
+        string ParcelLabel,
         string Title,
         string OriginalFilename,
         string FileExtension,
