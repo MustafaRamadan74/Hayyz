@@ -14,7 +14,7 @@ import "./inbox.css";
 type Person = { userId: string; userName: string };
 type Thread = Person & { conversationId: string; unread: number; latest: string | null; active: boolean };
 type Message = { messageId: string; position: number; senderId: string; body: string; sentAt: string;
-  replyToId: string | null; replyBody: string | null; hasFeatureDocument: boolean;
+  replyToId: string | null; replyBody: string | null; hasFeatureDocument: boolean; featureId: string | null; parcelCode: string | null;
   attachments: { documentId: string; name: string; size: number }[] };
 export type FeatureLink = { featureId: string; documentId: string; versionNo: number };
 
@@ -39,7 +39,7 @@ const ar: typeof en = {
   backToInbox: "المحادثات والموظفون",
 };
 
-export default function Inbox({ actor, initialLink, initialUser }: { actor: string; initialLink?: FeatureLink; initialUser?: string }) {
+export default function Inbox({ actor, parcelRole, initialLink, initialUser }: { actor: string; parcelRole: string; initialLink?: FeatureLink; initialUser?: string }) {
   const { locale, copy } = usePreferences();
   const labels = locale === "ar" ? ar : en;
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -60,7 +60,7 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
   const [refresh, setRefresh] = useState(0);
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [mobileShowThread, setMobileShowThread] = useState(false);
-  const [previewDoc, setPreviewDoc] = useState<{ title: string; source: string; type: string; name: string } | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; source: string; type: string; name: string; parcelHref?: string } | null>(null);
   const [openingDoc, setOpeningDoc] = useState(false);
   const key = useRef<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -203,7 +203,7 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
     key.current = null;
   }
 
-  async function openDocument(url: string, fallbackTitle: string) {
+  async function openDocument(url: string, fallbackTitle: string, featureId?: string | null) {
     if (openingDoc) return;
     setOpeningDoc(true);
     try {
@@ -235,7 +235,8 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
         }
       }
       const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
-      setPreviewDoc({ title: filename, source: blobUrl, type: mime, name: filename });
+      setPreviewDoc({ title: filename, source: blobUrl, type: mime, name: filename,
+        parcelHref: featureId ? "/workspace/" + parcelRole + "?feature=" + encodeURIComponent(featureId) : undefined });
     } catch {
       toast.error(locale === "ar" ? "تعذّر فتح المستند المرفق." : "Could not open attached document.");
     } finally {
@@ -351,8 +352,8 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
               onClick={() => void openDocument("/api/v1/chat/messages/" + message.messageId + "/attachments/" + file.documentId, file.name)}>
               <bdi dir={getTextDirection(file.name)}>{file.name}</bdi></button>)}
             {message.hasFeatureDocument && <button type="button" className="chat-file-btn" disabled={openingDoc}
-              onClick={() => void openDocument("/api/v1/chat/messages/" + message.messageId + "/feature-document", labels.attached)}>
-              {labels.attached}</button>}
+              onClick={() => void openDocument("/api/v1/chat/messages/" + message.messageId + "/feature-document", labels.attached, message.featureId)}>
+              {labels.attached}{message.parcelCode && <> · <bdi>{message.parcelCode}</bdi></>}</button>}
             <div className="chat-meta"><time dateTime={message.sentAt}>{date.format(new Date(message.sentAt))}</time>
               <button type="button" disabled={busy || current?.active === false} onClick={() => {
                 key.current = null; setReply(message);
@@ -381,6 +382,7 @@ export default function Inbox({ actor, initialLink, initialUser }: { actor: stri
         type={previewDoc.type}
         download={previewDoc.source}
         name={previewDoc.name}
+        parcelHref={previewDoc.parcelHref}
         onClose={() => setPreviewDoc(null)}
       />
     )}

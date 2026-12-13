@@ -20,8 +20,17 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
     public async Task<ToolExecutionResult> ExecuteAsync(Guid actor, JsonElement args, ToolExecutionContext context, CancellationToken token)
     {
         var parcelId = (GetString(args, "parcel_id") ?? string.Empty).Trim();
-        if (string.IsNullOrWhiteSpace(parcelId))
-            parcelId = context.ActiveParcelLabel ?? (context.ActiveFeatureIds.FirstOrDefault() != Guid.Empty ? context.ActiveFeatureIds[0].ToString("D") : string.Empty);
+        var requestedIds = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("feature_ids", out var ids)
+            && ids.ValueKind == JsonValueKind.Array ? ids.Deserialize<Guid[]>() : null;
+        if (requestedIds is null && parcelId.Length == 0 && context.ActiveScopeLabel is not null)
+            requestedIds = context.ActiveFeatureIds.ToArray();
+        if (requestedIds is null && parcelId.Length == 0)
+            parcelId = context.ActiveLayoutTarget ?? context.ActiveParcelLabel ?? string.Empty;
+        var scopeLabel = requestedIds is not null && context.LastToolName == "run_data_quality_audit"
+            ? (context.Language == "ar" ? $"تدقيق الجودة — {requestedIds.Length} قطعة بها نواقص"
+                : $"Data Quality Audit — {requestedIds.Length} flagged parcels")
+            : GetString(args, "scope_label") ?? context.ActiveScopeLabel
+                ?? (context.Language == "ar" ? "القطع المحددة" : "Selected parcels");
 
         var templateName = GetString(args, "template_name")?.Trim();
         var orientationHint = context.RawQuestion is { Length: > 0 } q
@@ -29,7 +38,7 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             ? "portrait"
             : "landscape";
 
-        if (string.IsNullOrWhiteSpace(parcelId))
+        if (requestedIds is { Length: 0 } || (requestedIds is null && parcelId.Length == 0))
         {
             return new ToolExecutionResult
             {
@@ -37,12 +46,13 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
                 ToolName = Name,
                 Mode = "layout",
                 SummaryFacts = new { error = "missing_parcel_id" },
-                AnswerEn = "Specify a parcel code (e.g., NAC-A-01) before generating a layout sheet.",
-                AnswerAr = "يرجى تحديد رقم القطعة (مثل NAC-A-01) لتوليد اللوحة الهندسية."
+                AnswerEn = requestedIds is not null ? "The previous result has no parcels to draw." : "Specify a parcel code (e.g., NAC-A-01) before generating a layout sheet.",
+                AnswerAr = requestedIds is not null ? "النتيجة السابقة لا تحتوي على قطع لرسمها." : "يرجى تحديد رقم القطعة (مثل NAC-A-01) لتوليد اللوحة الهندسية."
             };
         }
 
-        var parcelSvg = await mapBuilder.LoadLayoutAsync(actor, parcelId, token);
+        var parcelSvg = requestedIds is null ? await mapBuilder.LoadLayoutAsync(actor, parcelId, token)
+            : await mapBuilder.LoadLayoutForFeaturesAsync(actor, requestedIds, scopeLabel, token);
         var byArea = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("by_area", out var basis) && basis.ValueKind == JsonValueKind.True;
         if (parcelSvg is null)
         {
@@ -91,6 +101,8 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             (svgMarkup, wPx, hPx) = StandardLayoutRenderer.BuildSvg(parcelSvg, effOrientation, context.Language == "ar", byArea);
         }
 
+        if (requestedIds is not null)
+            parcelId = await mapBuilder.SaveSelectionAsync(actor, requestedIds.Distinct().ToArray(), scopeLabel, token);
         var tplParam = template is not null ? $"&templateId={template.TemplateId}" : $"&orientation={effOrientation}";
         var pdfUrl = $"/api/v1/layouts/templates/render-parcel?parcelId={Uri.EscapeDataString(parcelId)}{tplParam}&basis={(byArea ? "area" : "count")}&format=pdf&lang={context.Language}";
         var svgUrl = $"/api/v1/layouts/templates/render-parcel?parcelId={Uri.EscapeDataString(parcelId)}{tplParam}&basis={(byArea ? "area" : "count")}&format=svg&lang={context.Language}";
@@ -111,8 +123,8 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             svgUrl);
 
         var fullPortfolio = parcelId.Equals("portfolio:all", StringComparison.OrdinalIgnoreCase);
-        var scopeEn = fullPortfolio ? "the full authorized portfolio" : parcelSvg.District ?? parcelSvg.ParcelNumber;
-        var scopeAr = fullPortfolio ? "كل الأراضي المتاحة لك" : parcelSvg.District ?? parcelSvg.ParcelNumber;
+        var scopeEn = fullPortfolio ? "the full authorized portfolio" : requestedIds is not null ? scopeLabel : parcelSvg.District ?? parcelSvg.ParcelNumber;
+        var scopeAr = fullPortfolio ? "كل الأراضي المتاحة لك" : requestedIds is not null ? scopeLabel : parcelSvg.District ?? parcelSvg.ParcelNumber;
         var arabic = context.Language == "ar";
         var opposite = effOrientation == "portrait" ? "landscape" : "portrait";
         var oppositeAr = opposite == "portrait" ? "طولية" : "أفقية";
@@ -159,6 +171,8 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
                     new("Open parcel documents", "استعراض مستندات القطعة", arabic ? $"اعرض مستندات {parcelSvg.ParcelNumber}" : $"Show documents for {parcelSvg.ParcelNumber}", "search_documents"),
                     new("Executive brief PDF", "موجز تنفيذي للقطعة", arabic ? $"اعمِل موجز تنفيذي للقطعة {parcelSvg.ParcelNumber}" : $"Generate executive brief for parcel {parcelSvg.ParcelNumber}", "generate_executive_brief")],
             ContextFeatureIds = parcelSvg.ClassifiedParcels?.Select(piece => piece.FeatureId).ToArray() ?? [parcelSvg.FeatureId],
+            ContextLayoutTarget = parcelId,
+            ContextScopeLabel = parcelSvg.IsGroup ? (requestedIds is not null ? scopeLabel : parcelSvg.ParcelNumber) : null,
             ContextParcelLabel = parcelSvg.IsGroup ? null : parcelSvg.ParcelNumber,
             ContextDistrict = parcelSvg.District
         };

@@ -1,4 +1,5 @@
 import { requireWorkspace } from "../../lib/session";
+import { primaryParcelRole } from "../../lib/workspace";
 import { WorkspaceShell } from "../../workspace-shell";
 import Inbox, { type FeatureLink } from "./inbox";
 
@@ -16,6 +17,6 @@ export default async function Messages({ searchParams }: {
   }
   const initialUser = typeof user === "string" && uuid.test(user) ? user : undefined;
   return <WorkspaceShell profile={profile} roles={roles}>
-    <Inbox key={link ? documentId + ":" + versionNo : (initialUser ?? "inbox")} actor={profile.id} initialLink={link} initialUser={initialUser} />
+    <Inbox key={link ? documentId + ":" + versionNo : (initialUser ?? "inbox")} actor={profile.id} parcelRole={primaryParcelRole(roles)} initialLink={link} initialUser={initialUser} />
   </WorkspaceShell>;
 }

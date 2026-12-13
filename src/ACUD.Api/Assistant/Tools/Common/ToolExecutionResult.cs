@@ -194,6 +194,8 @@ public sealed class ToolExecutionResult
 
     // Updated context hints saved back into session.active_context_json
     public Guid[]? ContextFeatureIds { get; init; }
+    public string? ContextScopeLabel { get; init; }
+    public string? ContextLayoutTarget { get; init; }
     public string? ContextParcelLabel { get; init; }
     public string? ContextDistrict { get; init; }
     public string? ContextDeveloper { get; init; }

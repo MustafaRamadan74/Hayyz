@@ -31,7 +31,8 @@ public sealed class RunDataQualityAuditTool(ACUDDbContext db) : IAssistantTool
         var audit = JsonSerializer.Deserialize<AssistantQualityAuditPayload>(json, opts)!;
         var cleanPct = audit.AuditedCount > 0 ? Math.Round(audit.CleanCount * 100.0 / audit.AuditedCount, 1) : 100.0;
 
-        var highlightIds = audit.Items.Select(i => i.FeatureId).Take(30).ToArray();
+        using var payload = JsonDocument.Parse(json);
+        var highlightIds = payload.RootElement.GetProperty("featureIds").Deserialize<Guid[]>() ?? [];
         var sources = audit.Items.Take(6).Select(i => new AssistantSource(
             i.FeatureId, 1, i.ParcelNumber, i.District, i.AreaSqM, i.Category, $"/api/v1/features/{i.FeatureId}")).ToArray();
 
@@ -73,7 +74,10 @@ public sealed class RunDataQualityAuditTool(ACUDDbContext db) : IAssistantTool
             [
                 new("Executive Quality Brief", "تقرير موجز تنفيذي", "Generate executive brief for portfolio", "generate_executive_brief")
             ],
-            ContextDistrict = district ?? context.ActiveDistrict
+            ContextFeatureIds = highlightIds,
+            ContextScopeLabel = context.Language == "ar" ? $"القطع ذات النواقص في تدقيق الجودة ({highlightIds.Length})"
+                : $"Data Quality Audit — {highlightIds.Length} flagged parcels",
+            ContextDistrict = district
         };
     }
 

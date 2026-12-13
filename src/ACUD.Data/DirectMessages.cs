@@ -8,7 +8,7 @@ public sealed record ChatPerson(Guid UserId, string UserName);
 public sealed record ChatThread(Guid ConversationId, Guid UserId, string UserName, bool Active, long Unread,
     DateTimeOffset? Latest);
 public sealed record ChatMessage(Guid MessageId, long Position, Guid SenderId, string Body, DateTimeOffset SentAt,
-    Guid? ReplyToId, string? ReplyBody, JsonElement Attachments, bool HasFeatureDocument);
+    Guid? ReplyToId, string? ReplyBody, JsonElement Attachments, bool HasFeatureDocument, Guid? FeatureId, string? ParcelCode);
 public sealed record ChatFeatureLink(Guid FeatureId, Guid DocumentId, int VersionNo);
 public sealed record ChatReceipt(Guid ConversationId, Guid MessageId, Guid ClientMessageId, bool Created);
 
@@ -47,9 +47,14 @@ public sealed class DirectMessages(ACUDDbContext db, DocumentStore documents)
             SELECT m.message_id AS "MessageId", m.position AS "Position", m.sender_id AS "SenderId",
                 m.body AS "Body", m.sent_at AS "SentAt", m.reply_to_message_id AS "ReplyToId",
                 left(r.body,200) AS "ReplyBody", attachments.data AS "Attachments",
-                EXISTS (SELECT FROM chat.feature_links f WHERE f.message_id=m.message_id) AS "HasFeatureDocument"
+                (f.message_id IS NOT NULL) AS "HasFeatureDocument", parcel.feature_id AS "FeatureId",
+                parcel.label AS "ParcelCode"
             FROM chat.messages m JOIN chat.direct_pairs p USING (conversation_id)
             LEFT JOIN chat.messages r ON r.message_id=m.reply_to_message_id
+            LEFT JOIN chat.feature_links f ON f.message_id=m.message_id
+            LEFT JOIN catalog.feature_read parcel ON parcel.feature_id=f.feature_id
+                AND docs.feature_has_grant(f.feature_id, {actor}, 'View')
+                AND docs.can_open_feature_version(f.feature_id,f.document_id,f.version_no,{actor})
             CROSS JOIN LATERAL (
                 SELECT coalesce(jsonb_agg(jsonb_build_object('documentId',v.document_id,
                     'name',v.original_filename,'size',v.size_bytes) ORDER BY v.document_id),'[]'::jsonb) AS data
@@ -156,6 +161,8 @@ public sealed class DirectMessages(ACUDDbContext db, DocumentStore documents)
               AND {actor} IN (p.first_user, p.second_user)
               AND v.content IS NOT NULL
               AND NOT fr.archived
+              AND docs.feature_has_grant(f.feature_id,{actor},'View')
+              AND docs.can_open_feature_version(f.feature_id,f.document_id,f.version_no,{actor})
               AND NOT EXISTS (
                   SELECT 1 FROM operations.document_archive_entries ae
                   WHERE ae.document_id = f.document_id AND ae.version_no = f.version_no AND ae.restored_at IS NULL

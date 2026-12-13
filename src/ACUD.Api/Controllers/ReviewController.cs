@@ -133,6 +133,7 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
                 }
                 else if (notifyKind == "reject")
                 {
+                    await signals.MapUpdatedAsync(request.ScopeId, layerId, featureId);
                     await signals.NotifyActivityAsync(new(Actor, "review_rejected",
                         DecisionMessage("Review request rejected", request.DecisionReason),
                         DecisionMessage("تم رفض طلب المراجعة", request.DecisionReason),

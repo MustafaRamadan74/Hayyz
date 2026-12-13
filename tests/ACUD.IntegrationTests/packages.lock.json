@@ -401,6 +401,11 @@
           "Npgsql": "11.0.0"
         }
       },
+      "PdfPig": {
+        "type": "Transitive",
+        "resolved": "0.1.16",
+        "contentHash": "qQcbsNMYVY+K5ELptax2S8thNMk0+rSQq3H/KdYj3LLcko8yTCz8y5KIvsKxIyAuTN0ZYNnfsZkM+0EvxTwHVA=="
+      },
       "Polly": {
         "type": "Transitive",
         "resolved": "8.5.2",
@@ -477,6 +482,7 @@
           "DocumentFormat.OpenXml": "[3.3.0, )",
           "ExcelDataReader": "[3.8.0, )",
           "Microsoft.AspNetCore.OpenApi": "[11.0.0, )",
+          "PdfPig": "[0.1.16, )",
           "Polly": "[8.5.2, )",
           "Swashbuckle.AspNetCore.SwaggerUI": "[11.0.1, )"
         }

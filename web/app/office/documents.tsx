@@ -129,6 +129,9 @@ function VersionList({ featureId, document, open, labels, requestRemoval }: {
           <div className="office-inline-actions">
             <button className="ui-button secondary" type="button" onClick={() => open(version)}>{labels.preview}</button>
             <a href={path + "/download"} className="ui-button secondary" download><Icon name="download" />{labels.download}</a>
+            <Link className="ui-button secondary" href={{ pathname: "/workspace/messages",
+              query: { featureId, documentId: version.documentId, versionNo: version.versionNo } }}>
+              {locale === "ar" ? "مشاركة في رسالة" : "Share in Chat"}</Link>
             {requestRemoval && <button className="ui-button secondary" type="button" onClick={() => requestRemoval(version)}>
               {locale === "ar" ? "طلب إزالة الإصدار" : "Request version removal"}</button>}
           </div>

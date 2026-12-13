@@ -1,0 +1,39 @@
+.construction-lock {
+  position: relative;
+  isolation: isolate;
+  min-height: 100%;
+}
+
+.construction-lock > button.construction-lock-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.construction-lock-overlay:focus-visible {
+  outline: 2px solid var(--accent, #3b7db8);
+  outline-offset: -2px;
+}
+
+.construction-lock-status {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 0.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 2rem);
+  width: max-content;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  color: var(--text, CanvasText);
+  padding: 0.35rem 0.8rem;
+  font-size: 0.8rem;
+  text-align: center;
+  pointer-events: none;
+}

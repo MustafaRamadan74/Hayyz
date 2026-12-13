@@ -12,6 +12,7 @@ import RemovalQueue from "../../removal-queue";
 import StorageWorkbench from "../../storage-workbench";
 import DocumentRemovals from "../../document-removals";
 import PlanningSourcesWorkbench from "../../planning/sources-workbench";
+import ConstructionLock from "../construction-lock";
 import { UUID } from "../../review/model";
 import type { Layer, LayerExtent, WorkspaceMapCatalog } from "../../office/types";
 
@@ -23,6 +24,8 @@ async function readCatalog(): Promise<WorkspaceMapCatalog> {
     unavailable: layers === null || Boolean(primary && !extent) };
 }
 
+const editImportFlag = "NEXT_PUBLIC_LOCK_EDIT_IMPORT";
+
 function readId(value: string | string[] | undefined) {
   return typeof value === "string" && UUID.test(value) ? value : undefined;
 }
@@ -32,6 +35,7 @@ export default async function RoleWorkspace({ params, searchParams }: {
   searchParams: Promise<{ draft?: string | string[]; request?: string | string[]; job?: string | string[]; ticket?: string | string[]; feature?: string | string[] }>;
 }) {
   const { role: requested } = await params;
+  const lockEditImport = process.env[editImportFlag] !== "false";
   if (requested === "work") {
     redirect("/workspace");
   }
@@ -65,7 +69,9 @@ export default async function RoleWorkspace({ params, searchParams }: {
     if (!roles.includes("editor")) redirect(roles.includes("review") ? "/workspace/review" : "/workspace");
     const [layers, query] = await Promise.all([sessionRead<Layer[]>("layers"), searchParams]);
     return <WorkspaceShell roles={roles} profile={profile}>
-      <ImportWorkbench profile={profile} layers={layers ?? []} initialJob={readId(query.job)} />
+      <ConstructionLock enabled={lockEditImport}>
+        <ImportWorkbench profile={profile} layers={layers ?? []} initialJob={readId(query.job)} />
+      </ConstructionLock>
     </WorkspaceShell>;
   }
   const { roles, profile } = await requireWorkspace(requested === "editor" ? undefined : requested);
@@ -83,8 +89,10 @@ export default async function RoleWorkspace({ params, searchParams }: {
       ? await sessionRead<{ items: ParcelMapFeature[] }>(
           "layers/" + encodeURIComponent(catalog.primaryLayer) + "/features?bbox=" + catalog.extent.join(",") + "&limit=150")
       : null;
-    return shell(<EditorWorkbench catalog={catalog} profile={profile} initialRequest={readId(query.draft)}
-      ticketId={readId(query.ticket)} initialFeature={readId(query.feature)} sampleFeatures={samples?.items ?? []} initialShare={initialShare} />);
+    return shell(<ConstructionLock enabled={lockEditImport}>
+      <EditorWorkbench catalog={catalog} profile={profile} initialRequest={readId(query.draft)}
+        ticketId={readId(query.ticket)} initialFeature={readId(query.feature)} sampleFeatures={samples?.items ?? []} initialShare={initialShare} />
+    </ConstructionLock>);
   }
   if (role === "admin") {
     const emptyCatalog: WorkspaceMapCatalog = { layers: [], primaryLayer: null, extent: null, unavailable: false };

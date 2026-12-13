@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using ACUD.Data;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +12,6 @@ internal sealed class DocumentTextWorker(IServiceScopeFactory scopes, IHttpClien
     protected override async Task ExecuteAsync(CancellationToken token)
     {
         using var reader = clients.CreateClient("shapefile-reader");
-        if (reader.BaseAddress is null) return;
 
         while (!token.IsCancellationRequested)
         {
@@ -32,7 +29,7 @@ internal sealed class DocumentTextWorker(IServiceScopeFactory scopes, IHttpClien
         }
     }
 
-    private static async Task<bool> ProcessAsync(ACUDDbContext db, HttpClient reader, CancellationToken token)
+    private async Task<bool> ProcessAsync(ACUDDbContext db, HttpClient reader, CancellationToken token)
     {
         var lease = Guid.NewGuid();
         var jobs = await db.Database.SqlQuery<Job>($"""
@@ -51,21 +48,12 @@ internal sealed class DocumentTextWorker(IServiceScopeFactory scopes, IHttpClien
             """).ToListAsync(token);
         if (jobs is not [var job]) return false;
 
-        var pages = "[]";
-        if (job.Content is { Length: > 0 } data)
-        {
-            using var body = new ByteArrayContent(data);
-            using var response = await reader.PostAsync("/extract-text?filename=" + Uri.EscapeDataString(job.Filename), body, token);
-            if (response.IsSuccessStatusCode)
-            {
-                var result = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: token);
-                pages = result.GetProperty("pages").GetRawText();
-            }
-            else if (response.StatusCode is not (HttpStatusCode.UnprocessableEntity or HttpStatusCode.RequestEntityTooLarge))
-            {
-                return false;
-            }
-        }
+        var result = job.Content is { Length: > 0 } data
+            ? await DocumentTextExtractor.ExtractAsync(reader, job.Filename, data, token)
+            : new DocumentTextExtractor.Result([]);
+        var pages = JsonSerializer.Serialize(result.Pages.Select(page => new { page = page.Number, label = page.Label, text = page.Text }));
+        if (result.Pages.Length == 0 && !result.Retryable)
+            logger.LogWarning("Document {DocumentId} version {VersionNo} has no indexable text.", job.DocumentId, job.VersionNo);
 
         await db.Database.ExecuteSqlAsync($"""
             WITH decoded AS MATERIALIZED (
@@ -73,13 +61,24 @@ internal sealed class DocumentTextWorker(IServiceScopeFactory scopes, IHttpClien
                 WHERE nullif(btrim(item->>'text'),'') IS NOT NULL
             ), finished AS (
                 UPDATE docs.document_text_jobs SET lease=NULL,
-                    status=CASE WHEN EXISTS (SELECT FROM decoded) THEN 'indexed' ELSE 'unreadable' END
+                    status=CASE WHEN EXISTS (SELECT FROM decoded) THEN 'indexed'
+                        WHEN {result.Retryable} THEN 'pending'
+                        WHEN EXISTS (SELECT FROM docs.document_text_index i WHERE i.document_id={job.DocumentId}
+                            AND i.version_no={job.VersionNo}) THEN 'indexed' ELSE 'unreadable' END,
+                    available_at=clock_timestamp()+interval '5 minutes'
                 WHERE document_id={job.DocumentId} AND version_no={job.VersionNo} AND lease={lease}
                 RETURNING document_id,version_no
+            ), removed AS (
+                DELETE FROM docs.document_text_index i USING finished f
+                WHERE i.document_id=f.document_id AND i.version_no=f.version_no
+                    AND EXISTS (SELECT FROM decoded)
+                    AND NOT EXISTS (SELECT FROM decoded d WHERE (d.item->>'page')::int=i.page_number)
             )
             INSERT INTO docs.document_text_index(document_id,version_no,page_number,page_label,extracted_text)
             SELECT f.document_id,f.version_no,(d.item->>'page')::int,d.item->>'label',d.item->>'text'
-            FROM finished f CROSS JOIN decoded d ON CONFLICT DO NOTHING
+            FROM finished f CROSS JOIN decoded d
+            ON CONFLICT (document_id,version_no,page_number)
+            DO UPDATE SET page_label=EXCLUDED.page_label,extracted_text=EXCLUDED.extracted_text
             """, token);
         return true;
     }

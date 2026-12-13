@@ -48,6 +48,7 @@ def run():
             "ACUD_API_ORIGIN": "http://127.0.0.1:8080",
             "ACUD_PUBLIC_HTTPS": "1",
             "NODE_ENV": "production",
+            "NEXT_PUBLIC_LOCK_EDIT_IMPORT": os.environ.get("NEXT_PUBLIC_LOCK_EDIT_IMPORT", "true"),
             "NEXT_TELEMETRY_DISABLED": "1",
         }),
     ]

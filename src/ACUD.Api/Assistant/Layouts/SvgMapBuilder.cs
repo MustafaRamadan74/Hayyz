@@ -124,12 +124,42 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
 
     public async Task<SvgParcelGeometryResult?> LoadLayoutAsync(Guid actor, string target, CancellationToken token)
     {
-        var isDistrict = target.StartsWith("district:", StringComparison.OrdinalIgnoreCase);
-        var isPortfolio = target.Equals("portfolio:all", StringComparison.OrdinalIgnoreCase);
-        var isGroup = isPortfolio || isDistrict || target.Contains(',');
+        const string prefix = "selection:";
+        if (target.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            if (!Guid.TryParse(target[prefix.Length..], out var id)) return null;
+            var selection = await db.Database.SqlQuery<LayoutSelection>($"""
+                SELECT feature_ids AS "FeatureIds",title AS "Title"
+                FROM operations.assistant_layout_selections WHERE selection_id={id} AND actor_id={actor}
+                """).SingleOrDefaultAsync(token);
+            return selection is null ? null : await LoadLayoutForFeaturesAsync(actor, selection.FeatureIds, selection.Title, token);
+        }
+        return await LoadLayoutCoreAsync(actor, target, null, token);
+    }
+
+    public async Task<string> SaveSelectionAsync(Guid actor, Guid[] featureIds, string title, CancellationToken token)
+    {
+        var id = Guid.NewGuid();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO operations.assistant_layout_selections(selection_id,actor_id,feature_ids,title)
+            VALUES ({id},{actor},{featureIds},{title})
+            """, token);
+        return $"selection:{id:D}";
+    }
+
+    public Task<SvgParcelGeometryResult?> LoadLayoutForFeaturesAsync(Guid actor, Guid[] featureIds, string title, CancellationToken token) =>
+        featureIds.Length == 0 ? Task.FromResult<SvgParcelGeometryResult?>(null)
+            : LoadLayoutCoreAsync(actor, title, featureIds.Distinct().ToArray(), token);
+
+    private async Task<SvgParcelGeometryResult?> LoadLayoutCoreAsync(Guid actor, string target, Guid[]? featureIds, CancellationToken token)
+    {
+        var isDistrict = featureIds is null && target.StartsWith("district:", StringComparison.OrdinalIgnoreCase);
+        var isPortfolio = featureIds is null && target.Equals("portfolio:all", StringComparison.OrdinalIgnoreCase);
+        var isGroup = featureIds is not null || isPortfolio || isDistrict || target.Contains(',');
         var requested = (isDistrict ? target["district:".Length..] : target).Trim();
         var labels = requested.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var district = isDistrict ? requested : null;
+        var exactIds = featureIds ?? [];
 
         var raw = await db.Database.SqlQuery<string>($"""
             WITH classified AS MATERIALIZED (
@@ -145,7 +175,7 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                 JOIN gis.parcel_health_scores({actor}) s USING(feature_id)
                 WHERE p.layer_id='cp_parcel' AND NOT r.archived AND p.shape IS NOT NULL
                   AND docs.feature_has_grant(p.feature_id,{actor},'View')
-                  AND CASE WHEN {isPortfolio} THEN true WHEN {district}::text IS NOT NULL THEN
+                  AND CASE WHEN cardinality({exactIds})>0 THEN p.feature_id=ANY({exactIds}) WHEN {isPortfolio} THEN true WHEN {district}::text IS NOT NULL THEN
                     catalog.normalize_ar(p.district)=catalog.normalize_ar(catalog.resolve_alias('district',{district}))
                     OR catalog.normalize_ar(p.district) LIKE '%' || catalog.normalize_ar({district}) || '%'
                   ELSE EXISTS (
@@ -179,7 +209,8 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
                     'Target', NOT {isGroup}) ORDER BY label)
                 )::text AS "Value"
             FROM classified
-            HAVING count(*) > 0 AND ({isPortfolio} OR {isDistrict} OR count(*)=cardinality({labels}))
+            HAVING count(*) > 0 AND CASE WHEN cardinality({exactIds})>0 THEN count(*)=cardinality({exactIds})
+                ELSE {isPortfolio} OR {isDistrict} OR count(*)=cardinality({labels}) END
             """).SingleOrDefaultAsync(token);
 
         if (raw is null) return null;
@@ -190,6 +221,8 @@ public sealed class SvgMapBuilder(ACUDDbContext db)
             Math.Round(area / 4200.8335, 4), null, row.MinX, row.MinY, row.MaxX, row.MaxY, pieces[0].Path,
             [], pieces, Math.Round(row.GeometricAreaSqM, 2), 22992, row.RoadPaths, isGroup);
     }
+
+    private sealed record LayoutSelection(Guid[] FeatureIds, string Title);
 
     private sealed record LayoutRow(string ParcelNumber, string? District, string? Project, string? Developer,
         double AreaSqM, double GeometricAreaSqM, double MinX, double MinY, double MaxX, double MaxY,

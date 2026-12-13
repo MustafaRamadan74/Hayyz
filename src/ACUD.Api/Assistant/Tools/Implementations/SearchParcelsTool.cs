@@ -70,6 +70,8 @@ public sealed class SearchParcelsTool(ACUDDbContext db) : IAssistantTool
                 ToolName = Name,
                 Mode = "parcel",
                 SummaryFacts = new { query = term, totalMatches = 0 },
+                ContextFeatureIds = [],
+                ContextScopeLabel = context.Language == "ar" ? "نتائج البحث (٠ قطعة)" : "Parcel search results (0)",
                 AnswerEn = $"Not registered in ACUD database: no authorized parcel matches \"{term}\".",
                 AnswerAr = $"غير مسجل في قاعدة بيانات ACUD: لا توجد قطعة مطابقة لـ \"{term}\" ضمن صلاحياتك.",
                 Kpis =
@@ -205,7 +207,8 @@ public sealed class SearchParcelsTool(ACUDDbContext db) : IAssistantTool
             HighlightReasonEn = totalMatches == 1 ? $"Highlighted parcel {first.ParcelNumber}" : $"Highlighted {items.Length} matching parcels",
             HighlightReasonAr = totalMatches == 1 ? $"تظليل القطعة {first.ParcelNumber}" : $"تظليل {items.Length} قطعة مطابقة",
             Followups = followups,
-            ContextFeatureIds = items.Take(10).Select(i => i.FeatureId).ToArray(),
+            ContextFeatureIds = root.GetProperty("featureIds").Deserialize<Guid[]>() ?? [],
+            ContextScopeLabel = context.Language == "ar" ? $"نتائج البحث ({totalMatches} قطعة)" : $"Parcel search results ({totalMatches})",
             ContextParcelLabel = totalMatches == 1 && district is null ? first.ParcelNumber : null,
             ContextDistrict = district ?? (items.Select(i => i.District).Distinct().Count() == 1 ? first.District : null),
             ContextDeveloper = developer

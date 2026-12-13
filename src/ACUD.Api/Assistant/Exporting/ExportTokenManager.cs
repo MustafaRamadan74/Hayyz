@@ -42,7 +42,7 @@ public sealed class ExportTokenManager(ACUDDbContext db)
         new("colorBand", "Status Band", "النطاق اللوني", false)
     ];
 
-    public async Task<(Guid ExportId, long TotalRows, Dictionary<string, object?> GrandTotals)> CreateTokenAsync(
+    public async Task<(Guid ExportId, long TotalRows, Dictionary<string, object?> GrandTotals, Guid[] FeatureIds)> CreateTokenAsync(
         Guid actor,
         string toolName,
         FilteredExportFilters filters,
@@ -50,7 +50,7 @@ public sealed class ExportTokenManager(ACUDDbContext db)
         string? sortOrder,
         CancellationToken token)
     {
-        var totals = await ComputeGrandTotalsAsync(actor, filters, token);
+        var (totals, featureIds) = await ComputeGrandTotalsAsync(actor, filters, token);
         var queryPayload = JsonSerializer.Serialize(new
         {
             filters,
@@ -73,7 +73,7 @@ public sealed class ExportTokenManager(ACUDDbContext db)
         await db.SaveChangesAsync(token);
 
         var totalRows = Convert.ToInt64(totals["totalRows"] ?? 0L);
-        return (entity.ExportId, totalRows, totals);
+        return (entity.ExportId, totalRows, totals, featureIds);
     }
 
     public async Task<AssistantExportEntity?> LoadOwnedTokenAsync(Guid exportId, Guid actor, CancellationToken token) =>
@@ -109,7 +109,7 @@ public sealed class ExportTokenManager(ACUDDbContext db)
         var rows = new List<Dictionary<string, object?>>(clampedSize);
         var totals = string.IsNullOrWhiteSpace(quickFilter)
             ? JsonSerializer.Deserialize<Dictionary<string, object?>>(export.SummarySnapshot) ?? new Dictionary<string, object?>()
-            : await ComputeGrandTotalsAsync(actor, effectiveFilters, token);
+            : (await ComputeGrandTotalsAsync(actor, effectiveFilters, token, includeFeatures: false)).Totals;
 
         var conn = (NpgsqlConnection)db.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open) await conn.OpenAsync(token);
@@ -225,7 +225,8 @@ public sealed class ExportTokenManager(ACUDDbContext db)
         }
     }
 
-    private async Task<Dictionary<string, object?>> ComputeGrandTotalsAsync(Guid actor, FilteredExportFilters filters, CancellationToken token)
+    private async Task<(Dictionary<string, object?> Totals, Guid[] FeatureIds)> ComputeGrandTotalsAsync(
+        Guid actor, FilteredExportFilters filters, CancellationToken token, bool includeFeatures = true)
     {
         var conn = (NpgsqlConnection)db.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open) await conn.OpenAsync(token);
@@ -234,7 +235,8 @@ public sealed class ExportTokenManager(ACUDDbContext db)
             SELECT count(*)::bigint AS total_rows,
                    coalesce(round(sum(hs.area_sqm)::numeric, 2), 0)::double precision AS total_area_sqm,
                    coalesce(round((sum(hs.area_sqm) / 4200.8335)::numeric, 4), 0)::double precision AS total_area_feddan,
-                   coalesce(round(avg(hs.score)::numeric, 1), 0)::double precision AS avg_health_score
+                   coalesce(round(avg(hs.score)::numeric, 1), 0)::double precision AS avg_health_score,
+                   coalesce(array_agg(hs.feature_id ORDER BY hs.feature_id) FILTER (WHERE @include_features), ARRAY[]::uuid[])
             FROM gis.parcel_health_scores(@actor) hs
             WHERE (@dist IS NULL OR catalog.normalize_ar(hs.district_name) LIKE '%' || catalog.normalize_ar(catalog.resolve_alias('district', @dist)) || '%')
               AND (@dev IS NULL OR catalog.normalize_ar(hs.developer_name) LIKE '%' || catalog.normalize_ar(catalog.resolve_alias('developer', @dev)) || '%')
@@ -261,19 +263,20 @@ public sealed class ExportTokenManager(ACUDDbContext db)
             """, conn);
 
         BindFilterParams(cmd, actor, filters);
+        cmd.Parameters.AddWithValue("include_features", includeFeatures);
         await using var reader = await cmd.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token))
         {
-            return new Dictionary<string, object?> { ["totalRows"] = 0L, ["areaSqM"] = 0d, ["areaFeddan"] = 0d };
+            return (new Dictionary<string, object?> { ["totalRows"] = 0L, ["areaSqM"] = 0d, ["areaFeddan"] = 0d }, []);
         }
 
-        return new Dictionary<string, object?>
+        return (new Dictionary<string, object?>
         {
             ["totalRows"] = reader.GetInt64(0),
             ["areaSqM"] = reader.GetDouble(1),
             ["areaFeddan"] = reader.GetDouble(2),
             ["healthScore"] = reader.GetDouble(3)
-        };
+        }, reader.GetFieldValue<Guid[]>(4));
     }
 
     private static Dictionary<string, object?> ReadRow(NpgsqlDataReader r)

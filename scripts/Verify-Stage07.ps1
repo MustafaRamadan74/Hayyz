@@ -1,6 +1,7 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([switch]$InstallDevelopment, [scriptblock]$AdditionalChecks, [scriptblock]$BrowserOrigin, [switch]$AssistantMasterPlan)
+param([switch]$InstallDevelopment, [scriptblock]$AdditionalChecks, [scriptblock]$BrowserOrigin, [switch]$AssistantMasterPlan,
+    [scriptblock]$BrowserTests, [scriptblock]$AfterSeed, [ValidateSet('small','city50','nac259')][string]$FixtureProfile)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
@@ -29,7 +30,7 @@ function Wait-Http($url, $process) {
 try {
     . ./scripts/Use-LocalTools.ps1
     ./scripts/Initialize-Local.ps1
-    if ($AssistantMasterPlan) {
+    if ($AssistantMasterPlan -or $BrowserTests) {
         docker compose --profile verify up -d --wait test-db
     } else {
         docker compose --profile verify up -d --wait db test-db
@@ -70,8 +71,9 @@ CREATE EXTENSION postgis;
             docker compose exec -T test-db psql -v ON_ERROR_STOP=1 -U probe_owner -d $testDb
         dotnet $seed prepare
         dotnet $seed accounts provision --if-missing
-        $fixtureProfile = if ($AssistantMasterPlan) { 'city50' } else { 'small' }
-        dotnet $seed seed --profile $fixtureProfile
+        $seedProfile = if ($FixtureProfile) { $FixtureProfile } elseif ($AssistantMasterPlan) { 'city50' } else { 'small' }
+        dotnet $seed seed --profile $seedProfile
+        if ($AfterSeed) { & $AfterSeed }
 
         $apiPort = Get-LoopbackPort
         $env:ACUD_AUTH_TEST_ORIGIN = "http://127.0.0.1:$apiPort"
@@ -88,7 +90,7 @@ CREATE EXTENSION postgis;
         }
         $apiProcess = Start-Process dotnet -ArgumentList "src/ACUD.Api/bin/Debug/net11.0/ACUD.Api.dll --urls $env:ACUD_AUTH_TEST_ORIGIN" @apiLaunch
         Wait-Http "$env:ACUD_AUTH_TEST_ORIGIN/api/v1/health" $apiProcess
-        if (-not $AssistantMasterPlan) { python tests/stage07/api_auth.py }
+        if (-not $AssistantMasterPlan -and -not $BrowserTests) { python tests/stage07/api_auth.py }
 
         $webPort = Get-LoopbackPort
         $env:ACUD_PLAYWRIGHT_ORIGIN = "http://127.0.0.1:$webPort"
@@ -101,7 +103,10 @@ CREATE EXTENSION postgis;
         }
         $webProcess = Start-Process node -ArgumentList "node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port $webPort" @webLaunch
         Wait-Http "$env:ACUD_PLAYWRIGHT_ORIGIN/sign-in" $webProcess
-        if ($AssistantMasterPlan) {
+        if ($BrowserTests) {
+            & $BrowserTests
+            if ($AdditionalChecks) { & $AdditionalChecks }
+        } elseif ($AssistantMasterPlan) {
             try {
                 npm.cmd --prefix web run test:e2e -- tests/assistant-and-or.spec.ts --workers=1
             } finally {

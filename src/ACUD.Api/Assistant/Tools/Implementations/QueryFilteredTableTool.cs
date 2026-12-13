@@ -38,17 +38,11 @@ public sealed class QueryFilteredTableTool(ExportTokenManager exporter) : IAssis
         var page = GetInt(args, "page") ?? 1;
         var pageSize = Math.Clamp(GetInt(args, "page_size") ?? 50, 1, 100);
 
-        var (exportId, totalRows, totals) = await exporter.CreateTokenAsync(actor, Name, filters, sortBy, sortOrder, token);
+        var (exportId, totalRows, totals, featureIds) = await exporter.CreateTokenAsync(actor, Name, filters, sortBy, sortOrder, token);
         var tablePage = await exporter.ReadPageAsync(actor, exportId, page, pageSize, sortBy, sortOrder, null, token);
 
         var totalAreaSqM = Convert.ToDouble(totals.GetValueOrDefault("areaSqM") ?? 0d);
         var totalAreaFeddan = Convert.ToDouble(totals.GetValueOrDefault("areaFeddan") ?? 0d);
-
-        var featureIds = (tablePage?.Rows ?? [])
-            .Select(r => r.TryGetValue("featureId", out var v) && Guid.TryParse(v?.ToString(), out var g) ? g : Guid.Empty)
-            .Where(g => g != Guid.Empty)
-            .Take(50)
-            .ToArray();
 
         var answerEn = totalRows == 0
             ? "No parcels matched the requested table filter criteria inside your authorized scope."
@@ -73,6 +67,8 @@ public sealed class QueryFilteredTableTool(ExportTokenManager exporter) : IAssis
             ExportToken = exportId,
             Table = tablePage,
             HighlightFeatureIds = featureIds,
+            ContextFeatureIds = featureIds,
+            ContextScopeLabel = context.Language == "ar" ? $"نتائج الجدول ({featureIds.Length} قطعة)" : $"Filtered table results ({featureIds.Length})",
             HighlightReasonEn = $"Highlighted {featureIds.Length} parcels from table results",
             HighlightReasonAr = $"تظليل {featureIds.Length} قطعة من نتائج الجدول",
             Followups =
@@ -80,7 +76,7 @@ public sealed class QueryFilteredTableTool(ExportTokenManager exporter) : IAssis
                 new("Run Data Quality Audit", "فحص جودة بيانات المحفظة", "Run data quality audit across portfolio", "run_data_quality_audit", ExportToken: exportId),
             ],
             ContextExportId = exportId,
-            ContextDistrict = filters.District ?? context.ActiveDistrict
+            ContextDistrict = filters.District
         };
     }
 

@@ -211,15 +211,14 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     await applyRequest(await readOffice<Draft>(requestPath(id)));
   }), [applyRequest, run]);
 
-  const mountedRequest = useRef(initialRequest);
-  useEffect(() => { if (mountedRequest.current) void loadRequest(mountedRequest.current); }, [loadRequest]);
-
-  const mountedFeature = useRef(initialFeature);
+  const openedFromUrl = useRef("");
   useEffect(() => {
-    if (mountedFeature.current && !mountedRequest.current) {
-      choose([mountedFeature.current], false);
-    }
-  }, [choose]);
+    const key = initialRequest ? "request:" + initialRequest : initialFeature ? "feature:" + initialFeature : "";
+    if (openedFromUrl.current === key) return;
+    openedFromUrl.current = key;
+    if (initialRequest) void loadRequest(initialRequest);
+    else if (initialFeature) choose([initialFeature], false);
+  }, [initialRequest, initialFeature, loadRequest, choose]);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -291,6 +290,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   }
 
   const clearSelection = useCallback(() => {
+    pendingDrawTool.current = null;
+    setDetailsTab("edit");
     setSelected(noSelection);
     setJournal(emptyHistory);
     setSaved(undefined);
@@ -309,6 +310,13 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     setStatus("");
   }, []);
 
+  function resetDrawingTools() {
+    setDrawing(null);
+    setTrace(null);
+    setBox(false);
+    setSelectMode(true);
+  }
+
   const onSketch = useCallback((value: string) => {
     if (!drawing) return;
     const usesLine = operation === "split" || operation === "reshape" || operation === "shared";
@@ -318,6 +326,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       : fields;
     const nextFields: Fields = { ...baseFields, [key]: value };
     setFields(nextFields);
+    setFormDirty(true);
     setDrawing(null);
     const currentlyBlocked = !scope
       || (operation === "merge" && selected.length < 2)
@@ -433,6 +442,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
   function save() {
     if (!canSave || !current.edit) return;
     const { edit } = current;
+    resetDrawingTools();
     void run(async () => {
       const isBoundary = "boundary" in edit;
       const path = isBoundary ? "spatial/shared-drafts" : "spatial/drafts";
@@ -458,16 +468,16 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
 
   function submit() {
     if (!canSubmit) return;
+    resetDrawingTools();
     void run(async () => {
-      let request: Draft;
       try {
-        request = await write<Draft>(requestPath(saved.request.requestId) + "/submit", { revision: saved.request.revision });
+        await write<Draft>(requestPath(saved.request.requestId) + "/submit", { revision: saved.request.revision });
       } catch (problem) {
         if (problem instanceof ApiProblem && problem.status === 409 && problem.current)
           setSaved({ ...saved, request: problem.current as Draft });
         throw problem;
       }
-      setSaved({ ...saved, request });
+      clearSelection();
       requests.retry();
       setStatus(labels.sent);
       toast.success(labels.sent);
@@ -482,6 +492,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     }
     if (!canSave || !dirty || !current?.edit) return;
     const { edit } = current;
+    resetDrawingTools();
     void run(async () => {
       const isBoundary = "boundary" in edit;
       const path = isBoundary ? "spatial/shared-drafts" : "spatial/drafts";
@@ -499,8 +510,8 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       setSaved({ request: savedDraft, snapshot: current });
       setCorrection(undefined);
       setRequestUrl(savedDraft.requestId);
-      const submitted = await write<Draft>(requestPath(savedDraft.requestId) + "/submit", { revision: savedDraft.revision });
-      setSaved({ request: submitted, snapshot: current });
+      await write<Draft>(requestPath(savedDraft.requestId) + "/submit", { revision: savedDraft.revision });
+      clearSelection();
       requests.retry();
       setStatus(labels.sent);
       toast.success(labels.sent);
@@ -539,6 +550,7 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
     && layer?.geometryType.includes("Polygon") ? "perimeter" : null;
 
   function cancelMapEdit() {
+    pendingDrawTool.current = null;
     setDrawing(null);
     setTrace(null);
     setSelectMode(true);
@@ -552,13 +564,14 @@ export default function EditorWorkbench({ catalog, sampleFeatures, profile, init
       rules={rules} tolerance={activeSnap ? Number(tolerance) : 0} drawing={drawing}
       box={box} selectMode={selectMode} busy={busy} operation={operation} canEdit={Boolean(canEdit && !busy && mapAvailable)} lockedSelection={lockedSelection || formDirty}
       selectedCount={selected.length}
-      marker={marker} sketchWkt={(formDirty || operation === "split") ? (liveSketch ?? "") : ""} onSelect={choose} onSketch={onSketch}
+      marker={marker} sketchWkt={formDirty && operation !== "reshape" ? (liveSketch ?? "") : ""} onSelect={choose} onSketch={onSketch}
       onCancel={cancelMapEdit}
       onClearSelection={clearSelection}
       onSaveReview={!busy && (canSubmit || (canSave && dirty)) ? saveAndSubmit : undefined}
       onBoxToggle={() => { setBox(v => !v); setDrawing(null); setTrace(null); }}
       onStylePreview={() => { setStylePreview(true); cancelMapEdit(); }}
       onToolSelect={op => {
+        setDetailsTab("edit");
         setSelectMode(false);
         if (op !== operation) changeTool(op);
         const isDrawOp = op === "draw" || op === "replace" || op === "multipart" || op === "holes";

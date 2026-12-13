@@ -195,8 +195,8 @@ function PdfPreviewFrame({ title, source, download, name }: {
   );
 }
 
-export function FilePreview({ title, source, type, download, inspectPath, name, onClose }: {
-  title: string; source: string; type: string; download: string; inspectPath?: string; name?: string; onClose: () => void;
+export function FilePreview({ title, source, type, download, inspectPath, name, parcelHref, onClose }: {
+  title: string; source: string; type: string; download: string; inspectPath?: string; name?: string; parcelHref?: string; onClose: () => void;
 }) {
   const { locale } = usePreferences();
   const labels = officeCopy(locale);
@@ -358,6 +358,8 @@ export function FilePreview({ title, source, type, download, inspectPath, name, 
         {((!payload && (type.startsWith("image/") || type === "application/pdf" || type.startsWith("text/"))) || payload?.kind === "embed") && (
           <a className="ui-button secondary" href={source} target="_blank" rel="noopener">{labels.openTab}</a>
         )}
+        {parcelHref && <a className="ui-button primary" href={parcelHref} onClick={onClose}>
+          {locale === "ar" ? "عرض تفاصيل القطعة" : "View Parcel Details"}</a>}
         <a className="ui-button primary" href={download} download={name ?? true}><Icon name="download" />{labels.download}</a>
       </footer>
     </OfficeDialog>

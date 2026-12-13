@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Icon } from "./icons";
 import { sessionPost } from "./lib/session-client";
+import { OfficeDialog } from "./office/dialog";
 import { useOfficeRead } from "./office/data";
 import { usePreferences } from "./preferences";
 
@@ -32,11 +33,25 @@ type Removal = {
   restored: boolean;
 };
 
+type ArchivedParcel = {
+  requestId: string; featureId: string; parcelCode: string; district: string | null; areaSqM: number | null;
+  archivedAt: string; reason: string; restoredAt: string | null; restoreReason: string | null;
+};
+
 export default function RemovalQueue() {
   const { locale } = usePreferences();
   const ar = locale === "ar";
   const featureRequests = useOfficeRead<FeatureRemoval[]>("admin/removals/feature-requests");
   const rows = useOfficeRead<Removal[]>("admin/removals");
+  const [tab, setTab] = useState<"pending" | "archived" | "history">("pending");
+  const parcels = useOfficeRead<ArchivedParcel[]>(tab === "pending" ? null : "admin/removals/parcels?restored=" + (tab === "history"));
+  const [restoreTarget, setRestoreTarget] = useState<ArchivedParcel>();
+  const [restoreNote, setRestoreNote] = useState("");
+  const directRows = featureRequests.data?.filter(row => tab === "pending" ? row.status === "pending" : row.status === "rejected");
+  const governedRows = rows.data?.filter(row => tab === "pending" ? !row.archived && row.decision !== "Rejected"
+    : row.archived || row.decision === "Rejected");
+  const date = new Intl.DateTimeFormat(ar ? "ar-EG" : "en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Cairo" });
+  const number = new Intl.NumberFormat(ar ? "ar-EG" : "en", { maximumFractionDigits: 2 });
   const [selectedFeatureReq, setSelectedFeatureReq] = useState("");
   const [featureReason, setFeatureReason] = useState("");
   const [selected, setSelected] = useState("");
@@ -76,6 +91,32 @@ export default function RemovalQueue() {
     }
   }
 
+  async function restore() {
+    if (busy || !restoreTarget) return;
+    setBusy(true);
+    try {
+      const response = await sessionPost("admin/removals/" + restoreTarget.requestId + "/restore", {
+        reason: restoreNote.trim() || (ar ? "استرجاع القطعة بواسطة مسؤول النظام." : "Parcel restored by an administrator."),
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.title || (ar ? "تعذّر استرجاع القطعة." : "Could not restore the parcel."));
+      }
+      setRestoreTarget(undefined);
+      parcels.retry();
+      rows.retry();
+      featureRequests.retry();
+      const message = ar ? "تم استرجاع القطعة وتحديث الخريطة." : "Parcel restored and map updated.";
+      setNotice(message);
+      toast.success(message);
+      window.dispatchEvent(new Event("acud:map-updated"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function decide(id: string, mode: "approve" | "reject" | "restore") {
     setBusy(true);
     try {
@@ -87,6 +128,10 @@ export default function RemovalQueue() {
       setNotice(okMsg);
       toast.success(okMsg);
       rows.retry();
+      if (mode === "restore") {
+        parcels.retry();
+        window.dispatchEvent(new Event("acud:map-updated"));
+      }
     } catch {
       const errMsg = ar ? "تعذّر حفظ القرار. راجع الطلب والإصدار." : "Could not save. Recheck the request and version.";
       setNotice(errMsg);
@@ -96,16 +141,53 @@ export default function RemovalQueue() {
 
   return (
     <div style={{ display: "grid", gap: "18px", marginBottom: "24px" }}>
-      <section className="import-panel" aria-label={ar ? "طلبات حذف القطع" : "Parcel removal requests"}>
+      <div className="office-inline-actions" aria-label={ar ? "عرض طلبات الحذف" : "Removal views"} role="group">
+        {(["pending", "archived", "history"] as const).map(view =>
+          <button key={view} type="button" className={"ui-button " + (tab === view ? "primary" : "secondary")}
+            aria-pressed={tab === view} onClick={() => setTab(view)}>
+            {view === "pending" ? (ar ? "طلبات معلقة" : "Pending Requests")
+              : view === "archived" ? (ar ? "القطع المؤرشفة" : "Archived Parcels")
+              : (ar ? "السجل والمستعاد" : "Restored / History")}
+          </button>)}
+      </div>
+      {notice && <p className="inline-status" role="status">{notice}</p>}
+      {tab !== "pending" && <section className="import-panel">
+        <h2>{tab === "archived" ? (ar ? "القطع المؤرشفة" : "Archived Parcels") : (ar ? "القطع المستعادة" : "Restored Parcels")}</h2>
+        {parcels.pending && <p role="status">{ar ? "جارٍ التحميل…" : "Loading…"}</p>}
+        {parcels.error && <p role="alert">{ar ? "تعذّر تحميل سجل القطع." : "Could not load parcel records."}</p>}
+        {parcels.data?.length === 0 && <p>{ar ? "لا توجد قطع في هذا العرض." : "No parcels in this view."}</p>}
+        <ul className="office-versions">{parcels.data?.map(row => <li key={row.requestId + row.featureId}>
+          <div>
+            <strong><bdi>{row.parcelCode}</bdi></strong>
+            <p><bdi>{row.district ?? "—"}</bdi>{" · "}{row.areaSqM === null ? "—" : number.format(row.areaSqM) + (ar ? " م²" : " m²")}</p>
+            <p>{ar ? "تاريخ الأرشفة " : "Archived "}<time dateTime={row.archivedAt}>{date.format(new Date(row.archivedAt))}</time></p>
+            <p dir="auto">{row.reason}</p>
+            {row.restoredAt && <p>{ar ? "تاريخ الاسترجاع " : "Restored "}<time dateTime={row.restoredAt}>{date.format(new Date(row.restoredAt))}</time>
+              {row.restoreReason && <>{" · "}<bdi>{row.restoreReason}</bdi></>}</p>}
+          </div>
+          {tab === "archived" && <button type="button" className="ui-button primary" onClick={() => {
+            setRestoreNote(""); setRestoreTarget(row);
+          }}>{ar ? "استرجاع القطعة" : "Restore Parcel"}</button>}
+        </li>)}</ul>
+      </section>}
+      {restoreTarget && <OfficeDialog title={ar ? "استرجاع القطعة" : "Restore Parcel"} locked={busy}
+        onClose={() => setRestoreTarget(undefined)}>
+        <form className="ui-form" style={{ padding: "16px" }} onSubmit={event => { event.preventDefault(); void restore(); }}>
+          <p>{ar ? "تأكيد إعادة القطعة إلى الخريطة" : "Confirm restoring this parcel to the map"}{" · "}<bdi>{restoreTarget.parcelCode}</bdi></p>
+          <label>{ar ? "ملاحظة اختيارية" : "Optional note"}<textarea value={restoreNote} maxLength={2000}
+            disabled={busy} onChange={event => setRestoreNote(event.target.value)} /></label>
+          <button type="submit" className="ui-button primary" disabled={busy}>{ar ? "تأكيد الاسترجاع" : "Confirm Restore"}</button>
+        </form>
+      </OfficeDialog>}
+      {tab !== "archived" && <section className="import-panel" aria-label={ar ? "طلبات حذف القطع" : "Parcel removal requests"}>
         <h1 style={{ fontSize: "clamp(1.25rem, 2vw, 1.65rem)", marginBottom: "8px" }}>
           {ar ? "طلبات حذف القطع (موافقة مسؤول النظام)" : "Parcel Removal Governance Queue"}
         </h1>
-        {notice && <p className="inline-status" role="status">{notice}</p>}
-        {featureRequests.data?.length === 0 && (
+        {directRows?.length === 0 && (
           <p className="import-muted">{ar ? "لا توجد طلبات حذف قطع حاليًا." : "No parcel removal requests pending or recorded."}</p>
         )}
         <ul className="office-versions" style={{ borderInlineStart: 0, paddingInlineStart: 0 }}>
-          {featureRequests.data?.map(row => (
+          {directRows?.map(row => (
             <li key={row.removalId} style={{ alignItems: "flex-start" }}>
               <div style={{ display: "grid", gap: "4px", flex: 1 }}>
                 <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
@@ -175,15 +257,15 @@ export default function RemovalQueue() {
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
 
-      <section className="import-panel" aria-label={ar ? "طلبات الإزالة المقترحة بالخريطة" : "Governed layer removal requests"}>
+      {tab !== "archived" && <section className="import-panel" aria-label={ar ? "طلبات الإزالة المقترحة بالخريطة" : "Governed layer removal requests"}>
         <h2>{ar ? "طلبات الإزالة عبر مسودات التحرير" : "Editor Governed Removals"}</h2>
-        {rows.data?.length === 0 && (
+        {governedRows?.length === 0 && (
           <p className="import-muted">{ar ? "لا توجد طلبات إزالة في نطاقك." : "No legacy removal requests in your scope."}</p>
         )}
         <ul className="office-versions">
-          {rows.data?.map(row => (
+          {governedRows?.map(row => (
             <li key={row.requestId}>
               <div>
                 <strong><bdi>{row.requestedBy} · {row.requestId}</bdi></strong>
@@ -194,7 +276,7 @@ export default function RemovalQueue() {
                     : row.decision === "Rejected" ? (ar ? "مرفوض" : "Rejected") : (ar ? "بانتظار قرار الإدارة" : "Awaiting admin decision")}</p>
                 {row.decisionReason && <p dir="auto">{row.decisionReason}</p>}
               </div>
-              {selected !== row.requestId ? (
+              {(tab === "pending" || (row.archived && !row.restored)) && (selected !== row.requestId ? (
                 <button
                   type="button"
                   className="ui-button secondary"
@@ -229,23 +311,17 @@ export default function RemovalQueue() {
                         </button>
                       </>
                     )}
-                    {row.archived && !row.restored && (
-                      <button
-                        type="button"
-                        className="ui-button secondary"
-                        disabled={busy || !reason.trim()}
-                        onClick={() => void decide(row.requestId, "restore")}
-                      >
-                        {ar ? "استعادة" : "Restore"}
-                      </button>
-                    )}
+                    {row.archived && !row.restored && <button type="button" className="ui-button secondary"
+                      disabled={busy || !reason.trim()} onClick={() => void decide(row.requestId, "restore")}>
+                      {ar ? "استعادة" : "Restore"}
+                    </button>}
                   </div>
                 </fieldset>
-              )}
+              ))}
             </li>
           ))}
         </ul>
-      </section>
+      </section>}
     </div>
   );
 }

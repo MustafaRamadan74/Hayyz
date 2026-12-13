@@ -8,6 +8,7 @@ namespace ACUD.Api.Assistant.Orchestration;
 public sealed class ActiveSessionContextState
 {
     public List<Guid> ActiveFeatureIds { get; set; } = [];
+    public string? ActiveScopeLabel { get; set; }
     public string? ActiveParcelLabel { get; set; }
     public string? ActiveDistrict { get; set; }
     public string? ActiveLayoutTarget { get; set; }
@@ -192,6 +193,7 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
             Language = state.PreferredLang,
             RawQuestion = question,
             ActiveFeatureIds = state.ActiveFeatureIds,
+            ActiveScopeLabel = state.ActiveScopeLabel,
             ActiveParcelLabel = state.ActiveParcelLabel,
             LastDocumentIds = state.LastDocumentIds,
             LastToolName = state.LastToolName,
@@ -249,14 +251,16 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
         // Tier 1: Persist entity IDs & active pointers into active_context_json
         var state = DeserializeContext(session.ActiveContextJson);
         state.LastToolName = result.ToolName;
-        if (result.Layout is not null && toolParamsJson is not null)
-        {
-            using var parameters = JsonDocument.Parse(toolParamsJson);
-            if (parameters.RootElement.TryGetProperty("parcel_id", out var target) && target.ValueKind == JsonValueKind.String)
-                state.ActiveLayoutTarget = target.GetString();
-        }
+        if (result.ContextLayoutTarget is { } layoutTarget) state.ActiveLayoutTarget = layoutTarget;
         if (result.Documents is { Length: > 0 } files) state.LastDocumentIds = files.Where(file => file.CanOpen).Select(file => file.DocumentId).Distinct().Take(12).ToArray();
-        if (result.ContextFeatureIds is { Length: > 0 } ids) state.ActiveFeatureIds = ids.ToList();
+        if (result.ContextFeatureIds is { } ids)
+        {
+            state.ActiveFeatureIds = ids.Distinct().ToList();
+            state.ActiveScopeLabel = result.ContextScopeLabel;
+            state.ActiveParcelLabel = result.ContextParcelLabel;
+            state.ActiveDistrict = result.ContextDistrict;
+            if (result.Layout is null) state.ActiveLayoutTarget = null;
+        }
         if (!string.IsNullOrWhiteSpace(result.ContextParcelLabel)) state.ActiveParcelLabel = result.ContextParcelLabel;
         if (!string.IsNullOrWhiteSpace(result.ContextDistrict))
         {

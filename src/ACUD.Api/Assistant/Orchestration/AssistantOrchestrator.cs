@@ -87,7 +87,9 @@ public sealed partial class AssistantOrchestrator(
         // Layer 3: Fast-Path Regex / UI Action Trigger (< 100ms, $0)
         var documentQuestion = DocumentEvidence.IsContentQuestion(request.Question)
             || (execContext.LastDocumentIds.Length > 0 && execContext.LastToolName == "search_documents" && DocumentEvidence.IsDocumentFollowup(request.Question));
-        var layoutQuestion = LayoutRegex().IsMatch(request.Question) && !DocumentEvidence.IsContentQuestion(request.Question);
+        var namedDocument = SearchDocumentsTool.FilenameQuery(request.Question) is not null;
+        var layoutQuestion = !namedDocument && (LayoutRegex().IsMatch(request.Question) || DrawPrevious(request.Question))
+            && !DocumentEvidence.IsContentQuestion(request.Question);
         var currentParcel = ParcelHintRegex().Match(FastPathDetector.NormalizeDigits(request.Question));
         var parcelHint = currentParcel.Success ? currentParcel.Value : request.Parcel;
         var exactDocumentScope = !layoutQuestion && DocRegex().IsMatch(request.Question)
@@ -95,7 +97,7 @@ public sealed partial class AssistantOrchestrator(
         var parcelFollowup = !currentParcel.Success && execContext.ActiveParcelLabel is { Length: > 0 }
             && Regex.IsMatch(request.Question, @"(?:مساحتها|حالته[ا]?|ترخيصها|مطورها|\bits\s+(?:area|status|licen[cs]e|developer)\b)", RegexOptions.IgnoreCase);
         var fastRoute = layoutQuestion ? BuildDeterministicFallbackRoute(request.Question, parcelHint, execContext)
-            : documentQuestion || exactDocumentScope
+            : documentQuestion || exactDocumentScope || namedDocument
             ? DocumentRoute(request.Question, request.Parcel, documentQuestion)
             : DistrictListRegex().IsMatch(request.Question) ? JsonRoute("search_parcels", new { district_summary = true })
             : ExtractDistrict(request.Question) is not null && !currentParcel.Success
@@ -256,6 +258,8 @@ public sealed partial class AssistantOrchestrator(
             Followups = result.Followups,
             Matches = result.Matches,
             ContextFeatureIds = result.ContextFeatureIds,
+            ContextScopeLabel = result.ContextScopeLabel,
+            ContextLayoutTarget = result.ContextLayoutTarget,
             ContextParcelLabel = result.ContextParcelLabel,
             ContextDistrict = result.ContextDistrict,
             ContextDeveloper = result.ContextDeveloper,
@@ -352,7 +356,9 @@ public sealed partial class AssistantOrchestrator(
     private static FastPathRoute DocumentRoute(string question, string? parcel, bool readContent = true)
     {
         var normalized = FastPathDetector.NormalizeDigits(question);
-        var target = ParcelHintRegex().Match(normalized).Value;
+        var namedFile = SearchDocumentsTool.FilenameQuery(normalized);
+        var targetText = namedFile is null ? normalized : normalized.Replace(namedFile, " ", StringComparison.OrdinalIgnoreCase);
+        var target = ParcelHintRegex().Match(targetText).Value;
         var format = DocumentFormatRegex().Match(normalized).Value.ToLowerInvariant();
         return JsonRoute("search_documents", new {
             query = "", parcel_id = target.Length > 0 ? target : parcel,
@@ -379,11 +385,15 @@ public sealed partial class AssistantOrchestrator(
             return JsonRoute("compare_entities", new { entity_type = eType, entity_ids = ids });
         }
 
-        if (LayoutRegex().IsMatch(q))
+        if (LayoutRegex().IsMatch(q) || DrawPrevious(q))
         {
             var explicitParcels = pMatches.Select(match => match.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var districtTarget = ExtractDistrict(q);
             var groupReference = Regex.IsMatch(q, @"(?:المنطق[هة]\s*(?:دي|هذه)|الحي\s*(?:ده|دا|هذا)|(?:this|that)\s+(?:district|area))", RegexOptions.IgnoreCase);
+            var usePreviousSet = explicitParcels.Length == 0 && districtTarget is null
+                && !PortfolioScopeRegex().IsMatch(q) && !groupReference
+                && (DrawPrevious(q) || Regex.IsMatch(q, @"(?:بيهم|بهم|عليهم|دول|النتائج|\b(?:them|these parcels|those parcels|these results)\b)", RegexOptions.IgnoreCase)
+                    || (context.ActiveScopeLabel is not null && context.ActiveLayoutTarget is null));
             var pid = explicitParcels.Length > 0 ? string.Join(',', explicitParcels)
                 : districtTarget is not null ? "district:" + districtTarget
                 : PortfolioScopeRegex().IsMatch(q) ? "portfolio:all"
@@ -395,7 +405,9 @@ public sealed partial class AssistantOrchestrator(
                 ?? parcel;
             var byArea = Regex.IsMatch(q, @"(?:حسب المساحة|بالمساحة|على أساس المساحة|by area|area-weighted)", RegexOptions.IgnoreCase);
             var namedTemplate = Regex.Match(q, """["«]([^"»]+)["»]""");
-            return JsonRoute("generate_parcel_layout", new { parcel_id = pid,
+            return JsonRoute("generate_parcel_layout", new { parcel_id = usePreviousSet ? null : pid,
+                feature_ids = usePreviousSet ? context.ActiveFeatureIds.ToArray() : null,
+                scope_label = usePreviousSet ? context.ActiveScopeLabel : null,
                 template_name = namedTemplate.Success ? namedTemplate.Groups[1].Value : null, by_area = byArea, format = "pdf" });
         }
 
@@ -527,6 +539,9 @@ public sealed partial class AssistantOrchestrator(
     [GeneratedRegex(@"\b(?:NAC-[A-Z0-9]+-\d{1,3}|R[78]-[A-Z0-9-]+|CBD-[A-Z0-9-]+|CITY-[AB]-\d{1,2}|MU[\s-]?\d{1,3})\b", RegexOptions.IgnoreCase)]
     private static partial Regex ParcelHintRegex();
     [GeneratedRegex(@"(?:compare|قارن|مقارنة|مقابل|\bvs\b)", RegexOptions.IgnoreCase)] private static partial Regex CompareRegex();
+    private static bool DrawPrevious(string question) =>
+        Regex.IsMatch(question, @"(?:ارسمهم|إرسمهم|ارسمها|\b(?:draw|map)\s+(?:them|those parcels)\b)", RegexOptions.IgnoreCase);
+
     [GeneratedRegex(@"(?:\blayout\b|لاي\s*اوت|لاي\s*أوت|خريطة (?:موقف|تصنيف)|قالب|لوحة\s+(?:خريطة|هندسية|مساحية|خرائطية|أفقية|طولية|(?:ال)?قطع[هة]|ل(?:ل)?منطقة|ل(?:ل)?مجموعة|للحي|للقطع|تصنيف)|اسقاط|إسقاط|رسم\s+هندسي)", RegexOptions.IgnoreCase)] private static partial Regex LayoutRegex();
     [GeneratedRegex(@"(?:(?:كل|جميع)\s+(?:ال)?(?:[اأ]راضي|[اأ]رض|قطع)|(?:full|entire)\s+portfolio|all\s+(?:the\s+)?(?:parcels?|lands?))", RegexOptions.IgnoreCase)] private static partial Regex PortfolioScopeRegex();
     [GeneratedRegex(@"(?:(?:ايه|إيه|ما|اعرض|اذكر|قائمة)\s+(?:هي\s+)?(?:المناطق|الأحياء|الاحياء)|(?:what|which|list|show)\s+(?:are\s+)?(?:the\s+)?districts)", RegexOptions.IgnoreCase)] private static partial Regex DistrictListRegex();

@@ -47,9 +47,12 @@ def _pages(extension, payload):
         from docx import Document
 
         document = Document(source)
-        paragraphs = [paragraph.text for paragraph in document.paragraphs]
-        tables = [_rows([cell.text for cell in row.cells] for row in table.rows) for table in document.tables]
-        yield None, "\n".join(paragraphs + tables)
+        # Read each paragraph in document order, including table cells and shared headers.
+        yield None, "\n".join("".join(p.xpath(".//w:t/text()")) for p in document.element.xpath(".//w:p"))
+        for part in document.part.related_parts.values():
+            if part.partname.startswith(("/word/header", "/word/footer")):
+                paragraphs = part.element.xpath(".//w:p")
+                yield None, "\n".join("".join(p.xpath(".//w:t/text()")) for p in paragraphs)
     elif extension == ".xlsx":
         from openpyxl import load_workbook
 

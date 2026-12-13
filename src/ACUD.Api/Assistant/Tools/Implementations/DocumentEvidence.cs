@@ -1,8 +1,4 @@
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
 using System.Text.RegularExpressions;
-using ACUD.Api.Controllers;
 using ACUD.Data;
 using ACUD.Api.Assistant.Tools.Common;
 using Microsoft.Extensions.Caching.Memory;
@@ -69,34 +65,8 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
 
         var ext = Path.GetExtension(file.OriginalFilename).ToLowerInvariant();
         using var documentReader = clients.CreateClient("shapefile-reader");
-        if (documentReader.BaseAddress is not null)
-        {
-            using var source = new ByteArrayContent(file.Content);
-            using var response = await documentReader.PostAsync("/extract-text?filename=" + Uri.EscapeDataString(file.OriginalFilename), source, token);
-            if (response.IsSuccessStatusCode)
-            {
-                var decoded = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: token);
-                var pages = decoded.GetProperty("pages").EnumerateArray().Select(page => new IndexedPage(
-                    page.GetProperty("page").GetInt32(), page.GetProperty("label").GetString(), page.GetProperty("text").GetString() ?? ""));
-                return PagePassages(pages, ext);
-            }
-        }
-        JsonElement data;
-        if (ext == ".pdf")
-        {
-            using var client = clients.CreateClient("parcel-pdf");
-            if (client.BaseAddress is null) return [];
-            using var body = new ByteArrayContent(file.Content);
-            body.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
-            using var response = await client.PostAsync("/extract-text", body, token);
-            if (!response.IsSuccessStatusCode) return [];
-            data = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: token);
-        }
-        else
-        {
-            data = JsonSerializer.SerializeToElement(await FeatureDocumentsController.InspectContentAsync(file.OriginalFilename, file.ContentType, file.Content, token));
-        }
-        var passages = Passages(data).Take(12_000).ToArray();
+        var extracted = await DocumentTextExtractor.ExtractAsync(documentReader, file.OriginalFilename, file.Content, token);
+        var passages = PagePassages(extracted.Pages.Select(page => new IndexedPage(page.Number, page.Label, page.Text)), ext);
         if (passages.Length > 0)
             TextIndex.Set(key, passages, new MemoryCacheEntryOptions {
                 Size = passages.Sum(passage => 64L + passage.Text.Length * 2L),
@@ -173,41 +143,6 @@ public sealed partial class DocumentEvidence(DocumentStore store, IHttpClientFac
     [GeneratedRegex(@"(?:\bcv\b|curriculum vitae|r[ée]sum[ée]|سير[ةه]\s+ذاتي[ةه]|GIS\s+Engineer)", RegexOptions.IgnoreCase)] internal static partial Regex Cv();
     [GeneratedRegex(@"(?:تليفون|تلفون|موبايل|هاتف|جوال|رقمه|الاسم الكامل|اسم الشخص|اسمه|تكررت|تكرار|أكثر كلمة|اكتر كلمه|أكتر كلمة|phone|mobile|full name|most frequent|most common)", RegexOptions.IgnoreCase)] private static partial Regex ContentTask();
     [GeneratedRegex(@"(?<![\p{L}\d])\+?\d(?:[ ()\-]*\d){8,14}(?![\p{L}\d])")] private static partial Regex Phone();
-
-    private static IEnumerable<Passage> Passages(JsonElement data)
-    {
-        if (data.TryGetProperty("pages", out var pages))
-        {
-            foreach (var page in pages.EnumerateArray())
-            {
-                var location = page.GetProperty("page").GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture);
-                foreach (var text in Lines(page.GetProperty("text").GetString())) yield return new($"PDF · {location}", text);
-            }
-        }
-        if (data.TryGetProperty("paragraphs", out var paragraphs))
-        {
-            var index = 0;
-            foreach (var paragraph in paragraphs.EnumerateArray())
-                yield return new($"¶ {++index}", paragraph.GetString() ?? "");
-        }
-        if (data.TryGetProperty("text", out var raw))
-        {
-            var index = 0;
-            foreach (var line in Lines(raw.GetString())) yield return new($"L{++index}", line);
-        }
-        if (!data.TryGetProperty("sheets", out var sheets)) yield break;
-        foreach (var sheet in sheets.EnumerateArray())
-        {
-            var headers = sheet.GetProperty("columns").EnumerateArray().Select(item => item.GetString() ?? "").ToArray();
-            var rowIndex = 1;
-            foreach (var row in sheet.GetProperty("rows").EnumerateArray())
-            {
-                var cells = row.EnumerateArray().Select((value, i) => value.ValueKind == JsonValueKind.String && i < headers.Length
-                    ? $"{headers[i]}: {value.GetString()}" : null).Where(cell => cell is not null);
-                yield return new($"{sheet.GetProperty("name").GetString()} · {++rowIndex}", string.Join(" | ", cells));
-            }
-        }
-    }
 
     private static IEnumerable<string> Lines(string? text) =>
         (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

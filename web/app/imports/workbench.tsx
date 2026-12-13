@@ -8,8 +8,8 @@ import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { ApiProblem, sessionUpload, sessionWrite } from "../lib/session-client";
-import { managedFields, textDirection, workspaceRoles, type Profile } from "../lib/workspace";
-import { useOfficeRead } from "../office/data";
+import { managedFields, textDirection, workspaceRoles, type Locale, type Profile } from "../lib/workspace";
+import { readOffice, useOfficeRead } from "../office/data";
 import { OfficeValue } from "../office/presentation";
 import type { Dictionary, Layer } from "../office/types";
 import { usePreferences } from "../preferences";
@@ -81,7 +81,25 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
   }
 
   async function decode(target: Staging, srid?: number, encoding?: string, layerName?: string) {
-    return sessionWrite<Staging>(jobPath(target.jobId) + "/decode", { revision: target.revision, sourceSrid: srid, encoding, layerName });
+    const path = jobPath(target.jobId);
+    const submit = (revision: number) => sessionWrite<Staging>(path + "/decode", {
+      revision, sourceSrid: srid, encoding, layerName,
+    });
+    const fresh = await readOffice<Staging>(path);
+    try {
+      return await submit(fresh.revision);
+    } catch (problem) {
+      if (!(problem instanceof ApiProblem) || problem.status !== 409) throw problem;
+      const latest = await readOffice<Staging>(path);
+      try {
+        return await submit(latest.revision);
+      } catch (retry) {
+        if (!(retry instanceof ApiProblem) || retry.status !== 409) throw retry;
+        throw new ApiProblem(409, locale === "ar"
+          ? "اتغيّر طلب الاستيراد مرة تانية. حدّث المعاينة وحاول من جديد."
+          : "This import changed again. Refresh the preview and try again.");
+      }
+    }
   }
 
   function upload(form: FormData, key: string) {
@@ -94,13 +112,13 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
       const uploaded = await response.json() as Staging;
       choose(uploaded.jobId);
       setRecord(uploaded);
-      jobs.retry();
       if (uploaded.status === "queued" && !uploaded.total) {
         const decoded = await decode(uploaded);
         update(decoded);
         if (decoded.status === "preview_ready") toast.success(labels.preview_ready);
         else if (decoded.errors?.length) toast.error(decoded.errors[0]);
       } else {
+        jobs.retry();
         toast.success(labels.committed);
       }
     });
@@ -116,7 +134,7 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
       <div className="import-panel">
         {canUpload && <details className="import-group" open={!selected ? true : undefined}>
           <summary>{labels.upload}</summary>
-          <UploadForm layers={layers} profile={profile} labels={labels} busy={busy} upload={upload} />
+          <UploadForm layers={layers} profile={profile} locale={locale} labels={labels} busy={busy} upload={upload} />
         </details>}
         <section className="import-group" aria-label={labels.jobs}>
           <h2>{labels.jobs}</h2>
@@ -227,8 +245,8 @@ export default function ImportWorkbench({ profile, layers, initialJob }: {
   </div>;
 }
 
-function UploadForm({ layers, profile, labels, busy, upload }: {
-  layers: Layer[]; profile: Profile; labels: ImportCopy; busy: boolean; upload: (form: FormData, key: string) => void;
+function UploadForm({ layers, profile, locale, labels, busy, upload }: {
+  layers: Layer[]; profile: Profile; locale: Locale; labels: ImportCopy; busy: boolean; upload: (form: FormData, key: string) => void;
 }) {
   const available = layers.filter(layer => profile.grants.some(grant => grant.layerId === layer.layerId && grant.action === "ProposeEdit"));
   const [mode, setMode] = useState<"append" | "replace" | "new">("append");
@@ -249,9 +267,44 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
     return form;
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || bundling) return;
     const form = buildFormData(event.currentTarget);
+    const files = form.getAll("file").filter((item): item is File => item instanceof File && Boolean(item.name));
+    const extensions = /\.(shp|shx|dbf|prj|cpg)$/i;
+    const ar = locale === "ar";
+    if (!files.length) {
+      toast.error(ar ? "اختر ملفًا مكانيًا للرفع." : "Choose a spatial file to upload.");
+      return;
+    }
+    if (files.some(file => extensions.test(file.name)) || files.length > 1) {
+      const shp = files.find(file => /\.shp$/i.test(file.name));
+      const stem = shp?.name.slice(0, -4);
+      const names = new Set(files.map(file => file.name.toLowerCase()));
+      if (!stem || names.size !== files.length
+        || !files.every(file => extensions.test(file.name) && file.name.slice(0, -4).toLowerCase() === stem.toLowerCase())
+        || ![".dbf", ".shx"].every(ext => names.has(stem.toLowerCase() + ext))) {
+        toast.error(ar ? "اختر مجموعة Shapefile واحدة بنفس الاسم تشمل SHP وDBF وSHX."
+          : "Choose one Shapefile with matching SHP, DBF and SHX files.");
+        return;
+      }
+      if (files.reduce((bytes, file) => bytes + file.size, 0) > 250 * 1024 * 1024) {
+        toast.error(ar ? "إجمالي حجم الملفات يتجاوز 250 ميجابايت." : "The files exceed the 250 MiB upload limit.");
+        return;
+      }
+      setBundling(true);
+      try {
+        const entries: Record<string, Uint8Array> = {};
+        for (const file of files) entries[stem + file.name.slice(-4).toLowerCase()] = new Uint8Array(await file.arrayBuffer());
+        form.set("file", new File([new Uint8Array(zipSync(entries, { level: 1 }))], stem + ".zip", { type: "application/zip" }));
+      } catch {
+        toast.error(labels.error);
+        return;
+      } finally {
+        setBundling(false);
+      }
+    }
     key.current ??= crypto.randomUUID();
     upload(form, key.current);
   }
@@ -328,8 +381,8 @@ function UploadForm({ layers, profile, labels, busy, upload }: {
         </div>
         <label className="import-check"><input type="checkbox" name="inheritReaders" value="true" />{labels.readers}</label>
       </>}
-      <label>{labels.file}<input type="file" name="file" required
-        accept=".zip,.rar,.geojson,.json,.gpkg,.kml,.kmz,application/zip,application/vnd.rar,application/x-rar-compressed,application/geo+json,application/json,application/geopackage+sqlite3,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" /></label>
+      <label>{labels.file}<input type="file" name="file" multiple
+        accept=".zip,.rar,.shp,.dbf,.shx,.prj,.cpg,.dwg,.dxf,.geojson,.json,.gpkg,.kml,.kmz,application/zip,application/vnd.rar,application/x-rar-compressed,application/geo+json,application/json,application/geopackage+sqlite3,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" /></label>
       <input ref={folderInputRef} type="file" hidden multiple
         {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
         onChange={event => void handleGdbFolder(event.currentTarget.files)} />

@@ -30,12 +30,12 @@ function parseSlotsSafe(json?: string | null): LayoutSlot[] {
 export function LayoutTemplatesStudio({
   locale,
   canEdit,
-  parcelCode,
+  selectedLayout,
   onTemplateSaved,
 }: {
   locale: "ar" | "en";
   canEdit: boolean;
-  parcelCode?: string;
+  selectedLayout?: { target: string; label: string; basis: string };
   onTemplateSaved?: (templateId: string) => void;
 }) {
   const ar = locale === "ar";
@@ -243,14 +243,17 @@ export function LayoutTemplatesStudio({
               <Icon name="check" size={14} />
               {ar ? "حفظ الإحداثيات والأقنعة" : "Save Slots"}
             </button>
-            {parcelCode && (
+            {selectedLayout && (
               <button
                 type="button"
                 className="ui-button secondary ai-btn-sm"
                 onClick={() =>
                   void downloadBlobWithProgress(
-                    `/api/v1/layouts/templates/render-parcel?parcelId=${encodeURIComponent(parcelCode)}&templateId=${currentTemplate.templateId}&orientation=${currentTemplate.orientation}&format=pdf&lang=${locale}`,
-                    `acud-sheet-${parcelCode}.pdf`,
+                    "/api/v1/layouts/templates/render-parcel?" + new URLSearchParams({
+                      parcelId: selectedLayout.target, basis: selectedLayout.basis, templateId: currentTemplate.templateId,
+                      orientation: currentTemplate.orientation, format: "pdf", lang: locale,
+                    }),
+                    "acud-sheet-" + selectedLayout.label + ".pdf",
                     ar ? "جارٍ طباعة اللوحة على القالب…" : "Rendering parcel sheet on template…",
                     ar ? "تم تصدير اللوحة الرسمية (PDF)." : "Template sheet PDF downloaded.",
                     ar ? "تعذر الطباعة." : "PDF render failed.",
@@ -426,7 +429,7 @@ export default function LayoutPreviewModal({
       orientation: direction, format, lang: original.get("lang") ?? locale,
     });
     if (id) params.set("templateId", id);
-    return params.toString();
+    return params;
   }
 
   async function reRender(nextTplId: string, nextOrient: string) {
@@ -443,7 +446,8 @@ export default function LayoutPreviewModal({
     }
   }
 
-  const pdfUrl = "/api/v1/layouts/templates/render-parcel?" + layoutQuery("pdf", templateId, orientation);
+  const pdfQuery = layoutQuery("pdf", templateId, orientation);
+  const pdfUrl = "/api/v1/layouts/templates/render-parcel?" + pdfQuery.toString();
   const svgDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
 
   function downloadSvg() {
@@ -561,7 +565,11 @@ export default function LayoutPreviewModal({
             <LayoutTemplatesStudio
               locale={locale}
               canEdit={canEditTemplates}
-              parcelCode={layout.parcelNumber || layout.featureId}
+              selectedLayout={{
+                target: pdfQuery.get("parcelId") ?? layout.featureId,
+                label: layout.parcelNumber || layout.featureId,
+                basis: pdfQuery.get("basis") ?? "count",
+              }}
               onTemplateSaved={savedId => {
                 setTemplateId(savedId);
                 setTab("preview");

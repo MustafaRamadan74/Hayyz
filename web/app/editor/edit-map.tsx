@@ -13,6 +13,8 @@ import VectorLayer from "ol/layer/Vector";
 import VectorSource from "ol/source/Vector";
 import GeoJSON from "ol/format/GeoJSON";
 import WKT from "ol/format/WKT";
+import WKB from "ol/format/WKB";
+import Interaction from "ol/interaction/Interaction";
 import Draw from "ol/interaction/Draw";
 import DragBox from "ol/interaction/DragBox";
 import SnapInteraction from "ol/interaction/Snap";
@@ -43,6 +45,14 @@ import { cadCopy } from "./cad-copy";
 const home: Bounds = [685950, 811150, 686700, 811580];
 const geojson = new GeoJSON();
 const wkt = new WKT();
+const wkb = new WKB({ hex: true });
+type Constraint = "parallel" | "perpendicular";
+type PendingFeature = { layerId: string; geometryEwkbHex: string; label: string };
+
+function projectOnLine(cursor: number[], origin: number[], unit: Point): Point {
+  const t = (cursor[0] - origin[0]) * unit[0] + (cursor[1] - origin[1]) * unit[1];
+  return [origin[0] + t * unit[0], origin[1] + t * unit[1]];
+}
 type Source = VectorSource<Feature<Geometry>>;
 type Layer = VectorLayer<Source>;
 type State = {
@@ -50,6 +60,8 @@ type State = {
   tileLayer: ReturnType<typeof createBasemapLayer>;
   layers: Map<string, Layer>;
   approved: Layer;
+  pending: Layer;
+  guide: Layer;
   proposed: Layer;
   sketch: Layer;
   markers: Layer;
@@ -244,6 +256,11 @@ export default function EditMap({
   const [reloadTick, setReloadTick] = useState(0);
   const [sketchStats, setSketchStats] = useState<{ vertices: number; measure: number } | null>(null);
 
+  const [constraint, setConstraint] = useState<Constraint | null>(null);
+  const [referencePicked, setReferencePicked] = useState(false);
+  const alignment = useRef<{ mode: Constraint; unit?: Point } | null>(null);
+  const selectedIds = useRef(new Set<string>());
+  selectedIds.current = new Set(selected.map(row => row.featureId));
   const target = useRef<HTMLDivElement>(null);
   const current = useRef<State | null>(null);
   const draw = useRef<Draw | null>(null);
@@ -270,6 +287,12 @@ export default function EditMap({
     const tileLayer = createBasemapLayer(basemap);
     const layers = new Map(catalog.layers.map(layer => [layer.layerId, vector()]));
     const approved = vector(), proposed = vector(), sketch = vector(), markers = vector(), cad = vector(), anchors = vector(), snapIndicator = vector();
+    const pending = vector(), guide = vector();
+    pending.setStyle(new Style({
+      fill: new Fill({ color: "rgba(245, 158, 11, 0.22)" }),
+      stroke: new Stroke({ color: "#b45309", width: 3, lineDash: [8, 5] }),
+    }));
+    guide.setStyle(new Style({ stroke: new Stroke({ color: "#06b6d4", width: 2, lineDash: [7, 5] }) }));
     const view = new View({
       projection,
       center: [686330, 811360],
@@ -281,11 +304,11 @@ export default function EditMap({
     const map = new OlMap({
       target: element,
       view,
-      layers: [tileLayer, ...layers.values(), cad, proposed, approved, sketch, markers, anchors, snapIndicator],
+      layers: [tileLayer, ...layers.values(), cad, pending, approved, proposed, sketch, guide, markers, anchors, snapIndicator],
       interactions: createMapInteractions(() => drawingActiveRef.current, () => boxActiveRef.current),
       controls: [new ScaleLine({ units: "metric" })],
     });
-    const state = { map, tileLayer, layers, approved, proposed, sketch, markers, cad, anchors, snapIndicator };
+    const state = { map, tileLayer, layers, approved, pending, guide, proposed, sketch, markers, cad, anchors, snapIndicator };
     current.current = state;
 
     function updateBounds() {
@@ -470,7 +493,7 @@ export default function EditMap({
   useEffect(() => {
     const state = current.current;
     if (!state) return;
-    [state.approved, state.proposed, state.sketch, state.markers].forEach(layer => layer.setVisible(!raw));
+    [state.pending, state.approved, state.proposed, state.sketch, state.markers].forEach(layer => layer.setVisible(!raw));
     state.cad.setVisible(cadVisible);
     state.cad.setOpacity(cadOpacity);
   }, [catalog, raw, cadVisible, cadOpacity]);
@@ -506,15 +529,15 @@ export default function EditMap({
         const areaText = Number.isFinite(item.areaSquareMetres) && item.areaSquareMetres > 0
           ? `${Math.round(item.areaSquareMetres).toLocaleString(locale)} m²`
           : "";
-        const combinedLabel = results.length > 1 && (partName || areaText)
+        const combinedLabel = (partName || areaText)
           ? [partName, areaText].filter(Boolean).join("\n")
           : "";
         for (const f of feats) {
           if (results.length > 1) {
             f.set("partColor", paletteItem.fill);
             f.set("partStroke", paletteItem.stroke);
-            if (combinedLabel) f.set("partLabel", combinedLabel);
           }
+          if (combinedLabel) f.set("partLabel", combinedLabel);
         }
         return feats;
       }),
@@ -544,7 +567,7 @@ export default function EditMap({
     if (!state || !layer || drawing || trace || raw || pick) return;
     const map = state.map;
     const click = map.on("singleclick", event => {
-      if (box) return;
+      if (box || busy) return;
       if (cad?.selection && cadVisible) {
         const cadKey = map.forEachFeatureAtPixel(event.pixel, feature => feature.get("cadPathKey") as string | undefined, {
           hitTolerance: 7, layerFilter: rendered => rendered === state.cad,
@@ -557,6 +580,7 @@ export default function EditMap({
         layerFilter: rendered => rendered === layer,
       });
       if (typeof id === "string") onSelect([id], true);
+      else if (selectMode && (selectedCount || lockedSelection)) onClearSelection();
     });
     const drag = new DragBox();
     drag.on("boxend", () => {
@@ -570,7 +594,8 @@ export default function EditMap({
       unByKey(click);
       map.removeInteraction(drag);
     };
-  }, [catalog, layerId, box, drawing, trace, raw, pick, onSelect, cad?.selection, cadVisible]);
+  }, [catalog, layerId, box, drawing, trace, raw, pick, onSelect, cad?.selection, cadVisible,
+    busy, selectMode, selectedCount, lockedSelection, onClearSelection]);
 
   useEffect(() => {
     const state = current.current;
@@ -641,7 +666,36 @@ export default function EditMap({
     };
   }, [catalog, trace, raw, pick, cadVisible, cadLayers, tolerance, onTrace, cadLabels]);
 
-  // Interactive Draw + Real-time OpenLayers Snap AFTER Draw + Red Crosshair Snap Indicator
+  useEffect(() => {
+    const source = current.current?.pending.getSource();
+    if (!source) return;
+    let request: AbortController | undefined;
+    const refresh = () => {
+      request?.abort();
+      const next = new AbortController();
+      request = next;
+      void readOffice<PendingFeature[]>("review/requests/pending-features", next.signal).then(rows => {
+        if (next.signal.aborted) return;
+        source.clear();
+        source.addFeatures(rows.filter(row => row.layerId === layerId)
+          .flatMap(row => {
+            const geometry = wkb.readGeometry(row.geometryEwkbHex);
+            return geometry ? [new Feature(geometry)] : [];
+          }));
+      }).catch(() => {});
+    };
+    source.clear();
+    refresh();
+    window.addEventListener("acud:work-updated", refresh);
+    window.addEventListener("acud:map-updated", refresh);
+    return () => {
+      request?.abort();
+      window.removeEventListener("acud:work-updated", refresh);
+      window.removeEventListener("acud:map-updated", refresh);
+    };
+  }, [catalog, layerId]);
+
+  // Map interactions run in reverse insertion order, so projection runs after snapping and before Draw.
   useEffect(() => {
     const state = current.current;
     if (!state || !drawing || raw || pick) {
@@ -650,10 +704,63 @@ export default function EditMap({
     }
     const sketchSource = state.sketch.getSource()!;
     const indicatorSource = state.snapIndicator.getSource()!;
+    const guideSource = state.guide.getSource()!;
+    let anchor: number[] | undefined;
+    let referenceClick = false;
+    function release() {
+      alignment.current = null;
+      setConstraint(null);
+      setReferencePicked(false);
+      guideSource.clear();
+    }
+    const constrain = new Interaction({
+      handleEvent(event) {
+        const active = alignment.current;
+        if (referenceClick && ["pointerdrag", "pointerup"].includes(event.type)) {
+          if (event.type === "pointerup") referenceClick = false;
+          return false;
+        }
+        if (!active || !anchor) return true;
+        if (!active.unit && event.type === "pointerdown" && (event.originalEvent as PointerEvent).button === 0) {
+          referenceClick = true;
+          const radius = (state.map.getView().getResolution() ?? 1) * 9;
+          const [x, y] = event.coordinate;
+          let best = radius;
+          const source = state.layers.get(layerId)?.getSource();
+          for (const feature of source?.getFeaturesInExtent([x - radius, y - radius, x + radius, y + radius]) ?? []) {
+            if (selectedIds.current.has(String(feature.getId()))) continue;
+            const geometry = feature.getGeometry();
+            if (!(geometry instanceof Polygon || geometry instanceof MultiPolygon)) continue;
+            for (const [a, b] of extractSegments(geometry)) {
+              const dx = b[0] - a[0], dy = b[1] - a[1];
+              const length = Math.hypot(dx, dy);
+              if (!length) continue;
+              const ux = dx / length, uy = dy / length;
+              const t = Math.max(0, Math.min(length, (x - a[0]) * ux + (y - a[1]) * uy));
+              const distance = Math.hypot(x - a[0] - t * ux, y - a[1] - t * uy);
+              if (distance >= best) continue;
+              best = distance;
+              active.unit = active.mode === "parallel" ? [ux, uy] : [-uy, ux];
+            }
+          }
+          if (active.unit) setReferencePicked(true);
+          return false;
+        }
+        if (active.unit && ["pointermove", "pointerdown", "pointerup"].includes(event.type)) {
+          const point = projectOnLine(event.coordinate, anchor, active.unit);
+          event.coordinate = point;
+          // Keep the original pixel for Draw's click tolerance and finish detection.
+          guideSource.clear();
+          guideSource.addFeature(new Feature(new LineString([anchor, point])));
+          if (event.type === "pointerup" && (event.originalEvent as PointerEvent).button === 0) queueMicrotask(release);
+        }
+        return true;
+      },
+    });
     const interaction = new Draw({
-      source: sketchSource,
       type: drawing,
       stopClick: true,
+      finishCondition: () => !alignment.current,
       condition: event => {
         const oe = event.originalEvent as PointerEvent | MouseEvent | undefined;
         return !oe || (oe.button === 0 && (oe.buttons & 4) === 0);
@@ -665,14 +772,20 @@ export default function EditMap({
       sketchSource.clear();
       const geom = evt.feature.getGeometry();
       if (!geom) return;
+      const initial = geom instanceof Polygon ? geom.getCoordinates()[0]?.[0]
+        : geom instanceof LineString ? geom.getCoordinates()[0] : undefined;
+      anchor = initial;
+      setSketchStats(initial ? { vertices: 1, measure: 0 } : null);
       geomKey = evt.feature.on("change", () => {
         const g = evt.feature.getGeometry();
         if (g instanceof Polygon) {
           const ring = g.getCoordinates()[0] ?? [];
-          setSketchStats({ vertices: Math.max(0, ring.length - 1), measure: Math.round(g.getArea() * 100) / 100 });
+          anchor = ring.at(-3) ?? ring[0];
+          setSketchStats({ vertices: Math.max(1, ring.length - 2), measure: Math.round(g.getArea() * 100) / 100 });
         } else if (g instanceof LineString) {
           const coords = g.getCoordinates();
-          setSketchStats({ vertices: coords.length, measure: Math.round(g.getLength() * 100) / 100 });
+          anchor = coords.at(-2);
+          setSketchStats({ vertices: Math.max(1, coords.length - 1), measure: Math.round(g.getLength() * 100) / 100 });
         }
       });
     });
@@ -692,6 +805,7 @@ export default function EditMap({
 
     // Add Draw FIRST
     state.map.addInteraction(interaction);
+    state.map.addInteraction(constrain);
     draw.current = interaction;
 
     // Attach Snap interactions AFTER Draw (vertex, edge, and computed segment intersections)
@@ -744,7 +858,7 @@ export default function EditMap({
 
     const moveKey = state.map.on("pointermove", evt => {
       indicatorSource.clear();
-      if (evt.dragging) return;
+      if (evt.dragging || alignment.current) return;
       for (const entry of snaps) {
         const result = entry.snap.snapTo(evt.pixel, evt.coordinate, state.map);
         if (result?.vertex) {
@@ -762,6 +876,8 @@ export default function EditMap({
       snaps.forEach(entry => state.map.removeInteraction(entry.snap));
       interaction.abortDrawing();
       state.map.removeInteraction(interaction);
+      state.map.removeInteraction(constrain);
+      release();
       draw.current = null;
       indicatorSource.clear();
       setSketchStats(null);
@@ -803,7 +919,7 @@ export default function EditMap({
       icon: "close",
       label: labels.clearSelection,
       active: false,
-      disabled: selectedCount === 0 || raw || busy,
+      disabled: (!selectedCount && !lockedSelection && !drawing && !trace) || raw || busy,
       action: onClearSelection,
     },
     { op: "draw", icon: "polygon", label: labels.draw, active: !box && !trace && !selectMode && operation === "draw", action: () => onToolSelect("draw") },
@@ -912,6 +1028,21 @@ export default function EditMap({
                   <Icon name="undo" size={16} />
                   {locale === "ar" ? "تراجع عن نقطة" : "Undo Vertex"}
                 </button>
+                {drawing !== "Point" && (["parallel", "perpendicular"] as const).map(mode =>
+                  <button type="button" className="ui-button secondary" key={mode} disabled={!sketchStats}
+                    aria-pressed={constraint === mode} onClick={() => {
+                      const next = constraint === mode ? null : mode;
+                      alignment.current = next ? { mode: next } : null;
+                      setConstraint(next);
+                      setReferencePicked(false);
+                      current.current?.guide.getSource()?.clear();
+                    }}>
+                    {mode === "parallel" ? (locale === "ar" ? "موازي" : "Parallel")
+                      : (locale === "ar" ? "عمودي" : "Perpendicular")}
+                  </button>)}
+                {constraint && <small role="status">{referencePicked
+                  ? (locale === "ar" ? "اضغط لتثبيت النقطة التالية" : "Click to place the constrained vertex")
+                  : (locale === "ar" ? "اضغط على الضلع المرجعي في القطعة الأخرى" : "Click a reference edge on another polygon")}</small>}
               </>
             )}
             {cadTraceControl?.active && cadTraceControl.showLongEdge && (

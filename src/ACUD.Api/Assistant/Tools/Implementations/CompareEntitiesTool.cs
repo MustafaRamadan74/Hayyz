@@ -50,7 +50,7 @@ public sealed class CompareEntitiesTool(ACUDDbContext db) : IAssistantTool
         var registered = comparison.Items.Where(i => i.RegisteredInSystem).ToArray();
         var missing = comparison.Items.Where(i => !i.RegisteredInSystem).ToArray();
 
-        var highlightIds = registered.SelectMany(i => i.FeatureIds).Distinct().Take(30).ToArray();
+        var highlightIds = registered.SelectMany(i => i.FeatureIds).Distinct().ToArray();
         var topItem = registered.OrderByDescending(i => i.TotalAreaSqM).FirstOrDefault();
 
         var kpis = registered.Take(3).Select((it, idx) => new AssistantKpi(
@@ -107,6 +107,8 @@ public sealed class CompareEntitiesTool(ACUDDbContext db) : IAssistantTool
             Sources = sources.ToArray(),
             Comparison = comparison,
             HighlightFeatureIds = highlightIds,
+            ContextFeatureIds = highlightIds,
+            ContextScopeLabel = context.Language == "ar" ? $"نتائج المقارنة ({highlightIds.Length} قطعة)" : $"Compared parcels ({highlightIds.Length})",
             HighlightReasonEn = $"Highlighted {highlightIds.Length} parcels included in comparison",
             HighlightReasonAr = $"تظليل {highlightIds.Length} قطعة ضمن المقارنة",
             Followups =

@@ -10,7 +10,9 @@ namespace ACUD.Api.Controllers;
 public sealed record RemovalSummary(Guid RequestId, string RequestedBy, DateTime RequestedAt,
     bool TechnicalApproved, string? Decision, string? DecisionReason, bool Archived, bool Restored);
 public sealed record RemovalDecision([Required] bool? Approve, [Required, StringLength(2000)] string Reason);
-public sealed record RemovalRestore([Required, StringLength(2000)] string Reason);
+public sealed record RemovalRestore([StringLength(2000)] string? Reason);
+public sealed record ArchivedParcel(Guid RequestId, Guid FeatureId, string ParcelCode, string? District,
+    double? AreaSqM, DateTime ArchivedAt, string Reason, DateTime? RestoredAt, string? RestoreReason);
 public sealed record RequestFeatureRemoval([Required] Guid? FeatureId, [Required, StringLength(2000)] string Reason);
 public sealed record FeatureRemovalSummary(
     Guid RemovalId,
@@ -55,15 +57,45 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
             """).SingleAsync(token) ? NoContent() : Problem(statusCode: 409, title: "A second authorized account must decide the current plan.");
     }
 
+    [HttpGet("parcels")]
+    public Task<List<ArchivedParcel>> Parcels([FromQuery] bool restored, CancellationToken token) =>
+        database.Database.SqlQuery<ArchivedParcel>($"""
+            SELECT request_id AS "RequestId",feature_id AS "FeatureId",parcel_code AS "ParcelCode",
+                district AS "District",area_sqm AS "AreaSqM",archived_at AS "ArchivedAt",reason AS "Reason",
+                restored_at AS "RestoredAt",restore_reason AS "RestoreReason"
+            FROM operations.archived_parcels({Actor},{restored})
+            """).ToListAsync(token);
+
     [HttpPost("{id:guid}/restore")]
     public async Task<IActionResult> Restore(Guid id, RemovalRestore input, CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(input.Reason)) return BadRequest();
-        if (!await VisibleAsync(id, token)) return NotFound();
-        return await database.Database.SqlQuery<bool>($"""
-            SELECT operations.restore_removal({id},{Actor},{input.Reason.Trim()}) AS "Value"
-            """).SingleAsync(token) ? NoContent()
-            : Problem(statusCode: 409, title: "Restoration conflicts with the current version or requires a GIS correction.");
+        var reason = string.IsNullOrWhiteSpace(input.Reason) ? "Parcel restored by an administrator." : input.Reason.Trim();
+        bool applied;
+        Guid? featureId = null;
+        if (await VisibleAsync(id, token))
+        {
+            applied = await database.Database.SqlQuery<bool>($"""
+                SELECT operations.restore_removal({id},{Actor},{reason}) AS "Value"
+                """).SingleAsync(token);
+        }
+        else
+        {
+            featureId = await database.Database.SqlQuery<Guid?>($"""
+                SELECT fr.feature_id AS "Value" FROM operations.feature_removal_requests fr
+                WHERE fr.removal_id={id} AND EXISTS (
+                  SELECT FROM auth.effective_grants g WHERE g.user_id={Actor} AND g.layer_id=fr.layer_id
+                    AND (fr.scope_id IS NULL OR g.scope_id=fr.scope_id) AND g.action='DecideRemoval'
+                )
+                """).SingleOrDefaultAsync(token);
+            if (featureId is null) return NotFound();
+            applied = await database.Database.SqlQuery<bool>($"""
+                SELECT operations.restore_direct_removal({id},{Actor},{reason}) AS "Value"
+                """).SingleAsync(token);
+        }
+        if (!applied) return Problem(statusCode: 409, title: "Restoration conflicts with the current version or requires a GIS correction.");
+        tileCache.Clear();
+        await signals.MapUpdatedAsync(featureId: featureId);
+        return NoContent();
     }
 
     [HttpPost("request")]

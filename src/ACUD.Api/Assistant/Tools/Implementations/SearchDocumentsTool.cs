@@ -20,6 +20,25 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
     public string Description => "Search across all 4 official archive stores with permission gating on unapproved versions.";
     public JsonElement ParametersSchema => default;
 
+    internal static string? FilenameQuery(string question)
+    {
+        var quoted = Regex.Match(question, """(?:["«“])([^"»”]{3,200})(?:["»”])""");
+        if (quoted.Success && Regex.IsMatch(question, @"(?:file|document|ملف|فايل|مستند)|\.[a-z]{2,7}\b", RegexOptions.IgnoreCase))
+            return quoted.Groups[1].Value.Trim();
+        var named = Regex.Match(question, @"(?:اسم\s+(?:ال)?(?:ملف|فايل|مستند)|(?:ملف|فايل|مستند)\s+(?:اسمه|بعنوان)|(?:file(?:name)?|document)\s+(?:called|named|titled)|filename)\s*[:=]?\s*(?<name>[^؟?،,;\n]+)",
+            RegexOptions.IgnoreCase);
+        if (named.Success)
+        {
+            var phrase = Regex.Split(named.Groups["name"].Value,
+                @"\s+(?:وقولي|وقل|واستخرج|واطلع|واقرأ|وجيب|وعايز|ومحتاج|and\s+(?:tell|extract|read|show|give)|what\s+is)\s+", RegexOptions.IgnoreCase)[0];
+            if (phrase.Trim().Length >= 3) return phrase.Trim().TrimEnd('.');
+        }
+        var withExtension = Regex.Match(question,
+            @"(?<name>[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]*\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|geojson|json|dwg|dxf|shp|zip|kml|gdb|gpkg|png|jpe?g))\b",
+            RegexOptions.IgnoreCase);
+        return withExtension.Success ? withExtension.Groups["name"].Value : null;
+    }
+
     public async Task<ToolExecutionResult> ExecuteAsync(Guid actor, JsonElement args, ToolExecutionContext context, CancellationToken token)
     {
         var rawQuery = (GetString(args, "query") ?? string.Empty).Trim();
@@ -29,14 +48,19 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
 
         var question = context.RawQuestion ?? rawQuery;
         var normalized = Orchestration.FastPathDetector.NormalizeDigits(question);
-        var contentSearch = GetBool(args, "read_content") == true || DocumentEvidence.IsContentQuestion(question);
+        var filenameQuery = FilenameQuery(question);
+        if (filenameQuery is not null) fileType = null;
+        var namedFact = filenameQuery is not null && Regex.IsMatch(question,
+            @"(?:\b(?:what|when|who|why|how\s+(?:many|much)|read|summari[sz]e|extract|analy[sz]e)\b|(?:إيه|ايه|كام|امتى|استخرج|اقرأ|اقرا|لخص|حلل|ماذا|اذكر|هل))",
+            RegexOptions.IgnoreCase);
+        var contentSearch = GetBool(args, "read_content") == true || DocumentEvidence.IsContentQuestion(question) || namedFact;
         var shortCode = Regex.Match(normalized, @"(?:قطعة|القطعة|parcel)\s*(?:(?:اللي\s+فيها\s+)?(?:رقم|no\.?|number|#)\s*)?(\d{1,5})(?![\d-])", RegexOptions.IgnoreCase);
         if (shortCode.Success) parcelId = shortCode.Groups[1].Value;
         var followup = DocumentEvidence.IsReferenceToPrevious(question) ||
             (DocumentEvidence.IsDocumentFollowup(question) && !Regex.IsMatch(question, @"فايلين|ملفين|\btwo\b|\bnew\b|جديد", RegexOptions.IgnoreCase));
-        var previousDocuments = followup && !shortCode.Success && !DocumentEvidence.NamesAFile(question)
+        var previousDocuments = followup && !shortCode.Success && filenameQuery is null && !DocumentEvidence.NamesAFile(question)
             && string.IsNullOrWhiteSpace(parcelId) ? context.LastDocumentIds : [];
-        if (previousDocuments.Length == 0 && followup && !DocumentEvidence.NamesAFile(question) && string.IsNullOrWhiteSpace(parcelId))
+        if (previousDocuments.Length == 0 && followup && filenameQuery is null && !DocumentEvidence.NamesAFile(question) && string.IsNullOrWhiteSpace(parcelId))
             parcelId = context.ActiveParcelLabel;
 
         Guid? featureFilter = null;
@@ -66,7 +90,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             featureFilter = candidates[0].Id;
             parcelId = candidates[0].Label;
         }
-        var normSearch = contentSearch || featureFilter.HasValue || previousDocuments.Length > 0 || rawQuery.Length == 0 ? null : rawQuery;
+        var normSearch = filenameQuery is not null || contentSearch || featureFilter.HasValue || previousDocuments.Length > 0 || rawQuery.Length == 0 ? null : rawQuery;
         var textQuery = contentSearch ? DocumentEvidence.IndexTerms(question) : "";
 
         var rows = await db.Database.SqlQuery<UnifiedDocRow>($"""
@@ -195,6 +219,18 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 FROM chat.message_document_versions v
                 WHERE EXISTS (SELECT FROM chat.members m JOIN auth.users u ON u."Id"=m.user_id
                     WHERE m.conversation_id=v.conversation_id AND m.user_id={actor} AND u."IsActive")
+            ), scoped AS (
+                SELECT *,
+                    CASE WHEN {filenameQuery}::text IS NULL THEN 0
+                        WHEN strpos(catalog.normalize_ar({question}),catalog.normalize_ar(original_filename))>0
+                            OR catalog.normalize_ar(original_filename)=catalog.normalize_ar({filenameQuery}) THEN 2
+                        WHEN strpos(catalog.normalize_ar(original_filename),catalog.normalize_ar({filenameQuery}))>0 THEN 1
+                        ELSE 0 END AS filename_rank
+                FROM all_docs
+                WHERE ({includeUnapproved} OR approved)
+                  AND ({featureFilter}::uuid IS NULL OR feature_id={featureFilter})
+                  AND (cardinality({previousDocuments})=0 OR document_id=ANY({previousDocuments}))
+                  AND ({filenameQuery}::text IS NULL OR can_open)
             )
             SELECT
                 source_type AS "SourceType",
@@ -213,10 +249,8 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 CASE WHEN can_open THEN preview_url ELSE NULL END AS "PreviewUrl",
                 CASE WHEN can_open THEN download_url ELSE NULL END AS "DownloadUrl",
                 CASE WHEN can_open THEN inspect_url ELSE NULL END AS "InspectUrl"
-            FROM all_docs
-            WHERE ({includeUnapproved} OR approved)
-              AND ({featureFilter}::uuid IS NULL OR feature_id={featureFilter})
-              AND (cardinality({previousDocuments})=0 OR document_id=ANY({previousDocuments}))
+            FROM scoped
+            WHERE ({filenameQuery}::text IS NULL OR (filename_rank>0 AND filename_rank=(SELECT max(filename_rank) FROM scoped)))
               AND ({normSearch}::text IS NULL OR (
                   catalog.normalize_ar(title) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
                   OR catalog.normalize_ar(original_filename) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
@@ -234,7 +268,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                   END
               ))
             ORDER BY (CASE WHEN {textQuery} <> '' AND can_open THEN EXISTS (
-                SELECT FROM docs.document_text_index i WHERE i.document_id=all_docs.document_id AND i.version_no=all_docs.version_no
+                SELECT FROM docs.document_text_index i WHERE i.document_id=scoped.document_id AND i.version_no=scoped.version_no
                     AND i.tsv @@ websearch_to_tsquery('simple', {textQuery})
             ) ELSE false END) DESC, approved DESC, uploaded_at DESC
             LIMIT CASE WHEN {contentSearch} THEN 251 ELSE 40 END
@@ -247,8 +281,6 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
 
         if (contentSearch)
         {
-            var namedFiles = items.Where(item => question.Contains(item.OriginalFilename, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (namedFiles.Length > 0) items = namedFiles;
             var readable = new List<(AssistantDocumentItem File, DocumentEvidence.Passage[] Text, int Score)>();
             var incomplete = items.Length > 250;
             foreach (var file in items.Where(item => item.CanOpen && item.SourceType is "feature_document" or "planning_cad_source" or "message_attachment")
@@ -266,12 +298,12 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 }
             }
 
-            var sorted = readable.Where(item => item.Score > 0 || featureFilter.HasValue || previousDocuments.Length > 0)
+            var sorted = readable.Where(item => item.Score > 0 || filenameQuery is not null || featureFilter.HasValue || previousDocuments.Length > 0)
                 .OrderByDescending(item => item.Score).ThenByDescending(item => item.File.VersionNo).ToArray();
             var ar = new List<string>();
             var en = new List<string>();
             var cited = new List<AssistantDocumentItem>();
-            var analysis = DocumentEvidence.WantsAnalysis(question) && !DocumentEvidence.WantsPhone(question)
+            var analysis = (DocumentEvidence.WantsAnalysis(question) || namedFact) && !DocumentEvidence.WantsPhone(question)
                 && !DocumentEvidence.WantsName(question) && !DocumentEvidence.WantsFrequency(question);
             var excerpts = new List<object>();
             void Add(AssistantDocumentItem file, string arabic, string english)
@@ -330,17 +362,29 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
 
             if (!DocumentEvidence.WantsPhone(question) && !DocumentEvidence.WantsName(question) && !DocumentEvidence.WantsFrequency(question))
             {
+                var summaryRequested = filenameQuery is not null && Regex.IsMatch(question,
+                    @"(?:summari[sz]e|summary|لخ[ّ]?ص|ملخص)", RegexOptions.IgnoreCase);
                 foreach (var entry in sorted.Take(5))
-                    foreach (var passage in DocumentEvidence.Rank(entry.Text, question).Take(analysis ? 2 : 1))
+                {
+                    var contentQuestion = question.Replace(entry.File.OriginalFilename, " ", StringComparison.OrdinalIgnoreCase);
+                    if (filenameQuery is not null)
+                        contentQuestion = contentQuestion.Replace(filenameQuery, " ", StringComparison.OrdinalIgnoreCase);
+                    var ranked = DocumentEvidence.Rank(entry.Text, contentQuestion);
+                    var passages = summaryRequested
+                        ? ranked.Concat(entry.Text.Where(passage => passage.Text.Length <= 650)).DistinctBy(passage => passage.Text).Take(8)
+                        : ranked.Take(analysis ? 2 : 1);
+                    foreach (var passage in passages)
                     {
                         if (entry.File.SourceType != "message_attachment")
                             excerpts.Add(new { id = $"E{excerpts.Count + 1}", file = entry.File.OriginalFilename, parcel = entry.File.ParcelLabel, passage.Location, passage.Text });
                         Add(entry.File, $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}",
                             $"**{entry.File.OriginalFilename} · {passage.Location}**\n{passage.Text}");
                     }
+                }
             }
 
-            var shown = cited.DistinctBy(file => (file.DocumentId, file.VersionNo)).ToArray();
+            var shown = (filenameQuery is null ? cited.AsEnumerable() : items)
+                .DistinctBy(file => (file.DocumentId, file.VersionNo)).ToArray();
             if (ar.Count == 0)
             {
                 ar.Add("لم أجد المعلومة المطلوبة بشكل يمكن تأكيده من النص المقروء للملفات المتاحة لك.");
@@ -373,10 +417,10 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             .ToArray();
 
         var answerEn = items.Length == 0
-            ? $"No matching documents found across feature files, CAD sources, Shapefiles, or spreadsheets for \"{normSearch ?? fileType ?? "query"}\"."
+            ? $"No matching documents found across feature files, CAD sources, Shapefiles, or spreadsheets for \"{filenameQuery ?? normSearch ?? fileType ?? "query"}\"."
             : $"Found **{items.Length}** file(s) across the 4 official ACUD archive sources (**{approvedCnt}** approved, **{unapprovedCnt}** unapproved/draft).";
         var answerAr = items.Length == 0
-            ? $"لم يتم العثور على مستندات أو ملفات مطابقة عبر الأرشيف الموحد لـ \"{normSearch ?? fileType ?? "البحث"}\"."
+            ? $"لم يتم العثور على مستندات أو ملفات مطابقة عبر الأرشيف الموحد لـ \"{filenameQuery ?? normSearch ?? fileType ?? "البحث"}\"."
             : $"تم العثور على **{items.Length}** ملفاً في مصادر الأرشيف الأربعة (**{approvedCnt}** معتمدة، و**{unapprovedCnt}** مسودة/قيد المراجعة).";
 
         return new ToolExecutionResult

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using ACUD.Api.Security;
 
@@ -85,6 +86,10 @@ public static class StandardLayoutRenderer
         var observedArea = parcel.GeometricAreaSqM is double measured ? $"{measured:N2} m²" : "—";
         var areaName = parcel.ParcelNumber == "portfolio:all" ? (arabic ? "كل الأراضي المتاحة" : "Full authorized portfolio")
             : parcel.District ?? parcel.ParcelNumber;
+        var sheetCode = parcel.IsGroup
+            ? "ACUD-GIS-SET-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                string.Join(',', pieces.Select(piece => piece.FeatureId).Order()))).AsSpan(0, 5))
+            : "ACUD-GIS-" + parcel.ParcelNumber;
         var licensed = pieces.Length > 0 ? 100d * pieces.Count(piece => piece.LicenseStatus is 1 or 3) / pieces.Length : 0;
         var subtitle = arabic ? $"العاصمة الإدارية الجديدة - {areaName} | قطاع التخطيط والمساحة - إدارة نظم المعلومات الجغرافية (GIS)"
             : $"New Administrative Capital - {areaName} | Planning and Survey - GIS Department";
@@ -118,11 +123,11 @@ public static class StandardLayoutRenderer
               <g transform="translate({{metaX}},{{metaY}})" direction="{{bodyDir}}" text-anchor="start">
                 <text x="0" y="0" font-size="17" font-weight="750">{{Enc(arabic ? "بيانات اللوحة" : "Sheet information")}}</text>
                 <text x="0" y="30" font-size="13">{{Enc(parcel.IsGroup ? areaName : parcel.ParcelNumber)}} · {{pieces.Length}} {{Enc(arabic ? "قطعة" : "parcels")}}</text>
-                <text x="0" y="55" font-size="12">{{Enc(arabic ? "المساحة المسجّلة" : "Recorded area")}} · {{parcel.AreaSqM:N2}} m² · {{parcel.AreaFeddan:N3}} {{Enc(arabic ? "فدان" : "feddan")}}</text>
+                <text x="0" y="55" font-size="12">{{Enc(arabic ? "المساحة المسجّلة" : "Recorded area")}} · <tspan direction="ltr" unicode-bidi="isolate">{{parcel.AreaSqM:N2}} m²</tspan> · <tspan direction="ltr" unicode-bidi="isolate">{{parcel.AreaFeddan:N3}}</tspan> {{Enc(arabic ? "فدان" : "feddan")}}</text>
                 <text x="0" y="80" font-size="12">{{Enc(arabic ? "مساحة الشكل" : "Geometry area")}} · {{Enc(observedArea)}}</text>
                 <text x="0" y="105" font-size="12">{{Enc(arabic ? "نسبة القطع المرخصة" : "Licensed parcels")}} · {{licensed:0.#}}%</text>
                 <text x="0" y="130" font-size="12">{{Enc(crs)}}</text>
-                <text x="0" y="155" font-size="12">{{DateTimeOffset.UtcNow:yyyy-MM-dd}} · {{Enc("ACUD-GIS-" + parcel.ParcelNumber)}}</text>
+                <text x="0" y="155" font-size="12"><tspan direction="ltr" unicode-bidi="isolate">{{DateTimeOffset.UtcNow:yyyy-MM-dd}} · {{Enc(sheetCode)}}</tspan></text>
               </g>
             </svg>
             """;

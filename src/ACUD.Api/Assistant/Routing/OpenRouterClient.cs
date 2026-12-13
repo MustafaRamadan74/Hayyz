@@ -184,7 +184,9 @@ public sealed class OpenRouterClient
         var contextSummary = new
         {
             activeParcelLabel = context.ActiveParcelLabel,
-            activeFeatureIds = context.ActiveFeatureIds,
+            activeFeatureIds = context.ActiveFeatureIds.Take(5),
+            activeFeatureCount = context.ActiveFeatureIds.Count,
+            activeScopeLabel = context.ActiveScopeLabel,
             activeDistrict = context.ActiveDistrict,
             activeLayoutTarget = context.ActiveLayoutTarget,
             activeDeveloper = context.ActiveDeveloper,
