@@ -204,6 +204,7 @@ test("Round 11 matches filename alternatives and retains every version on follow
   await upload("HALIM-notes.pdf");
   await upload("334892_2.pdf");
   const partial = await post(page, "assistant/ask", { question: "في ملف عندك جزء من اسمه HA ولو لقيت اكتر من ملف هاتهم" });
+  expect(partial.mode).toBe("documents");
   expect(partial.documents.map((doc: { originalFilename: string }) => doc.originalFilename)).toEqual(expect.arrayContaining(["HAMED-revised.pdf", "HALIM-notes.pdf"]));
   expect(partial.answerAr).toContain("HAMED-revised.pdf");
   expect(partial.answerAr).toContain("HALIM-notes.pdf");
@@ -211,7 +212,7 @@ test("Round 11 matches filename alternatives and retains every version on follow
   expect(both.documents.map((doc: { originalFilename: string }) => doc.originalFilename)).toEqual(expect.arrayContaining(["HAMED-revised.pdf", "HALIM-notes.pdf"]));
   const bare = await post(page, "assistant/ask", { question: "334892_2 ده اسم ملف عندك دور عليه وهاته ولو لقيته قولي الملخص للي جواه" });
   expect(bare.documents.map((doc: { originalFilename: string }) => doc.originalFilename)).toEqual(["334892_2.pdf"]);
-  expect(bare.answerAr).toContain("Thursday");
+  expect(bare.answerAr).toMatch(/Thursday|الخميس/i);
   const first = await post(page, "assistant/ask", { question: "هات ملفات القطعة MU 21" });
   const versions = await post(page, "assistant/ask", { question: "هل الملفات دي ليها اصدارات وايه اخر اصدار فيهم ؟", sessionId: first.sessionId });
   expect(versions.documents.every((doc: { featureId: string }) => doc.featureId === feature)).toBe(true);

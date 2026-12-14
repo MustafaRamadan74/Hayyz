@@ -55,7 +55,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
     }
 
     private static string[] CleanTerms(IEnumerable<string?> terms) => terms
-        .Select(term => term?.Trim().Trim('"', '«', '»', '“', '”'))
+        .Select(term => term?.Trim().Trim('"', '«', '»', '“', '”').TrimEnd('.'))
         .Where(term => term is { Length: >= 2 and <= 200 } && term.Any(char.IsLetterOrDigit))
         .Select(term => term!).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToArray();
 
@@ -76,9 +76,16 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 : FilenameTerms(rawQuery);
         var versions = AsksForVersions(question);
         if (filenameTerms.Length > 0) fileType = null;
-        var contentQuestion = DocumentEvidence.IsContentQuestion(question);
-        var contentSearch = !versions && (GetBool(args, "read_content") == true || (filenameTerms.Length > 0 && contentQuestion) ||
-            (GetBool(args, "read_content") is null && contentQuestion));
+        var contentPrompt = explicitNames.Length == 0 ? question : Regex.Replace(question,
+            @"(?:جزء\s+من\s+اسم[هه]|(?:ال)?(?:ملف|فايل|مستند)\s+(?:اللي\s+)?اسم[هه]|واللي\s+اسم[هه])(?=\s|$)",
+            " ملف ", RegexOptions.IgnoreCase);
+        var contentQuestion = DocumentEvidence.IsContentQuestion(contentPrompt);
+        var inventoryOnly = explicitNames.Length > 0 && !contentQuestion &&
+            Regex.IsMatch(question, @"(?:جزء\s+من\s+اسم[هه]|الملف\s+اللي\s+اسم[هه]|اسمه\s+بيحتوي\s+على|هاتهم|الأسماء\s+بس|\b(?:list|find|locate)\b|\b(?:filename|name)\s+contains\b|\bmetadata only\b)",
+                RegexOptions.IgnoreCase);
+        var readContent = GetBool(args, "read_content");
+        var contentSearch = !versions && !inventoryOnly
+            && (readContent == true || (contentQuestion && (filenameTerms.Length > 0 || readContent is null)));
         var targetText = normalized;
         foreach (var name in explicitNames)
             targetText = targetText.Replace(Orchestration.FastPathDetector.NormalizeDigits(name), " ", StringComparison.OrdinalIgnoreCase);
