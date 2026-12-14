@@ -69,6 +69,7 @@ function Exports({ featureId }: { featureId: string }) {
         <FilePreview
           title={labels.pdfPreview}
           source={url}
+          openUrl={pdfPath + "&inline=1"}
           type="application/pdf"
           download={url}
           name="parcel.pdf"

@@ -62,7 +62,8 @@ public sealed class WorkNotificationsController(ACUDDbContext database) : Contro
                         WHEN 'Discussion' THEN 'تم إضافة رسالة استفسار جديدة'
                         ELSE 'تحديث في سير العمل'
                     END AS "TitleAr",
-                    '/workspace'::text AS "TargetPath", NULL::uuid AS "FeatureId",
+                    '/workspace/planning?ticket=' || e.ticket_id AS "TargetPath",
+                    (SELECT tf.feature_id FROM operations.ticket_features tf WHERE tf.ticket_id=e.ticket_id ORDER BY tf.feature_id LIMIT 1) AS "FeatureId",
                     e.happened_at AS "HappenedAt", n.read_at AS "ReadAt"
                 FROM operations.notifications n JOIN operations.events e USING (event_id)
                 WHERE n.recipient_id={Actor} AND operations.can_open(e.ticket_id,{Actor})
@@ -94,7 +95,8 @@ public sealed class WorkNotificationsController(ACUDDbContext database) : Contro
                         WHEN 'Discussion' THEN 'تم إضافة رسالة استفسار جديدة'
                         ELSE 'تحديث في سير العمل'
                     END AS "TitleAr",
-                    '/workspace'::text AS "TargetPath", NULL::uuid AS "FeatureId",
+                    '/workspace/planning?ticket=' || e.ticket_id AS "TargetPath",
+                    (SELECT tf.feature_id FROM operations.ticket_features tf WHERE tf.ticket_id=e.ticket_id ORDER BY tf.feature_id LIMIT 1) AS "FeatureId",
                     e.happened_at AS "HappenedAt", n.read_at AS "ReadAt"
                 FROM operations.notifications n JOIN operations.events e USING (event_id)
                 WHERE n.recipient_id={Actor} AND operations.can_open(e.ticket_id,{Actor})
@@ -102,7 +104,25 @@ public sealed class WorkNotificationsController(ACUDDbContext database) : Contro
                 SELECT a.notification_id AS "EventId", 'activity'::text AS "Kind", NULL::uuid AS "TicketId",
                     a.action_type AS "Action", a.actor_name AS "ActorName",
                     a.title_en AS "TitleEn", a.title_ar AS "TitleAr",
-                    a.target_path AS "TargetPath", a.feature_id AS "FeatureId",
+                    CASE
+                        WHEN a.action_type IN ('review_approved','review_rejected')
+                             AND starts_with(a.target_path,'/workspace/editor?draft=')
+                            THEN replace(a.target_path,'/workspace/editor?draft=','/workspace/review?request=')
+                        WHEN a.action_type='planning_source_uploaded' AND starts_with(a.target_path,'/workspace/review?ticket=')
+                            THEN replace(a.target_path,'/workspace/review?ticket=','/workspace/planning?ticket=')
+                        WHEN a.action_type IN ('removal_requested','document_removal_requested')
+                             AND NOT coalesce(a.target_path,'') LIKE '/workspace/admin?tab=removals%'
+                            THEN '/workspace/admin?tab=removals'
+                        WHEN a.action_type='direct_message' AND a.actor_id IS NOT NULL
+                            THEN '/workspace/messages?user=' || a.actor_id
+                        WHEN a.action_type='document_uploaded' AND a.feature_id IS NOT NULL
+                            THEN '/workspace/office?feature=' || a.feature_id || '&tab=documents'
+                        WHEN a.feature_id IS NOT NULL AND coalesce(a.target_path,'/workspace') LIKE '/workspace?%'
+                            THEN replace(a.target_path,'/workspace?','/workspace/office?')
+                        WHEN a.feature_id IS NOT NULL AND coalesce(a.target_path,'/workspace')='/workspace'
+                            THEN '/workspace/office?feature=' || a.feature_id
+                        ELSE a.target_path
+                    END AS "TargetPath", a.feature_id AS "FeatureId",
                     a.created_at AS "HappenedAt", a.read_at AS "ReadAt"
                 FROM operations.activity_notifications a
                 WHERE a.recipient_id={Actor}

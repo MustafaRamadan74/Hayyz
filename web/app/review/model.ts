@@ -4,6 +4,8 @@ export type Values = Record<string, unknown>;
 export type ReviewSummary = {
   requestId: string; proposerId: string; scopeId: string; status: Status; revision: number;
   createdAt: string; submittedAt: string | null; supersedesRequestId: string | null;
+  submittedBy: string; parcelLabels: string[]; districts: string[]; requestType: string;
+  changedFields: string[]; areaDeltaSqM: number | null; sourceFilename: string | null; sourceVersion: number | null;
 };
 type Snapshot = { attributes: Values | null; geometryEwkbHex: string | null; sheetRowIds: string[]; archived?: boolean };
 export type ReviewItem = {
@@ -12,16 +14,16 @@ export type ReviewItem = {
   base: Snapshot | null; proposed: Snapshot; current: Snapshot | null; stale: boolean;
   changedAttributes: string[]; geometryChanged: boolean; sheetLinksChanged: boolean;
 };
-export type ReviewRecord = ReviewSummary & {
+export type ReviewRecord = Pick<ReviewSummary, "requestId" | "proposerId" | "scopeId" | "status" | "revision" | "createdAt" | "submittedAt" | "supersedesRequestId"> & {
   reviewerId: string | null; decidedAt: string | null; decisionReason: string | null; items: ReviewItem[];
   importDecision?: ImportDecision | null;
   ticketId?: string | null;
   spatialDecision: { operation: string; details: unknown; lineage: { parentFeatureId: string; childFeatureId: string }[] } | null;
 };
 export type ReviewEvidence = {
-  documents: { featureId: string; documentId: string; title: string; versionNo: number; filename: string }[];
+  documents: { featureId: string; documentId: string; title: string; versionNo: number; filename: string; contentType: string }[];
   sheetRows: { sheetRowId: string; sheetName: string; sourceRowKey: string; values: Values }[];
-  officialSources?: { ticketId: string; documentId: string; versionNo: number; filename: string; sourceIsCurrent: boolean }[];
+  officialSources?: { ticketId: string; documentId: string; versionNo: number; filename: string; contentType: string; sourceIsCurrent: boolean }[];
 };
 export const requestPath = (id: string) => "review/requests/" + id;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

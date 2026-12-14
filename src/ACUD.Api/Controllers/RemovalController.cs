@@ -126,7 +126,7 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
             await signals.NotifyActivityAsync(new(Actor, "removal_requested",
                 $"Removal approval requested for parcel {label}",
                 $"طلب موافقة حذف للقطعة {label}",
-                "/workspace/removals", null, null, null, null, nameof(AccessAction.DecideRemoval)));
+                $"/workspace/admin?tab=removals&removal={createdId}", null, null, null, null, nameof(AccessAction.DecideRemoval)));
 
             return StatusCode(StatusCodes.Status201Created, new { removalId = createdId, featureId, status = "pending" });
         }
@@ -148,6 +148,7 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
     [HttpGet("feature-requests")]
     public async Task<ActionResult<List<FeatureRemovalSummary>>> ListDirect(
         [FromQuery, Range(1, 10000)] int page = 1,
+        [FromQuery] Guid? removal = null,
         CancellationToken token = default)
     {
         var grants = await access.ListAsync(Actor, token);
@@ -165,7 +166,8 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
                 JOIN auth.users u ON u."Id" = fr.requested_by
                 JOIN gis.feature_registry r USING (feature_id)
                 LEFT JOIN catalog.feature_read cr USING (feature_id)
-                WHERE {isAdminDecider} OR fr.requested_by = {Actor}
+                WHERE ({isAdminDecider} OR fr.requested_by = {Actor})
+                  AND ({removal}::uuid IS NULL OR fr.removal_id={removal})
                 ORDER BY CASE WHEN fr.status = 'pending' THEN 0 ELSE 1 END, fr.requested_at DESC
                 LIMIT 30 OFFSET {(page - 1) * 30}
                 """).ToListAsync(token);
@@ -209,8 +211,8 @@ public sealed class RemovalController(ACUDDbContext database, AccessCatalog acce
         await signals.NotifyActivityAsync(new(Actor, approved ? "removal_approved" : "removal_rejected",
             approved ? $"Parcel removal approved: {existing.Label}" : $"Parcel removal rejected: {existing.Label}",
             approved ? $"تمت الموافقة على حذف وأرشفة القطعة: {existing.Label}" : $"تم رفض طلب حذف القطعة: {existing.Label}",
-            approved ? "/workspace" : $"/workspace?feature={existing.FeatureId}",
-            null, null, approved ? null : existing.FeatureId, existing.RequestedBy));
+            $"/workspace/admin?tab=removals&removal={id}",
+            null, null, existing.FeatureId, existing.RequestedBy));
 
         return NoContent();
     }

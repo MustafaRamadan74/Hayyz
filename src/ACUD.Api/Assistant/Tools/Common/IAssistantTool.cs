@@ -7,6 +7,9 @@ public sealed class ToolExecutionContext
     public required Guid ActorId { get; init; }
     public string Language { get; init; } = "ar";
     public string? RawQuestion { get; init; }
+    public string? RequestedParcel { get; set; }
+    public Guid[]? AuditCleanIds { get; init; }
+    public Guid[]? AuditFlaggedIds { get; init; }
     public List<Guid> ActiveFeatureIds { get; init; } = [];
     public string? ActiveScopeLabel { get; init; }
     public string? LastToolName { get; init; }

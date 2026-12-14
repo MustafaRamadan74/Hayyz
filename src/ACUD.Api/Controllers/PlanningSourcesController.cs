@@ -223,7 +223,7 @@ public sealed partial class PlanningSourcesController(
                 "planning_source_uploaded",
                 $"Planning source uploaded: {title}",
                 $"تم رفع ملف تخطيط جديد: {title}",
-                receipt.TicketId is Guid submitted ? $"/workspace/review?ticket={submitted}" : "/workspace/review",
+                receipt.TicketId is Guid submitted ? $"/workspace/planning?ticket={submitted}" : "/workspace/review",
                 layerId,
                 resolvedScope,
                 features.Length > 0 ? features[0] : null,

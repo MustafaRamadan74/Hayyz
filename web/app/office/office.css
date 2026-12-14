@@ -128,16 +128,6 @@
 .office-dialog-actions { border-block-start:1px solid var(--line); padding:11px 16px; justify-content:end; }
 .office-preview { min-block-size:200px; background:var(--field); }
 .office-preview iframe { border:0; display:block; inline-size:100%; block-size:min(68dvh,650px); }
-.office-preview-mobile-pdf { padding: 18px 14px; display: grid; gap: 12px; justify-items: center; text-align: center; }
-.office-preview-mobile-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; width: 100%; }
-.office-preview-mobile-actions > :is(button, a) {
-  flex: 1 1 150px; min-block-size: 42px; padding: 8px 14px; white-space: normal; word-break: break-word;
-}
-.office-pdf-canvas-list {
-  width: 100%; max-block-size: min(58dvh, 520px); overflow: auto; display: grid; gap: 10px;
-  padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
-}
-.office-pdf-canvas-list canvas { width: 100%; height: auto; display: block; border-radius: 4px; background: #fff; }
 .office-preview img { display:block; object-fit:contain; max-inline-size:100%; max-block-size:65dvh; margin-inline:auto; }
 .office-upload { padding:16px; }
 .office-upload fieldset { display:grid; gap:7px; }

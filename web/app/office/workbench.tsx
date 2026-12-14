@@ -12,15 +12,19 @@ import ParcelFile, { type FileTab } from "./parcel-file";
 import { OfficePager, OfficeValue, ReadNotice } from "./presentation";
 import type { FeatureDetails, SearchPage, WorkspaceMapCatalog } from "./types";
 import PlanningSourcesWorkbench from "../planning/sources-workbench";
+import WorkTickets from "../work-tickets";
+import { UUID } from "../review/model";
 
 const OfficeMap = dynamic(() => import("./office-map"), { ssr: false });
 
-export default function OfficeWorkbench({ role, catalog, profile, initialShare, initialFeature }: {
+export default function OfficeWorkbench({ role, catalog, profile, initialShare, initialFeature, initialTab, initialTicket }: {
   role: "office" | "planning" | "board";
   catalog: WorkspaceMapCatalog;
   profile: Profile;
   initialShare: number;
   initialFeature?: string;
+  initialTab?: FileTab;
+  initialTicket?: string;
 }) {
   const { locale } = usePreferences();
   const labels = officeCopy(locale);
@@ -28,14 +32,12 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
   const [input, setInput] = useState("");
   const [search, setSearch] = useState({ query: "", page: 1 });
   const [viewMode, setViewMode] = useState<"parcels" | "planning">("parcels");
+  const [ticket, setTicket] = useState(initialTicket);
+  const [panelFocus, setPanelFocus] = useState<{ target: "parcel" | "ticket" }>();
   const [selected, setSelected] = useState<string | null>(initialFeature ?? null);
   const [mapRevision, setMapRevision] = useState("");
   const [liveRefresh, setLiveRefresh] = useState(0);
-  const [tab, setTab] = useState<FileTab>(() => {
-    if (typeof window === "undefined") return "attributes";
-    const t = new URLSearchParams(window.location.search).get("tab");
-    return t === "documents" || t === "history" ? t : "attributes";
-  });
+  const [tab, setTab] = useState<FileTab>(initialTab ?? "attributes");
   const consoleParams = new URLSearchParams({
     page: String(search.page),
     pageSize: "15",
@@ -71,21 +73,41 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
   }, []);
 
   useEffect(() => {
-    if (initialFeature) setSelected(initialFeature);
-  }, [initialFeature]);
+    if (initialFeature) {
+      setSelected(initialFeature);
+      setTab(initialTab ?? "attributes");
+      setPanelFocus({ target: "parcel" });
+    }
+  }, [initialFeature, initialTab]);
+
+  useEffect(() => {
+    setTicket(initialTicket);
+    if (initialTicket) setPanelFocus({ target: "ticket" });
+  }, [initialTicket]);
 
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<{ featureId?: string; tab?: string }>).detail;
-      if (detail?.featureId) {
+      if (detail?.featureId && UUID.test(detail.featureId)) {
         const nextTab = detail.tab === "documents" || detail.tab === "history" || detail.tab === "attributes"
           ? detail.tab : undefined;
         select(detail.featureId, nextTab);
+        setViewMode("parcels");
+        setPanelFocus({ target: "parcel" });
       }
     };
     window.addEventListener("acud:select-parcel", handler);
     return () => window.removeEventListener("acud:select-parcel", handler);
   }, [select]);
+
+  useEffect(() => {
+    const openTicket = (event: Event) => {
+      const id = (event as CustomEvent<{ ticketId: string }>).detail?.ticketId;
+      if (id && UUID.test(id)) { setTicket(id); setPanelFocus({ target: "ticket" }); }
+    };
+    window.addEventListener("acud:open-planning-ticket", openTicket);
+    return () => window.removeEventListener("acud:open-planning-ticket", openTicket);
+  }, []);
 
   function find(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -116,7 +138,9 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
           </button>
         </div>
       )}
-      {role === "planning" && viewMode === "planning" ? (
+      {role === "planning" && ticket ? (
+        <section data-workspace-focus="ticket"><WorkTickets profile={profile} selected={ticket} catalog={catalog} /></section>
+      ) : role === "planning" && viewMode === "planning" ? (
         <div style={{ padding: "10px 14px" }}>
           <PlanningSourcesWorkbench profile={profile} compact />
         </div>
@@ -182,7 +206,7 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
           </div>
         )}
       </section>
-      <section className="office-detail">
+      <section className="office-detail" data-workspace-focus="parcel">
         <h2>{labels.parcels}</h2>
         {!selected && <p className="office-note">{labels.selectParcel}</p>}
         <ReadNotice {...parcel} labels={labels} />
@@ -209,6 +233,7 @@ export default function OfficeWorkbench({ role, catalog, profile, initialShare, 
     <WorkspaceLayout
       role={role}
       initialShare={initialShare}
+      panelFocus={panelFocus}
       panel={panel}
       map={<OfficeMap catalog={catalog} selected={parcel.data} onSelect={select} onMapRevision={setMapRevision} />}
     />

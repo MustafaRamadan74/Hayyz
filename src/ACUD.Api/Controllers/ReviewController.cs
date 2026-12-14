@@ -57,8 +57,34 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
         var document = await documents.ReadReviewVersionAsync(id, featureId, documentId, version, Actor, token);
         if (document is null) return NotFound();
         Response.Headers.XContentTypeOptions = "nosniff";
-        return File(document.Content, "application/octet-stream",
-            FeatureDocumentsController.SafeFilename(document.OriginalFilename) ?? "document");
+        var filename = FeatureDocumentsController.SafeFilename(document.OriginalFilename) ?? "document";
+        return File(document.Content, FeatureDocumentsController.ValidatedMediaType(filename, document.Content)
+            ?? document.ContentType ?? "application/octet-stream", filename);
+    }
+
+    [HttpGet("{id:guid}/documents/{featureId:guid}/{documentId:guid}/{version:int:min(1)}/preview")]
+    public async Task<IActionResult> Preview(Guid id, Guid featureId, Guid documentId, int version, CancellationToken token)
+    {
+        var document = await documents.ReadReviewVersionAsync(id, featureId, documentId, version, Actor, token);
+        if (document is null) return NotFound();
+        var filename = FeatureDocumentsController.SafeFilename(document.OriginalFilename) ?? "document";
+        var mediaType = FeatureDocumentsController.ValidatedMediaType(filename, document.Content);
+        if (mediaType is null || (mediaType != "application/pdf" && !mediaType.StartsWith("image/", StringComparison.Ordinal)))
+            return StatusCode(415);
+        var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+        disposition.SetHttpFileName(filename);
+        Response.Headers.ContentDisposition = disposition.ToString();
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return File(document.Content, mediaType);
+    }
+
+    [HttpGet("{id:guid}/documents/{featureId:guid}/{documentId:guid}/{version:int:min(1)}/inspect")]
+    public async Task<IActionResult> Inspect(Guid id, Guid featureId, Guid documentId, int version, CancellationToken token)
+    {
+        var document = await documents.ReadReviewVersionAsync(id, featureId, documentId, version, Actor, token);
+        if (document is null) return NotFound();
+        var filename = FeatureDocumentsController.SafeFilename(document.OriginalFilename) ?? "document";
+        return Ok(await FeatureDocumentsController.InspectContentAsync(filename, document.ContentType ?? "application/octet-stream", document.Content, token));
     }
 
     [HttpPost]
@@ -129,7 +155,7 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
                     await signals.NotifyActivityAsync(new(Actor, "review_approved",
                         DecisionMessage("Review request approved", request.DecisionReason),
                         DecisionMessage("تم اعتماد طلب المراجعة", request.DecisionReason),
-                        $"/workspace/editor?draft={id}", layerId, request.ScopeId, featureId, request.ProposerId));
+                        $"/workspace/review?request={id}", layerId, request.ScopeId, featureId, request.ProposerId));
                 }
                 else if (notifyKind == "reject")
                 {
@@ -137,7 +163,7 @@ public sealed class ReviewController(ReviewWorkflow workflow, DocumentStore docu
                     await signals.NotifyActivityAsync(new(Actor, "review_rejected",
                         DecisionMessage("Review request rejected", request.DecisionReason),
                         DecisionMessage("تم رفض طلب المراجعة", request.DecisionReason),
-                        $"/workspace/editor?draft={id}", layerId, request.ScopeId, featureId, request.ProposerId));
+                        $"/workspace/review?request={id}", layerId, request.ScopeId, featureId, request.ProposerId));
                 }
             }
             return Ok(request);

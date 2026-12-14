@@ -75,6 +75,8 @@ public sealed class RunDataQualityAuditTool(ACUDDbContext db) : IAssistantTool
                 new("Executive Quality Brief", "تقرير موجز تنفيذي", "Generate executive brief for portfolio", "generate_executive_brief")
             ],
             ContextFeatureIds = highlightIds,
+            ContextAuditFlaggedIds = highlightIds,
+            ContextAuditCleanIds = payload.RootElement.GetProperty("cleanFeatureIds").Deserialize<Guid[]>() ?? [],
             ContextScopeLabel = context.Language == "ar" ? $"القطع ذات النواقص في تدقيق الجودة ({highlightIds.Length})"
                 : $"Data Quality Audit — {highlightIds.Length} flagged parcels",
             ContextDistrict = district

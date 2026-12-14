@@ -98,6 +98,19 @@ test("renders the audit's exact parcel set through an Arabic follow-up and its s
   });
   expect(repeated.highlightFeatureIds.slice().sort()).toEqual(expected);
   expect(repeated.layout.orientation).toBe("portrait");
+  const cleanAudit = scale ? await post(page, "assistant/ask", { question: "Run Data Quality Audit", actionOverride: "data_quality_audit" }) : audit;
+  const clean = await post(page, "assistant/ask", {
+    question: "اعملي layout للقطع الكامله ومفيهاش نواقص", sessionId: cleanAudit.sessionId,
+  });
+  expect(clean.toolName).toBe("generate_parcel_layout");
+  expect(cleanAudit.qualityAudit.cleanCount).toBeGreaterThan(0);
+  expect(clean.highlightFeatureIds).toHaveLength(cleanAudit.qualityAudit.cleanCount);
+  expect(clean.highlightFeatureIds.some((id: string) => cleanAudit.highlightFeatureIds.includes(id))).toBe(false);
+  expect(clean.layout.downloadSvgUrl).toContain("selection%3A");
+  const cleanSvg = await page.request.get(clean.layout.downloadSvgUrl);
+  expect(cleanSvg.ok()).toBe(true);
+  expect(await cleanSvg.text()).toContain("<svg");
+  console.log("Verified exact clean layout scope:", clean.highlightFeatureIds.length, "parcels.");
   await page.setContent(svgText);
   await page.screenshot({ fullPage: true, path: info.outputPath(scale ? "round9-exact-75-parcels.png" : "round9-exact-extent.png") });
 });
@@ -171,6 +184,179 @@ function textPdf(text: string) {
     .map(offset => String(offset).padStart(10, "0") + " 00000 n \n").join("");
   return Buffer.from(pdf + "trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n" + start + "\n%%EOF\n");
 }
+
+test("Round 11 matches filename alternatives and retains every version on follow-up", async ({ page }) => {
+  await signIn(page, "clerk01");
+  const { items } = await read(page, "features/search?q=MU%2021");
+  const feature = items.find((item: { label: string }) => item.label === "MU 21").featureId;
+  const upload = async (name: string, documentId?: string) => {
+    const base = "/api/v1/features/" + feature + "/documents";
+    const response = await page.request.post(base + (documentId ? "/" + documentId + "/versions" : ""), {
+      headers: { ...await csrf(page), "Idempotency-Key": crypto.randomUUID() },
+      multipart: { file: { name, mimeType: "application/pdf", buffer: textPdf("Thursday is the recorded inspection day.") },
+        ...(documentId ? {} : { title: name }), reason: "Round 11 synthetic document search" },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  };
+  const hamed = await upload("HAMED-original.pdf");
+  await upload("HAMED-revised.pdf", hamed.documentId);
+  await upload("HALIM-notes.pdf");
+  await upload("334892_2.pdf");
+  const partial = await post(page, "assistant/ask", { question: "في ملف عندك جزء من اسمه HA ولو لقيت اكتر من ملف هاتهم" });
+  expect(partial.documents.map((doc: { originalFilename: string }) => doc.originalFilename)).toEqual(expect.arrayContaining(["HAMED-revised.pdf", "HALIM-notes.pdf"]));
+  expect(partial.answerAr).toContain("HAMED-revised.pdf");
+  expect(partial.answerAr).toContain("HALIM-notes.pdf");
+  const both = await post(page, "assistant/ask", { question: "طيب والملف اللي اسمه HAMED واللي اسمه HALIM ?" });
+  expect(both.documents.map((doc: { originalFilename: string }) => doc.originalFilename)).toEqual(expect.arrayContaining(["HAMED-revised.pdf", "HALIM-notes.pdf"]));
+  const bare = await post(page, "assistant/ask", { question: "334892_2 ده اسم ملف عندك دور عليه وهاته ولو لقيته قولي الملخص للي جواه" });
+  expect(bare.documents.map((doc: { originalFilename: string }) => doc.originalFilename)).toEqual(["334892_2.pdf"]);
+  expect(bare.answerAr).toContain("Thursday");
+  const first = await post(page, "assistant/ask", { question: "هات ملفات القطعة MU 21" });
+  const versions = await post(page, "assistant/ask", { question: "هل الملفات دي ليها اصدارات وايه اخر اصدار فيهم ؟", sessionId: first.sessionId });
+  expect(versions.documents.every((doc: { featureId: string }) => doc.featureId === feature)).toBe(true);
+  expect(versions.documents.filter((doc: { documentId: string }) => doc.documentId === hamed.documentId)
+    .map((doc: { versionNo: number }) => doc.versionNo)).toEqual([2, 1]);
+  expect(versions.answerAr).toContain("الأحدث 2");
+});
+
+test("Round 11 renders authenticated PDF canvases on desktop, mobile and chat", async ({ page, browser }, info) => {
+  await signIn(page, "clerk01");
+  const { items } = await read(page, "features/search?q=MU%2021");
+  const feature = items.find((item: { label: string }) => item.label === "MU 21").featureId;
+  const filename = "round11-canvas.pdf";
+  const pdf = { name: filename, mimeType: "application/pdf", buffer: textPdf("PDF preview verified.") };
+  const upload = await page.request.post("/api/v1/features/" + feature + "/documents", {
+    headers: { ...await csrf(page), "Idempotency-Key": crypto.randomUUID() },
+    multipart: { file: pdf, title: filename, reason: "Synthetic PDF canvas" },
+  });
+  expect(upload.ok(), await upload.text()).toBe(true);
+  const uploaded = await upload.json();
+  const base = `/api/v1/features/${feature}/documents/${uploaded.documentId}/versions/${uploaded.versionNo}`;
+  for (const [verb, disposition] of [["preview", "inline"], ["download", "attachment"]]) {
+    const file = await page.request.get(base + "/" + verb);
+    expect(file.headers()["content-type"]).toContain("application/pdf");
+    expect(file.headers()["content-disposition"]).toMatch(new RegExp("^" + disposition + ".*" + filename));
+    expect(await file.body()).toEqual(pdf.buffer);
+  }
+  await post(page, "assistant/ask", { question: 'Find the file named "' + filename + '"' });
+  await page.goto("/workspace/assistant");
+  await page.getByRole("button", { name: "Preview", exact: true }).first().click();
+  await expect(page.locator(".pdf-canvas-page canvas")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".ai-doc-viewer iframe")).toHaveCount(0);
+  await page.locator(".pdf-canvas-toolbar").getByRole("button", { name: "Zoom in" }).click();
+  await expect(page.locator(".pdf-canvas-toolbar output")).toHaveText("125%");
+  await page.screenshot({ path: info.outputPath("round11-assistant-desktop.png") });
+
+  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await signIn(mobile, "clerk01");
+  await mobile.goto("/workspace/office?feature=" + feature + "&tab=documents");
+  const drawer = mobile.getByRole("dialog", { name: "Details" });
+  await expect(drawer).toBeVisible();
+  const documentRow = drawer.locator("li").filter({ hasText: filename }).first();
+  await documentRow.getByRole("button", { name: /Preview/ }).first().click();
+  await expect(mobile.locator(".pdf-canvas-page canvas")).toBeVisible({ timeout: 20_000 });
+  await mobile.screenshot({ path: info.outputPath("round11-office-mobile.png") });
+  await mobile.goto("/workspace/messages");
+  const [recipient] = await read(page, "chat/people?q=editor01");
+  const sent = await page.request.post("/api/v1/chat/messages", {
+    headers: await csrf(page),
+    multipart: { recipientId: recipient.userId, clientMessageId: crypto.randomUUID(), body: "Round 11 private preview", files: pdf },
+  });
+  expect(sent.ok(), await sent.text()).toBe(true);
+  const message = await sent.json();
+  await mobile.goto("/workspace/messages?conversation=" + message.conversationId);
+  await mobile.getByRole("button", { name: filename, exact: false }).first().click();
+  await expect(mobile.locator(".pdf-canvas-page canvas")).toBeVisible({ timeout: 20_000 });
+  await mobile.screenshot({ path: info.outputPath("round11-chat-mobile.png") });
+  await mobile.close();
+});
+
+test("Round 11 opens the mobile review queue and exact notification destinations", async ({ page, browser }, info) => {
+  await signIn(page, "editor01");
+  const reviewer = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await signIn(reviewer, "reviewer01");
+  const { items } = await read(page, "features/search?q=MU%2021");
+  const feature = items.find((item: { label: string }) => item.label === "MU 21").featureId;
+  const detail = await read(page, "features/" + feature);
+  const profile = await read(page, "me");
+  const scopeId = detail.scopeId ?? detail.scopeIds?.find((id: string) =>
+    profile.grants.some((grant: { scopeId: string; action: string }) => grant.scopeId === id && grant.action === "ProposeEdit"))
+    ?? profile.grants.find((grant: { action: string; layerId: string }) => grant.action === "ProposeEdit" && grant.layerId === "cp_parcel").scopeId;
+  const draft = await post(page, "spatial/drafts", {
+    layerId: "cp_parcel", scopeId, srid: 22992, operation: "attributes",
+    sources: [{ featureId: feature, baseVersion: detail.versionNo ?? detail.version }],
+    attributes: { project_name: "Round 11 Review Queue Change" },
+  });
+  await post(page, "review/requests/" + draft.requestId + "/submit", { revision: draft.revision });
+  const queue = await read(reviewer, "review/requests?status=submitted");
+  const summary = queue.find((record: { requestId: string }) => record.requestId === draft.requestId);
+  expect(summary).toMatchObject({ submittedBy: "editor01", requestType: "attributes", parcelLabels: ["MU 21"], changedFields: expect.arrayContaining(["project_name"]) });
+  expect(summary.districts.length).toBeGreaterThan(0);
+  expect(summary.submittedAt).toBeTruthy();
+  await reviewer.goto("/workspace/review");
+  const drawer = reviewer.getByRole("dialog", { name: "Details" });
+  await reviewer.locator(".review-pending-badge").click();
+  await expect(drawer).toBeVisible();
+  const requestButton = drawer.getByRole("button", { name: /MU 21.*project_name/ }).first();
+  await expect(requestButton).toBeVisible();
+  await reviewer.screenshot({ path: info.outputPath("round11-review-queue-mobile.png") });
+  await requestButton.click();
+  await expect(drawer.getByText("Round 11 Review Queue Change", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Approve request", exact: true })).toBeEnabled();
+  await expect(drawer.getByRole("button", { name: "Reject request", exact: true })).toBeEnabled();
+  await drawer.getByRole("button", { name: "Close", exact: true }).first().click();
+  await reviewer.getByRole("button", { name: "Notifications & Alerts" }).click();
+  await reviewer.getByRole("button", { name: /Review request submitted for review/ }).first().click();
+  await expect(reviewer).toHaveURL(new RegExp("request=" + draft.requestId));
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText("Round 11 Review Queue Change", { exact: true })).toBeVisible();
+  await reviewer.screenshot({ path: info.outputPath("round11-review-request-mobile.png") });
+  await drawer.getByRole("button", { name: "Close", exact: true }).first().click();
+  const [recipient] = await read(page, "chat/people?q=reviewer01");
+  const msg = await page.request.post("/api/v1/chat/messages", {
+    headers: await csrf(page),
+    multipart: { recipientId: recipient.userId, clientMessageId: crypto.randomUUID(), body: "Round 11 notification target" },
+  });
+  expect(msg.ok(), await msg.text()).toBe(true);
+  await reviewer.goto("/workspace/messages");
+  await reviewer.getByRole("button", { name: "Notifications & Alerts" }).click();
+  await reviewer.getByRole("button", { name: /New message from editor01/ }).first().click();
+  await expect(reviewer).toHaveURL(/messages\?user=/);
+  await expect(reviewer.getByText("Round 11 notification target", { exact: true })).toBeVisible();
+  const clerk = await browser.newPage();
+  await signIn(clerk, "clerk01");
+  const parcelUpload = await clerk.request.post("/api/v1/features/" + feature + "/documents", {
+    headers: { ...await csrf(clerk), "Idempotency-Key": crypto.randomUUID() },
+    multipart: { file: { name: "qa-parcel-alert.pdf", mimeType: "application/pdf", buffer: textPdf("Parcel notification evidence.") },
+      title: "QA parcel alert", reason: "Synthetic notification" },
+  });
+  expect(parcelUpload.ok(), await parcelUpload.text()).toBe(true);
+  await reviewer.reload();
+  await reviewer.getByRole("button", { name: "Notifications & Alerts" }).click();
+  await reviewer.getByRole("button", { name: /New document uploaded: QA parcel alert/ }).click();
+  await expect(reviewer).toHaveURL(new RegExp("office\\?feature=" + feature + "&tab=documents"));
+  await expect(drawer.getByRole("tab", { name: /Documents/ })).toHaveAttribute("aria-selected", "true");
+  const planner = await browser.newPage();
+  await signIn(planner, "planning01");
+  const plan = await planner.request.post("/api/v1/planning/sources", {
+    headers: { ...await csrf(planner), "Idempotency-Key": crypto.randomUUID() },
+    multipart: { file: { name: "qa-planning-alert.pdf", mimeType: "application/pdf", buffer: textPdf("Planning notification evidence.") },
+      title: "QA planning alert", reason: "Synthetic planning notification", uploadScope: "master" },
+  });
+  expect(plan.ok(), await plan.text()).toBe(true);
+  const { ticketId } = await plan.json();
+  await reviewer.goto("/workspace/review");
+  await reviewer.getByRole("button", { name: "Notifications & Alerts" }).click();
+  await reviewer.getByRole("button", { name: /Planning source uploaded: QA planning alert/ }).click();
+  await expect(reviewer).toHaveURL(new RegExp("planning\\?ticket=" + ticketId));
+  await expect(drawer.getByRole("heading", { name: /QA planning alert/ })).toBeVisible();
+  await drawer.locator("li").filter({ hasText: "qa-planning-alert.pdf" }).getByRole("button", { name: "Preview" }).click();
+  await expect(reviewer.locator(".pdf-canvas-page canvas")).toBeVisible({ timeout: 20_000 });
+  await planner.close();
+  await clerk.close();
+  await reviewer.close();
+});
 
 test("Round 10 reads parcel workbook rows and keeps private attachments inside their conversation", async ({ page, browser }, info) => {
   test.skip(process.env.ACUD_RUN_SYNTHETIC_OPENROUTER !== "1", "Opt in to send disposable fixture files to Gemini.");

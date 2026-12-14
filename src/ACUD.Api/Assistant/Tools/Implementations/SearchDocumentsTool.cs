@@ -20,24 +20,44 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
     public string Description => "Search across all 4 official archive stores with permission gating on unapproved versions.";
     public JsonElement ParametersSchema => default;
 
-    internal static string? FilenameQuery(string question)
+    internal static string? FilenameQuery(string question) => FilenameTerms(question).FirstOrDefault();
+
+    internal static bool AsksForVersions(string question) =>
+        Regex.IsMatch(question, @"إصدار|اصدار|[اأ]حدث\s+نسخ|[اأ]خر\s+نسخ|نسخها|\bversions?\b", RegexOptions.IgnoreCase);
+
+    internal static string[] FilenameTerms(string question)
     {
-        var quoted = Regex.Match(question, """(?:["«“])([^"»”]{3,200})(?:["»”])""");
-        if (quoted.Success && Regex.IsMatch(question, @"(?:file|document|ملف|فايل|مستند)|\.[a-z]{2,7}\b", RegexOptions.IgnoreCase))
-            return quoted.Groups[1].Value.Trim();
-        var named = Regex.Match(question, @"(?:اسم\s+(?:ال)?(?:ملف|فايل|مستند)|(?:ملف|فايل|مستند)\s+(?:اسمه|بعنوان)|(?:file(?:name)?|document)\s+(?:called|named|titled)|filename)\s*[:=]?\s*(?<name>[^؟?،,;\n]+)",
+        var quoted = Regex.Matches(question, """(?:["«“])([^"»”]{2,200})(?:["»”])""");
+        if (quoted.Count > 0 && Regex.IsMatch(question, @"(?:file|document|ملف|فايل|مستند)|\.[a-z]{2,7}\b", RegexOptions.IgnoreCase))
+            return CleanTerms(quoted.Select(match => match.Groups[1].Value));
+        var joinedNames = Regex.Matches(question,
+            @"(?:اسم[هه]\s+|named\s+|called\s+)([\p{L}\p{N}][\p{L}\p{N}_.-]*)(?=\s*(?:واللي|و(?:اسم|ملف)|and\b|[,،?؟]|$))",
+            RegexOptions.IgnoreCase);
+        if (joinedNames.Count > 1) return CleanTerms(joinedNames.Select(match => match.Groups[1].Value));
+        var fragment = Regex.Match(question, @"(?:جزء\s+من\s+اسم[هه]|اسمه\s+بيحتوي\s+على|(?:filename|name)\s+contains)\s*[:=]?\s*([\p{L}\p{N}_.-]+)", RegexOptions.IgnoreCase);
+        if (fragment.Success) return CleanTerms([fragment.Groups[1].Value]);
+        var precedingName = Regex.Match(question, @"(?<![\p{L}\p{N}])([\p{L}\p{N}_.-]+)\s+(?:ده|دا|هذا)\s+اسم\s+(?:ملف|فايل|مستند)");
+        if (precedingName.Success) return CleanTerms([precedingName.Groups[1].Value]);
+        var named = Regex.Match(question, @"(?:اسم\s+(?:ال)?(?:ملف|فايل|مستند)|(?:ملف|فايل|مستند)\s+(?:اللي\s+)?(?:اسمه|بعنوان)|(?:files?|filenames?|documents?)\s+(?:called|named|titled)|filename)\s*[:=]?\s*(?<name>[^؟?;\n]+)",
             RegexOptions.IgnoreCase);
         if (named.Success)
         {
             var phrase = Regex.Split(named.Groups["name"].Value,
                 @"\s+(?:وقولي|وقل|واستخرج|واطلع|واقرأ|وجيب|وعايز|ومحتاج|and\s+(?:tell|extract|read|show|give)|what\s+is)\s+", RegexOptions.IgnoreCase)[0];
-            if (phrase.Trim().Length >= 3) return phrase.Trim().TrimEnd('.');
+            if (phrase.Trim().Length >= 2) return CleanTerms(Regex.Split(phrase.Trim().TrimEnd('.'),
+                @"\s*[,،]\s*|\s+(?:and|or|أو|و)\s+", RegexOptions.IgnoreCase));
         }
-        var withExtension = Regex.Match(question,
+        if (joinedNames.Count == 1) return CleanTerms([joinedNames[0].Groups[1].Value]);
+        var withExtension = Regex.Matches(question,
             @"(?<name>[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_.-]*\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|geojson|json|dwg|dxf|shp|zip|kml|gdb|gpkg|png|jpe?g|webp))\b",
             RegexOptions.IgnoreCase);
-        return withExtension.Success ? withExtension.Groups["name"].Value : null;
+        return CleanTerms(withExtension.Select(match => match.Groups["name"].Value));
     }
+
+    private static string[] CleanTerms(IEnumerable<string?> terms) => terms
+        .Select(term => term?.Trim().Trim('"', '«', '»', '“', '”'))
+        .Where(term => term is { Length: >= 2 and <= 200 } && term.Any(char.IsLetterOrDigit))
+        .Select(term => term!).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToArray();
 
     public async Task<ToolExecutionResult> ExecuteAsync(Guid actor, JsonElement args, ToolExecutionContext context, CancellationToken token)
     {
@@ -48,33 +68,41 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
 
         var question = context.RawQuestion ?? rawQuery;
         var normalized = Orchestration.FastPathDetector.NormalizeDigits(question);
-        var explicitName = FilenameQuery(question);
-        var routedFilename = FilenameQuery(rawQuery);
-        var filenameQuery = explicitName;
-        if (filenameQuery is null && routedFilename is not null)
-            filenameQuery = rawQuery.EndsWith(routedFilename, StringComparison.OrdinalIgnoreCase) ? rawQuery : routedFilename;
-        if (filenameQuery is not null) fileType = null;
-        var contentSearch = GetBool(args, "read_content") ?? DocumentEvidence.IsContentQuestion(question);
-        var targetText = explicitName is null ? normalized : normalized.Replace(
-            Orchestration.FastPathDetector.NormalizeDigits(explicitName), " ", StringComparison.OrdinalIgnoreCase);
+        var explicitNames = FilenameTerms(question);
+        var filenameTerms = explicitNames.Length > 0 ? explicitNames
+            : args.ValueKind == JsonValueKind.Object && args.TryGetProperty("filename_terms", out var namedTerms)
+                && namedTerms.ValueKind == JsonValueKind.Array
+                ? CleanTerms(namedTerms.EnumerateArray().Where(term => term.ValueKind == JsonValueKind.String).Select(term => term.GetString()))
+                : FilenameTerms(rawQuery);
+        var versions = AsksForVersions(question);
+        if (filenameTerms.Length > 0) fileType = null;
+        var contentQuestion = DocumentEvidence.IsContentQuestion(question);
+        var contentSearch = !versions && (GetBool(args, "read_content") == true || (filenameTerms.Length > 0 && contentQuestion) ||
+            (GetBool(args, "read_content") is null && contentQuestion));
+        var targetText = normalized;
+        foreach (var name in explicitNames)
+            targetText = targetText.Replace(Orchestration.FastPathDetector.NormalizeDigits(name), " ", StringComparison.OrdinalIgnoreCase);
         var fullCode = Regex.Match(targetText, @"\b(?:NAC-(?:[A-Z0-9]+-)?\d{1,5}|CITY-[AB]-\d{1,5}|MU[\s-]?\d{1,5})\b", RegexOptions.IgnoreCase);
         var shortCode = Regex.Match(targetText, @"(?:قطعة|القطعة|parcel)\s*(?:(?:اللي\s+فيها\s+)?(?:رقم|no\.?|number|#)\s*)?(\d{1,5})(?![\d-])", RegexOptions.IgnoreCase);
+        if (versions && !fullCode.Success && !shortCode.Success)
+            parcelId = context.RequestedParcel ?? (context.LastToolName == Name ? null : context.ActiveParcelLabel);
         if (fullCode.Success) parcelId = fullCode.Value;
         else if (shortCode.Success) parcelId = shortCode.Groups[1].Value;
 
         var previousReference = DocumentEvidence.IsReferenceToPrevious(question);
-        var useRecentDocuments = contentSearch && context.LastToolName == Name && explicitName is null
+        var useRecentDocuments = (contentSearch || versions) && explicitNames.Length == 0 && context.RequestedParcel is null
+            && (context.LastToolName == Name || (versions && string.IsNullOrWhiteSpace(context.ActiveParcelLabel)))
             && !fullCode.Success && !shortCode.Success
-            && (previousReference || (string.IsNullOrWhiteSpace(parcelId) && rawQuery.Length == 0))
+            && (previousReference || versions || (string.IsNullOrWhiteSpace(parcelId) && rawQuery.Length == 0))
             && !Regex.IsMatch(question, @"كل الملفات|جميع الملفات|فايلين|ملفين|\b(?:archive|(?:(?:two|all|another|new)\s+(?:files?|documents?)))\b", RegexOptions.IgnoreCase);
         var previousDocuments = useRecentDocuments ? context.LastDocumentIds : [];
         if (useRecentDocuments)
         {
-            filenameQuery = null;
+            filenameTerms = [];
             parcelId = null;
         }
-        if (filenameQuery is null && string.IsNullOrWhiteSpace(parcelId)
-            && previousReference && context.LastToolName != Name)
+        if (filenameTerms.Length == 0 && !useRecentDocuments && string.IsNullOrWhiteSpace(parcelId)
+            && ((previousReference && context.LastToolName != Name) || versions))
             parcelId = context.ActiveParcelLabel;
 
         Guid? featureFilter = null;
@@ -104,8 +132,18 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             featureFilter = candidates[0].Id;
             parcelId = candidates[0].Label;
         }
-        var normSearch = filenameQuery is not null || contentSearch || featureFilter.HasValue || previousDocuments.Length > 0 || rawQuery.Length == 0 ? null : rawQuery;
-        var textQuery = contentSearch && filenameQuery is null && featureFilter is null && previousDocuments.Length == 0
+        if (versions && !useRecentDocuments && !featureFilter.HasValue && filenameTerms.Length == 0)
+            return new ToolExecutionResult
+            {
+                ToolName = Name, Mode = "documents", Status = "NoEvidence", SummaryFacts = new { filesList = Array.Empty<object>() }, Documents = [],
+                AnswerAr = "حدّد القطعة أو اسم الملف اللي عايز تعرف إصداراته.",
+                AnswerEn = "Specify the parcel or filename whose versions you want to see."
+            };
+
+        var hasNames = filenameTerms.Length > 0;
+        var filenameQuery = hasNames ? string.Join(" / ", filenameTerms) : null;
+        var normSearch = hasNames || contentSearch || featureFilter.HasValue || useRecentDocuments || rawQuery.Length == 0 ? null : rawQuery;
+        var textQuery = contentSearch && !hasNames && featureFilter is null && !useRecentDocuments
             ? DocumentEvidence.IndexTerms(rawQuery.Length == 0 ? question : rawQuery) : "";
 
         var rows = await db.Database.SqlQuery<UnifiedDocRow>($"""
@@ -234,18 +272,35 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 FROM chat.message_document_versions v
                 WHERE EXISTS (SELECT FROM chat.members m JOIN auth.users u ON u."Id"=m.user_id
                     WHERE m.conversation_id=v.conversation_id AND m.user_id={actor} AND u."IsActive")
-            ), scoped AS (
-                SELECT *,
-                    CASE WHEN {filenameQuery}::text IS NULL THEN 0
-                        WHEN strpos(catalog.normalize_ar({question}),catalog.normalize_ar(original_filename))>0
-                            OR catalog.normalize_ar(original_filename)=catalog.normalize_ar({filenameQuery}) THEN 2
-                        WHEN strpos(catalog.normalize_ar(original_filename),catalog.normalize_ar({filenameQuery}))>0 THEN 1
-                        ELSE 0 END AS filename_rank
+            ), accessible AS (
+                SELECT DISTINCT ON (document_id, version_no) *
                 FROM all_docs
                 WHERE ({includeUnapproved} OR approved)
                   AND ({featureFilter}::uuid IS NULL OR feature_id={featureFilter})
                   AND (NOT {useRecentDocuments} OR document_id=ANY({previousDocuments}))
-                  AND ({filenameQuery}::text IS NULL OR can_open)
+                  AND (NOT ({hasNames} OR {versions}) OR can_open)
+                ORDER BY document_id, version_no, can_open DESC, (source_type='feature_document') DESC, source_type
+            ), versioned AS (
+                SELECT *, count(*) OVER (PARTITION BY document_id)::int AS total_versions,
+                    max(version_no) OVER (PARTITION BY document_id) AS latest_version_no
+                FROM accessible
+            ), scoped AS (
+                SELECT *, coalesce(ranking.rank,0) AS filename_rank
+                FROM versioned
+                LEFT JOIN LATERAL (
+                    SELECT max(CASE
+                        WHEN names.filename=term OR names.stem=term THEN 3
+                        WHEN starts_with(names.filename,term) OR starts_with(names.normalized_title,term) THEN 2
+                        WHEN strpos(names.filename,term)>0 OR strpos(names.normalized_title,term)>0 THEN 1 ELSE 0 END) AS rank
+                    FROM unnest({filenameTerms}) AS supplied(value)
+                    CROSS JOIN LATERAL (SELECT catalog.normalize_ar(supplied.value) AS term) q
+                    CROSS JOIN LATERAL (SELECT catalog.normalize_ar(original_filename) AS filename,
+                        catalog.normalize_ar(regexp_replace(original_filename,'\.[^.]+$','')) AS stem,
+                        catalog.normalize_ar(title) AS normalized_title) names
+                    WHERE term <> ''
+                ) ranking ON true
+            ), named_documents AS (
+                SELECT DISTINCT document_id FROM scoped WHERE filename_rank > 0
             )
             SELECT
                 source_type AS "SourceType",
@@ -263,9 +318,10 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 can_open AS "CanOpen",
                 CASE WHEN can_open THEN preview_url ELSE NULL END AS "PreviewUrl",
                 CASE WHEN can_open THEN download_url ELSE NULL END AS "DownloadUrl",
-                CASE WHEN can_open THEN inspect_url ELSE NULL END AS "InspectUrl", count(*) OVER() AS "MatchedCount"
+                CASE WHEN can_open THEN inspect_url ELSE NULL END AS "InspectUrl", count(*) OVER() AS "MatchedCount",
+                total_versions AS "TotalVersions", latest_version_no AS "LatestVersionNo"
             FROM scoped
-            WHERE ({filenameQuery}::text IS NULL OR (filename_rank>0 AND filename_rank=(SELECT max(filename_rank) FROM scoped)))
+            WHERE (NOT {hasNames} OR filename_rank>0 OR ({versions} AND document_id IN (SELECT document_id FROM named_documents)))
               AND ({normSearch}::text IS NULL OR (
                   catalog.normalize_ar(title) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
                   OR catalog.normalize_ar(original_filename) LIKE '%' || catalog.normalize_ar({normSearch}) || '%'
@@ -282,17 +338,26 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                       ELSE file_extension LIKE '%' || {fileType} || '%'
                   END
               ))
-            ORDER BY (CASE WHEN {textQuery} <> '' AND can_open THEN EXISTS (
+            ORDER BY CASE WHEN {versions} THEN document_id END,
+                CASE WHEN {versions} THEN version_no END DESC, filename_rank DESC, (CASE WHEN {textQuery} <> '' AND can_open THEN EXISTS (
                 SELECT FROM docs.document_text_index i WHERE i.document_id=scoped.document_id AND i.version_no=scoped.version_no
                     AND i.tsv @@ websearch_to_tsquery('simple', {textQuery})
             ) ELSE false END) DESC, uploaded_at DESC, version_no DESC, document_id
-            LIMIT CASE WHEN {contentSearch} THEN 251 ELSE 40 END
+            LIMIT CASE WHEN {hasNames} OR {versions} THEN NULL WHEN {contentSearch} THEN 251 ELSE 40 END
             """).ToListAsync(token);
 
         var items = rows.Select(r => new AssistantDocumentItem(
             r.SourceType, r.DocumentId, r.VersionNo, r.FeatureId, r.ParcelLabel.Length == 0 ? null : r.ParcelLabel,
             r.Title, r.OriginalFilename, r.FileExtension, r.ContentType, r.SizeBytes,
             r.UploadedAt, r.Approved, r.CanOpen, r.PreviewUrl, r.DownloadUrl, r.InspectUrl) { ContentDigest = r.ContentDigest }).ToArray();
+
+        var filesList = rows.Select(row => new
+        {
+            originalFilename = row.OriginalFilename, title = row.Title, parcelLabel = row.ParcelLabel,
+            versionNo = row.VersionNo, totalVersions = row.TotalVersions, latestVersionNo = row.LatestVersionNo,
+            approved = row.Approved, fileExtension = row.FileExtension, sizeBytes = row.SizeBytes,
+            uploadedAt = row.UploadedAt, isLatest = row.VersionNo == row.LatestVersionNo
+        }).ToArray();
 
         if (contentSearch)
         {
@@ -407,12 +472,15 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                     en.Insert(0, $"**Excerpt from {file.OriginalFilename}**\n{sample}");
                 }
             }
-            if (ar.Count == 0)
+            if (media.Count > 0 && readable.Count == 0)
             {
-                ar.Add(media.Count > 0 ? "الملفات متاحة للمعاينة. لم تتوفر قراءة نصية مؤكدة."
-                    : "لم يتوفر نص قابل للقراءة للطلب ضمن الملفات المتاحة لك.");
-                en.Add(media.Count > 0 ? "The files are available to preview. Verified text could not be extracted."
-                    : "No readable text for the request was available within your permissions.");
+                ar.Insert(0, "الملفات متاحة للمعاينة. تعذّر على المساعد تأكيد محتواها بصريًا، ولم يتوفر نص بديل يمكن التحقق منه.");
+                en.Insert(0, "The files are available to preview. The assistant could not verify the visual contents and no text fallback was available.");
+            }
+            else if (ar.Count == 0)
+            {
+                ar.Add("لم يتوفر نص قابل للقراءة للطلب ضمن الملفات المتاحة لك.");
+                en.Add("No readable text for the request was available within your permissions.");
             }
 
             return new ToolExecutionResult
@@ -420,7 +488,7 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
                 Status = excerpts.Count > 0 ? "Answered" : "NoEvidence", ToolName = Name, Mode = "document_content",
                 AnswerAr = string.Join("\n\n", ar), AnswerEn = string.Join("\n\n", en),
                 DocumentNotesAr = limitationsAr, DocumentNotesEn = limitationsEn,
-                SummaryFacts = new { files = countMatched, analyzedFiles = excerpts.Count, additionalMatches = additional, truncated, excerpts },
+                SummaryFacts = new { files = countMatched, analyzedFiles = excerpts.Count, additionalMatches = additional, truncated, excerpts, filesList },
                 Documents = shown,
                 AllowDocumentNarration = excerpts.Count > 0,
                 DocumentMedia = media.ToArray(),
@@ -446,12 +514,20 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
             ? $"لم يتم العثور على مستندات أو ملفات مطابقة عبر الأرشيف الموحد لـ \"{filenameQuery ?? normSearch ?? fileType ?? "البحث"}\"."
             : $"تم العثور على **{items.Length}** ملفاً في مصادر الأرشيف الأربعة (**{approvedCnt}** معتمدة، و**{unapprovedCnt}** مسودة/قيد المراجعة).";
 
+        if ((hasNames || versions) && filesList.Length > 0)
+        {
+            answerAr += "\n\n" + string.Join("\n", filesList.Select(file =>
+                $"• {file.originalFilename} — {file.parcelLabel} · إصدار {file.versionNo}، الأحدث {file.latestVersionNo} ({file.totalVersions} إصدار)."));
+            answerEn += "\n\n" + string.Join("\n", filesList.Select(file =>
+                $"• {file.originalFilename} — {file.parcelLabel} · version {file.versionNo}, latest {file.latestVersionNo} ({file.totalVersions} version(s))."));
+        }
+
         return new ToolExecutionResult
         {
             Status = "Answered",
             ToolName = Name,
             Mode = "documents",
-            SummaryFacts = new { total = items.Length, approvedCnt, unapprovedCnt, query = normSearch },
+            SummaryFacts = new { total = items.Length, approvedCnt, unapprovedCnt, query = normSearch, filesList },
             AnswerEn = answerEn,
             AnswerAr = answerAr,
             Kpis =
@@ -496,5 +572,5 @@ public sealed class SearchDocumentsTool(ACUDDbContext db, DocumentEvidence evide
         string? PreviewUrl,
         string? DownloadUrl,
         string? InspectUrl,
-        long MatchedCount);
+        long MatchedCount, int TotalVersions, int LatestVersionNo);
 }

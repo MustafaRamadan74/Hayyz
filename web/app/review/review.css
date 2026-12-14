@@ -8,13 +8,15 @@
 .review-queue { list-style: none; padding: 0; margin-block: .65rem; }
 .review-queue li { border-block-end: 1px solid var(--line); }
 .review-queue button {
-  display: grid; grid-template-columns: minmax(6rem,1fr) minmax(5rem,1fr) minmax(9rem,1fr) auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
   align-items: center; gap: .6rem; width: 100%; border: 0; background: none; color: var(--ink);
   text-align: start; min-block-size: 45px; padding: .5rem .65rem; border-inline-start: 2px solid transparent;
 }
 .review-queue button:hover, .review-queue button[aria-pressed="true"] { background: var(--surface-hover); }
 .review-queue button[aria-pressed="true"] { border-inline-start-color: var(--accent); }
 .review-queue time { font-size: .82rem; color: var(--muted); }
+.review-queue button > strong, .review-queue button > .review-subtle { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.review-changed-field td:last-child { background: var(--accent-soft); }
 .review-badge { border: 1px solid var(--line); border-radius: 5px; padding: .16rem .42rem; width: fit-content; font-size: .82rem; }
 .review-detail { border-block-start: 1px solid var(--line); padding-block-start: .8rem; }
 .review-comparison-actions, .review-detail .review-actions { margin-block: .65rem; }
@@ -59,10 +61,6 @@
   border: 1px solid var(--line); border-radius: 6px; padding: .45rem;
 }
 .review-form textarea { resize: vertical; }
-@media (max-width: 1050px) {
-  .review-queue button { grid-template-columns: minmax(5rem,1fr) minmax(4rem,1fr) auto; }
-  .review-queue time { display: none; }
-}
 @media (max-width: 600px) {
   .review-queue button { grid-template-columns: 1fr 1fr; font-size: .84rem; }
   .review-table-frame :is(th, td) { padding: .4rem .25rem; }

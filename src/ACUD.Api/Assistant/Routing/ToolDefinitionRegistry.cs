@@ -48,9 +48,10 @@ public static class ToolDefinitionRegistry
                 "parcel_id": { "type": ["string", "null"] },
                 "file_type": { "type": ["string", "null"] },
                 "include_unapproved": { "type": ["boolean", "null"] },
-                "read_content": { "type": ["boolean", "null"] }
+                "read_content": { "type": ["boolean", "null"] },
+                "filename_terms": { "type": ["array", "null"], "items": { "type": "string" } }
               },
-              "required": ["query","parcel_id","file_type","include_unapproved","read_content"]
+              "required": ["query","parcel_id","file_type","include_unapproved","read_content","filename_terms"]
             }
             """),
         Define(

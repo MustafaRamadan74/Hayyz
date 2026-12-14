@@ -43,7 +43,45 @@ public sealed class OpenRouterSyntheticTests
         }, [], null, deadline.Token);
         Assert.True(layout.Succeeded, $"The router returned {layout.Status}.");
         Assert.Equal("generate_parcel_layout", layout.ToolName);
-        Assert.Equal("previous_results", layout.Arguments.GetProperty("parcel_id").GetString());
+        Assert.Equal("audit:flagged", layout.Arguments.GetProperty("parcel_id").GetString());
+    }
+
+    [SyntheticOpenRouterFact]
+    public async Task RoutesLiteralFilenameAlternativesAndReadsAnImageOnlyPdf()
+    {
+        using var factory = new ProviderHttpFactory();
+        var client = new OpenRouterClient(BuildConfiguration(), factory, NullLogger<OpenRouterClient>.Instance);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(65));
+        var route = await client.RouteAsync("طيب والملف اللي اسمه HAMED واللي اسمه HALIM ؟", null,
+            new ToolExecutionContext { ActorId = Guid.Empty, Language = "ar" }, [], null, deadline.Token);
+        Assert.True(route.Succeeded, $"The router returned {route.Status}.");
+        Assert.Equal("search_documents", route.ToolName);
+        Assert.Equal(new[] { "HALIM", "HAMED" }, route.Arguments.GetProperty("filename_terms")
+            .EnumerateArray().Select(term => term.GetString()!.ToUpperInvariant()).Order().ToArray());
+
+        const string paint = "q 240 0 0 120 35 25 cm /Image Do Q";
+        var pixels = string.Concat(Enumerable.Repeat("DC1419192DDC", 20));
+        var result = new ToolExecutionResult
+        {
+            ToolName = "search_documents", Mode = "document_content", AllowDocumentNarration = true,
+            SummaryFacts = new { excerpts = new[] { new { id = "E1", file = "334892_2.pdf", Text = "", visual = true } } },
+            DocumentMedia = [new("E1", "334892_2.pdf", "application/pdf", AssemblePdf(
+            [
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 310 170] /Resources << /XObject << /Image 4 0 R >> >> /Contents 5 0 R >>",
+                $"<< /Type /XObject /Subtype /Image /Width 2 /Height 20 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {pixels.Length + 1} >>\nstream\n{pixels}>\nendstream",
+                $"<< /Length {paint.Length} >>\nstream\n{paint}\nendstream"
+            ]))]
+        };
+        var answer = await NarrateDocumentAsync(result,
+            "Describe the colors from left to right in the original PDF. Include its exact filename and source citation.", "en");
+        Assert.Matches("(?i)red.{0,55}blue", answer);
+        Assert.Contains("334892_2.pdf", answer);
+        Assert.Contains("[E1]", answer);
+        Assert.True(new NumericFactVerifier().VerifyText(answer, result).Passed);
+        Assert.True(NumericFactVerifier.UsesRecordedCitations(answer, result));
+        Assert.False(NumericFactVerifier.UsesRecordedCitations(answer + " An unverified value is 334892.", result));
     }
 
     [SyntheticOpenRouterFact]
@@ -88,6 +126,11 @@ public sealed class OpenRouterSyntheticTests
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             $"<< /Length {contents.Length} >>\nstream\n{contents}\nendstream"
         ];
+        return AssemblePdf(objects);
+    }
+
+    private static byte[] AssemblePdf(string[] objects)
+    {
         var pdf = new StringBuilder("%PDF-1.4\n");
         var offsets = new List<int>();
         foreach (var value in objects)

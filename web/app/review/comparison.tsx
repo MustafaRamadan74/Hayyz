@@ -2,11 +2,13 @@
 "use client";
 
 import WKB from "ol/format/WKB";
+import { useState } from "react";
 import { usePreferences } from "../preferences";
 import { OfficeValue } from "../office/presentation";
 import { managedFields } from "../lib/workspace";
 import { reviewCopy } from "./copy";
 import { idLabel, itemLabel, type ReviewEvidence, type ReviewItem, type ReviewRecord } from "./model";
+import { FilePreview } from "../office/dialog";
 
 const format = new WKB({ hex: true });
 
@@ -21,6 +23,7 @@ export default function ReviewComparison({ request, evidence, selected, current,
 }) {
   const { locale, copy } = usePreferences();
   const labels = reviewCopy(locale);
+  const [preview, setPreview] = useState<{ title: string; filename: string; type: string; path: string }>();
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 4 });
   const area = (value: number | null) => value === null ? labels.empty : number.format(value) + (locale === "ar" ? " م²" : " m²");
   const lineage = request.spatialDecision?.lineage ?? [];
@@ -67,7 +70,7 @@ export default function ReviewComparison({ request, evidence, selected, current,
             <tbody>
               <tr><th scope="row">{labels.area}</th><td>{area(squareMetres(old?.archived ? null : old?.geometryEwkbHex))}</td>
                 <td>{area(squareMetres(item.proposed.archived ? null : item.proposed.geometryEwkbHex))}</td></tr>
-              {fields.map(key => <tr key={key}><th scope="row">{key === "project_name" ? copy.project : key}</th>
+              {fields.map(key => <tr key={key} className="review-changed-field"><th scope="row">{key === "project_name" ? copy.project : key}</th>
                 <td><OfficeValue value={old?.attributes?.[key]} /></td>
                 <td><OfficeValue value={item.proposed.attributes?.[key]} /></td></tr>)}
               {item.sheetLinksChanged && <tr><th scope="row">{labels.sheets}</th><td>{sheetNames(old?.sheetRowIds)}</td>
@@ -92,14 +95,20 @@ export default function ReviewComparison({ request, evidence, selected, current,
     {evidence && <section className="review-evidence" aria-label={labels.documents}>
       <h3>{labels.documents}</h3>
       {!evidence.documents.length && <p className="review-subtle">{labels.noDocuments}</p>}
-      <ul className="workspace-list">{evidence.documents.map(doc => <li key={doc.documentId}>
+      <ul className="workspace-list">{evidence.documents.map(doc => {
+        const path = `/api/v1/review/requests/${request.requestId}/documents/${doc.featureId}/${doc.documentId}/${doc.versionNo}`;
+        const item = request.items.find(item => item.featureId === doc.featureId);
+        return <li key={doc.documentId + ":" + doc.versionNo}>
         <div><strong><OfficeValue value={doc.title} /></strong><span className="review-subtle">
-          <OfficeValue value={itemLabel(request.items.find(item => item.featureId === doc.featureId)!)} /> · v{doc.versionNo}
+          {item && <OfficeValue value={itemLabel(item)} />} · v{doc.versionNo}
         </span></div>
-        <a className="ui-button secondary" download href={"/api/v1/review/requests/" + request.requestId + "/documents/"
-          + doc.featureId + "/" + doc.documentId + "/" + doc.versionNo + "/download"}>{labels.download} <span className="sr-only">
+        <button type="button" className="ui-button secondary"
+          onClick={() => setPreview({ title: doc.title, filename: doc.filename, type: doc.contentType, path })}>
+          {locale === "ar" ? "معاينة" : "Preview"} <span className="sr-only">{doc.filename}</span></button>
+        <a className="ui-button secondary" download href={path + "/download"}>{labels.download} <span className="sr-only">
           <OfficeValue value={doc.title} /></span></a>
-      </li>)}</ul>
+        </li>;
+      })}</ul>
     </section>}
     {evidence?.sheetRows.some(row => request.items.some(item => item.sheetLinksChanged && item.proposed.sheetRowIds.includes(row.sheetRowId)))
       && <section className="review-evidence" aria-label={labels.sheets}>
@@ -112,5 +121,8 @@ export default function ReviewComparison({ request, evidence, selected, current,
           </div>)}</dl>
         </details>)}
     </section>}
+    {preview && <FilePreview title={preview.title} name={preview.filename} type={preview.type}
+      source={preview.path + "/preview"} download={preview.path + "/download"}
+      inspectPath={preview.type?.startsWith("image/") ? undefined : preview.path + "/inspect"} onClose={() => setPreview(undefined)} />}
   </section>;
 }

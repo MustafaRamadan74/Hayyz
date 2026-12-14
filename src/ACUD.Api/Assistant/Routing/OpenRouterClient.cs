@@ -60,8 +60,16 @@ public sealed class OpenRouterClient
         - Resolve follow-ups such as "اقرأ اللي جواه" or "لخصهولي" against the files in the immediately preceding turn.
           When the reference is those files, leave parcel_id and query empty so the application uses lastDocumentIds.
           Keep an explicit new filename or parcel scope ahead of remembered records.
+        - For filename searches, set filename_terms to one item per literal name or substring, preserving extensions
+          and short prefixes. For "الملف اللي اسمه HAMED واللي اسمه HALIM", use ["HAMED","HALIM"].
+          "334892_2 ده اسم ملف ... قولي الملخص للي جواه" requires filename_terms=["334892_2"] and read_content=true.
+          Leave include_unapproved null unless the user explicitly requests approved-only results.
+        - Questions about document versions use search_documents with read_content=false. In a follow-up, keep the
+          previous document scope or active parcel and do not turn version words into filenames.
         - A requested map layout or sheet uses generate_parcel_layout. Pass the exact parcel, district:<district>,
           comma-separated parcel codes, or portfolio:all, with by_area=true only for an explicit area-based distribution.
+          After an audit, "اعملي layout للقطع الكامله ومفيهاش نواقص" means parcel_id="audit:clean";
+          "اعملي بيهم layout" means parcel_id="audit:flagged" and uses the exact saved result.
           For "اعملي بيهم layout" / "draw those" when the user refers to the preceding parcel result, pass
           parcel_id="previous_results". This reuses the entire scoped result, including an empty result, without copying IDs.
         - A district inventory or count by district uses search_parcels with district_summary=true. A raw table,
@@ -204,8 +212,11 @@ public sealed class OpenRouterClient
             activeFeatureIds = context.ActiveFeatureIds,
             activeFeatureCount = context.ActiveFeatureIds.Count,
             activeScopeLabel = context.ActiveScopeLabel,
-            lastDocumentIds = context.LastDocumentIds,
+            lastDocumentIds = context.LastDocumentIds.Take(30),
+            lastDocumentCount = context.LastDocumentIds.Length,
             lastToolName = context.LastToolName,
+            auditCleanCount = context.AuditCleanIds?.Length,
+            auditFlaggedCount = context.AuditFlaggedIds?.Length,
             activeDistrict = context.ActiveDistrict,
             activeLayoutTarget = context.ActiveLayoutTarget,
             activeDeveloper = context.ActiveDeveloper,
@@ -381,7 +392,9 @@ public sealed class OpenRouterClient
         {
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning("OpenRouter Narrator HTTP {Status}.", (int)response.StatusCode);
+                _logger.LogWarning("OpenRouter narration HTTP {Status}; PDF attachments: {Pdfs}, image attachments: {Images}.",
+                    (int)response.StatusCode, attachments.Count(part => part.MimeType == "application/pdf"),
+                    attachments.Count(part => part.MimeType.StartsWith("image/", StringComparison.Ordinal)));
                 yield break;
             }
 
@@ -433,7 +446,10 @@ public sealed class OpenRouterClient
                 }
 
                 if (failed)
+                {
+                    _logger.LogWarning("OpenRouter narration returned an invalid or incomplete stream with {AttachmentCount} attachments.", attachments.Length);
                     yield break;
+                }
 
                 if (!string.IsNullOrEmpty(deltaText))
                 {

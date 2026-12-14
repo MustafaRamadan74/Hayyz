@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Icon } from "../../icons";
 import { getTextDirection } from "../../lib/bidi";
-import { usePdfPreview } from "../../lib/pdf-preview";
+import PdfCanvasViewer from "../../components/pdf-canvas-viewer";
 import type { AssistantDocumentItem } from "../types";
 import { downloadBlobWithProgress } from "./api";
 
@@ -19,7 +19,6 @@ export default function DocumentPreviewModal({
   const ar = locale === "ar";
   const isPdf = doc?.contentType === "application/pdf" || /\.pdf$/i.test(doc?.originalFilename ?? "");
   const src = doc?.previewUrl || doc?.downloadUrl || "";
-  const pdf = usePdfPreview(doc?.canOpen && isPdf && src ? src : null);
   if (!doc) return null;
   const isImage = doc.contentType.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(doc.originalFilename);
 
@@ -36,6 +35,9 @@ export default function DocumentPreviewModal({
             </p>
           </div>
           <div className="ai-modal-actions">
+            {isPdf && doc.canOpen && doc.previewUrl && <a className="ui-button secondary" href={doc.previewUrl} target="_blank" rel="noopener">
+              <Icon name="external" size={15} />{ar ? "فتح في تبويب جديد" : "Open in new tab"}
+            </a>}
             {doc.downloadUrl && (
               <button
                 type="button"
@@ -75,12 +77,7 @@ export default function DocumentPreviewModal({
           ) : isImage ? (
             <img src={src} alt={doc.title} className="ai-doc-img" />
           ) : isPdf ? (
-            pdf?.url ? <iframe src={pdf.url} title={doc.title} className="ai-doc-frame" />
-              : <p role={pdf?.failed ? "alert" : "status"} className="ai-doc-blocked">
-                {pdf?.failed
-                  ? (ar ? "تعذرت معاينة الملف. جرّب تنزيل النسخة الأصلية." : "Preview unavailable. Try downloading the original file.")
-                  : (ar ? "جارٍ تحميل المعاينة…" : "Loading preview…")}
-              </p>
+            <PdfCanvasViewer source={src} title={doc.originalFilename} locale={locale} />
           ) : (
             <div className="ai-doc-blocked">
               <Icon name="file" size={28} />

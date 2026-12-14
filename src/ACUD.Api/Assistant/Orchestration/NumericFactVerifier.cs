@@ -64,9 +64,20 @@ public sealed partial class NumericFactVerifier
         if (citations.Count == 0 || citations.Any(citation => !sources.ContainsKey(citation.Groups[1].Value))) return false;
 
         var citedNumbers = new HashSet<double>();
-        foreach (Match citation in citations)
-            if (sources[citation.Groups[1].Value].TryGetProperty("Text", out var text)) CollectJsonNumbers(text, citedNumbers);
-        var prose = IgnorableTokens().Replace(CitationTokens().Replace(NormalizeNumerals(answer), " "), " ");
+        var citedSources = citations.Select(citation => citation.Groups[1].Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Select(id => sources[id]).ToArray();
+        var prose = NormalizeNumerals(answer);
+        foreach (var source in citedSources)
+        {
+            if (source.TryGetProperty("Text", out var text)) CollectJsonNumbers(text, citedNumbers);
+            if (source.TryGetProperty("file", out var file) && file.GetString() is { Length: > 0 } name)
+            {
+                var literal = Regex.Escape(NormalizeNumerals(name));
+                prose = Regex.Replace(prose, $@"(?<![\p{{L}}\p{{N}}_.-]){literal}(?![\p{{L}}\p{{N}}_-]|\.[\p{{L}}\p{{N}}])",
+                    " ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            }
+        }
+        prose = IgnorableTokens().Replace(CitationTokens().Replace(prose, " "), " ");
         return NumericTokenPattern().Matches(prose).All(match =>
             double.TryParse(match.Value.Replace(",", "", StringComparison.Ordinal), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
             && citedNumbers.Contains(number));

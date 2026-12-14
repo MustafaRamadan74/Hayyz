@@ -39,7 +39,7 @@ const ar: typeof en = {
   backToInbox: "المحادثات والموظفون",
 };
 
-export default function Inbox({ actor, parcelRole, initialLink, initialUser }: { actor: string; parcelRole: string; initialLink?: FeatureLink; initialUser?: string }) {
+export default function Inbox({ actor, parcelRole, initialLink, initialUser, initialConversation }: { actor: string; parcelRole: string; initialLink?: FeatureLink; initialUser?: string; initialConversation?: string }) {
   const { locale, copy } = usePreferences();
   const labels = locale === "ar" ? ar : en;
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -60,13 +60,27 @@ export default function Inbox({ actor, parcelRole, initialLink, initialUser }: {
   const [refresh, setRefresh] = useState(0);
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [mobileShowThread, setMobileShowThread] = useState(false);
-  const [previewDoc, setPreviewDoc] = useState<{ title: string; source: string; type: string; name: string; parcelHref?: string } | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; source: string; type: string; name: string; openUrl: string; download: string; parcelHref?: string } | null>(null);
   const [openingDoc, setOpeningDoc] = useState(false);
   const key = useRef<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const latest = useRef(0);
   const marked = useRef(0);
-  const initialHandled = useRef(false);
+  const [target, setTarget] = useState<{ userId?: string | null; conversationId?: string | null }>();
+  useEffect(() => {
+    if (initialUser || initialConversation) setTarget({ userId: initialUser, conversationId: initialConversation });
+  }, [initialUser, initialConversation]);
+  useEffect(() => {
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<{ userId?: string; conversationId?: string }>).detail;
+      if (detail?.userId || detail?.conversationId) {
+        setTarget(detail);
+        setRefresh(value => value + 1);
+      }
+    };
+    window.addEventListener("acud:open-chat-thread", open);
+    return () => window.removeEventListener("acud:open-chat-thread", open);
+  }, []);
   const selectedId = recipient?.userId;
   const current = threads.find(item => item.userId === selectedId);
   const conversationId = current?.conversationId;
@@ -142,15 +156,6 @@ export default function Inbox({ actor, parcelRole, initialLink, initialUser }: {
     return () => abort.abort();
   }, [refresh, labels.error]);
 
-  useEffect(() => {
-    if (!initialUser || initialHandled.current || selectedId) return;
-    const match = threads.find(t => t.userId === initialUser) ?? people.find(p => p.userId === initialUser);
-    if (match) {
-      initialHandled.current = true;
-      setRecipient(match);
-      setMobileShowThread(true);
-    }
-  }, [initialUser, threads, people, selectedId]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -203,11 +208,23 @@ export default function Inbox({ actor, parcelRole, initialLink, initialUser }: {
     key.current = null;
   }
 
+  useEffect(() => {
+    if (!target || busy) return;
+    const match = threads.find(thread => thread.userId === target.userId || thread.conversationId === target.conversationId)
+      ?? people.find(person => person.userId === target.userId);
+    if (match) {
+      choose(match);
+      setTarget(undefined);
+    }
+  }, [target, threads, people, busy]);
+
+
   async function openDocument(url: string, fallbackTitle: string, featureId?: string | null) {
     if (openingDoc) return;
     setOpeningDoc(true);
     try {
-      const response = await fetch(url + (url.includes("?") ? "&" : "?") + "inline=1", {
+      const openUrl = url + (url.includes("?") ? "&" : "?") + "inline=1";
+      const response = await fetch(openUrl, {
         cache: "no-store",
         credentials: "include",
       });
@@ -235,7 +252,7 @@ export default function Inbox({ actor, parcelRole, initialLink, initialUser }: {
         }
       }
       const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
-      setPreviewDoc({ title: filename, source: blobUrl, type: mime, name: filename,
+      setPreviewDoc({ title: filename, source: blobUrl, type: mime, name: filename, openUrl, download: url,
         parcelHref: featureId ? "/workspace/" + parcelRole + "?feature=" + encodeURIComponent(featureId) : undefined });
     } catch {
       toast.error(locale === "ar" ? "تعذّر فتح المستند المرفق." : "Could not open attached document.");
@@ -380,7 +397,8 @@ export default function Inbox({ actor, parcelRole, initialLink, initialUser }: {
         title={previewDoc.title}
         source={previewDoc.source}
         type={previewDoc.type}
-        download={previewDoc.source}
+        download={previewDoc.download}
+        openUrl={previewDoc.openUrl}
         name={previewDoc.name}
         parcelHref={previewDoc.parcelHref}
         onClose={() => setPreviewDoc(null)}

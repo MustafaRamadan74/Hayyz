@@ -786,7 +786,6 @@
 .ai-modal-body { padding: 14px 16px; overflow: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
 
 .ai-doc-viewer { min-height: 460px; align-items: center; justify-content: center; }
-.ai-doc-frame { width: 100%; height: 65vh; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .ai-doc-img { max-width: 100%; max-height: 68vh; border-radius: 8px; border: 1px solid var(--border); }
 .ai-doc-blocked { text-align: center; color: var(--muted); padding: 40px 20px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 

@@ -79,6 +79,31 @@ public sealed class TicketsController(TicketWork work, WorkSignals signals) : Co
         return File(source.Content, source.ContentType, FeatureDocumentsController.SafeFilename(source.OriginalFilename) ?? "document");
     }
 
+    [HttpGet("{ticketId:guid}/sources/{documentId:guid}/versions/{version:int:min(1)}/preview")]
+    public async Task<IActionResult> Preview(Guid ticketId, Guid documentId, int version, CancellationToken token)
+    {
+        var source = await work.DownloadAsync(ticketId, documentId, version, Actor, token);
+        if (source is null) return NotFound();
+        var filename = FeatureDocumentsController.SafeFilename(source.OriginalFilename) ?? "document";
+        var mediaType = FeatureDocumentsController.ValidatedMediaType(filename, source.Content);
+        if (mediaType is null || (mediaType != "application/pdf" && !mediaType.StartsWith("image/", StringComparison.Ordinal)))
+            return StatusCode(415);
+        var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+        disposition.SetHttpFileName(filename);
+        Response.Headers.ContentDisposition = disposition.ToString();
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return File(source.Content, mediaType);
+    }
+
+    [HttpGet("{ticketId:guid}/sources/{documentId:guid}/versions/{version:int:min(1)}/inspect")]
+    public async Task<IActionResult> Inspect(Guid ticketId, Guid documentId, int version, CancellationToken token)
+    {
+        var source = await work.DownloadAsync(ticketId, documentId, version, Actor, token);
+        if (source is null) return NotFound();
+        var filename = FeatureDocumentsController.SafeFilename(source.OriginalFilename) ?? "document";
+        return Ok(await FeatureDocumentsController.InspectContentAsync(filename, source.ContentType, source.Content, token));
+    }
+
     [HttpPost("{ticketId:guid}/submit-document")]
     public async Task<IActionResult> SubmitDocument(Guid ticketId, SubmitDocumentOnly input, CancellationToken token)
     {

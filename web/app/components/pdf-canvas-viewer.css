@@ -1,0 +1,10 @@
+.pdf-canvas-viewer { inline-size: 100%; min-inline-size: 0; }
+.pdf-canvas-toolbar { display: flex; justify-content: center; align-items: center; gap: .65rem; padding: .45rem; }
+.pdf-canvas-toolbar button, .pdf-canvas-status button { min-block-size: 2.25rem; padding: .25rem .65rem; }
+.pdf-canvas-scroll { max-block-size: min(65dvh, 720px); overflow: auto; overflow-anchor: none; background: #e2e8f0; }
+.pdf-canvas-page { box-sizing: content-box; inline-size: max-content; min-inline-size: 100%; padding-block: .4rem; text-align: center; }
+.pdf-canvas-page canvas { display: block; max-inline-size: none; margin-inline: auto; background: white; }
+.pdf-canvas-status { display: flex; justify-content: center; align-items: center; gap: .65rem; padding: 1rem; color: #1e293b; }
+.pdf-canvas-spinner { inline-size: 1em; block-size: 1em; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; animation: pdf-canvas-spin .9s linear infinite; }
+@keyframes pdf-canvas-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pdf-canvas-spinner { animation: none; } }

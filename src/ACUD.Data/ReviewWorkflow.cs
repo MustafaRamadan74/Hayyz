@@ -11,7 +11,9 @@ public sealed record ReviewDraftItem(
 
 public sealed record ReviewRequestSummary(
     Guid RequestId, Guid ProposerId, Guid ScopeId, string Status, int Revision,
-    DateTimeOffset CreatedAt, DateTimeOffset? SubmittedAt, Guid? SupersedesRequestId);
+    DateTimeOffset CreatedAt, DateTimeOffset? SubmittedAt, Guid? SupersedesRequestId,
+    string SubmittedBy, string[] ParcelLabels, string[] Districts, string RequestType,
+    string[] ChangedFields, double? AreaDeltaSqM, string? SourceFilename, int? SourceVersion);
 
 public sealed record ReviewRequestDetail(
     Guid RequestId, Guid ProposerId, Guid ScopeId, string Status, int Revision, DateTimeOffset CreatedAt,
@@ -33,13 +35,59 @@ public sealed class ReviewWorkflow(ACUDDbContext db, ReviewPublication publicati
     public Task<List<ReviewRequestSummary>> ListAsync(Guid actor, int page, int pageSize, CancellationToken token,
         string? status = null, bool own = false) =>
         db.Database.SqlQuery<ReviewRequestSummary>($"""
-            SELECT request_id AS "RequestId", proposer_id AS "ProposerId", scope_id AS "ScopeId",
-                   status AS "Status", revision AS "Revision", created_at AS "CreatedAt",
-                   submitted_at AS "SubmittedAt", supersedes_request_id AS "SupersedesRequestId"
-            FROM review.change_requests r WHERE review.request_access(r.request_id,{actor})
+            WITH page AS (
+                SELECT r.* FROM review.change_requests r WHERE review.request_access(r.request_id,{actor})
                 AND ({status}::text IS NULL OR r.status={status})
                 AND (NOT {own} OR r.proposer_id={actor})
-            ORDER BY created_at DESC, request_id DESC LIMIT {pageSize} OFFSET {(page - 1) * pageSize}
+                ORDER BY created_at DESC, request_id DESC LIMIT {pageSize} OFFSET {(page - 1) * pageSize}
+            )
+            SELECT r.request_id AS "RequestId", r.proposer_id AS "ProposerId", r.scope_id AS "ScopeId",
+                   r.status AS "Status", r.revision AS "Revision", r.created_at AS "CreatedAt",
+                   r.submitted_at AS "SubmittedAt", r.supersedes_request_id AS "SupersedesRequestId",
+                   coalesce(u."UserName", r.proposer_id::text) AS "SubmittedBy",
+                   coalesce(items.parcel_labels, ARRAY[]::text[]) AS "ParcelLabels",
+                   coalesce(items.districts, ARRAY[]::text[]) AS "Districts",
+                   coalesce(review.spatial_decision(r.request_id)->>'operation',
+                     CASE WHEN imports.comparison(r.request_id) IS NOT NULL THEN 'import'
+                          WHEN source.source_type='planning' THEN 'planning'
+                          WHEN source.source_type='feature_document' THEN 'document'
+                          WHEN items.archives THEN 'archive'
+                          WHEN items.creates THEN 'create'
+                          WHEN items.has_geometry THEN 'geometry' ELSE 'attributes' END) AS "RequestType",
+                   ARRAY(SELECT DISTINCT fields.key FROM review.change_items i
+                     JOIN review.base_versions b USING (item_id)
+                     CROSS JOIN LATERAL jsonb_object_keys(i.proposed_values) AS fields(key)
+                     WHERE i.request_id=r.request_id AND i.operation='update'
+                       AND i.proposed_values->fields.key IS DISTINCT FROM b.values_snapshot->fields.key
+                     ORDER BY fields.key) AS "ChangedFields",
+                   items.area_delta AS "AreaDeltaSqM",
+                   source.original_filename AS "SourceFilename", source.version_no AS "SourceVersion"
+            FROM page r LEFT JOIN auth.users u ON u."Id"=r.proposer_id
+            LEFT JOIN LATERAL (
+                SELECT array_agg(DISTINCT info.label) FILTER (WHERE info.label IS NOT NULL) AS parcel_labels,
+                       array_agg(DISTINCT info.district) FILTER (WHERE info.district IS NOT NULL) AS districts,
+                       bool_or(i.operation='archive') AS archives, bool_or(i.operation='create') AS creates,
+                       bool_or(i.proposed_shape IS NOT NULL AND (b.shape_snapshot IS NULL OR NOT ST_Equals(i.proposed_shape,b.shape_snapshot))) AS has_geometry,
+                       sum(CASE WHEN i.operation='archive' THEN -ST_Area(b.shape_snapshot)
+                                WHEN i.proposed_shape IS NOT NULL
+                                THEN ST_Area(i.proposed_shape)-coalesce(ST_Area(b.shape_snapshot),0) END) AS area_delta
+                FROM review.change_items i
+                LEFT JOIN review.base_versions b USING (item_id)
+                LEFT JOIN catalog.feature_read p ON p.feature_id=i.feature_id
+                CROSS JOIN LATERAL (SELECT coalesce(nullif(i.proposed_values->>'parcel_number',''),
+                    nullif(b.values_snapshot->>'parcel_number',''),p.label,i.proposed_values->>'name') AS label,
+                    coalesce(nullif(i.proposed_values->>'district_name',''),nullif(b.values_snapshot->>'district_name',''),p.district) AS district) info
+                WHERE i.request_id=r.request_id
+            ) items ON true
+            LEFT JOIN LATERAL (
+                SELECT t.source_type, v.original_filename, v.version_no
+                FROM operations.ticket_proposals p JOIN operations.tickets t USING (ticket_id)
+                LEFT JOIN operations.proposal_sources s ON s.request_id=p.request_id AND s.ticket_id=p.ticket_id
+                LEFT JOIN docs.document_versions v ON v.document_id=s.document_id AND v.version_no=s.version_no
+                WHERE p.request_id=r.request_id AND operations.can_open(t.ticket_id,{actor})
+                ORDER BY v.version_no DESC NULLS LAST, s.document_id LIMIT 1
+            ) source ON true
+            ORDER BY r.created_at DESC, r.request_id DESC
             """).ToListAsync(token);
 
     public Task<int> PendingCountAsync(Guid actor, CancellationToken token) =>
@@ -101,7 +149,7 @@ public sealed class ReviewWorkflow(ACUDDbContext db, ReviewPublication publicati
         db.Database.SqlQuery<ReviewEvidence>($"""
             SELECT coalesce((
                 SELECT jsonb_agg(jsonb_build_object('featureId',v.feature_id,'documentId',v.document_id,
-                    'title',v.title,'versionNo',v.version_no,'filename',v.original_filename)
+                    'title',v.title,'versionNo',v.version_no,'filename',v.original_filename,'contentType',v.content_type)
                     ORDER BY v.feature_id,v.title,v.document_id)
                 FROM review.change_items i JOIN docs.feature_document_versions v USING (feature_id)
                 JOIN docs.documents d ON d.document_id=v.document_id
@@ -121,7 +169,7 @@ public sealed class ReviewWorkflow(ACUDDbContext db, ReviewPublication publicati
             ),'[]'::jsonb) AS "SheetRows",
             coalesce((
                 SELECT jsonb_agg(jsonb_build_object('ticketId',s.ticket_id,'documentId',s.document_id,
-                    'versionNo',s.version_no,'filename',v.original_filename,'sourceIsCurrent',s.version_no=d.last_version)
+                    'versionNo',s.version_no,'filename',v.original_filename,'contentType',v.content_type,'sourceIsCurrent',s.version_no=d.last_version)
                     ORDER BY s.document_id,s.version_no)
                 FROM operations.proposal_sources s JOIN docs.documents d USING (document_id)
                 JOIN docs.document_versions v USING (document_id,version_no)

@@ -22,6 +22,14 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
         var parcelId = (GetString(args, "parcel_id") ?? string.Empty).Trim();
         var requestedIds = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("feature_ids", out var ids)
             && ids.ValueKind == JsonValueKind.Array ? ids.Deserialize<Guid[]>() : null;
+        var cleanAudit = parcelId.Equals("audit:clean", StringComparison.OrdinalIgnoreCase);
+        var flaggedAudit = parcelId.Equals("audit:flagged", StringComparison.OrdinalIgnoreCase);
+        if (cleanAudit || flaggedAudit)
+        {
+            requestedIds = (cleanAudit ? context.AuditCleanIds : context.AuditFlaggedIds
+                ?? (context.LastToolName == "run_data_quality_audit" ? context.ActiveFeatureIds.ToArray() : null)) ?? [];
+            parcelId = "";
+        }
         if (parcelId.Equals("previous_results", StringComparison.OrdinalIgnoreCase))
         {
             requestedIds = context.ActiveFeatureIds.ToArray();
@@ -31,7 +39,10 @@ public sealed class GenerateParcelLayoutTool(ACUDDbContext db, SvgMapBuilder map
             requestedIds = context.ActiveFeatureIds.ToArray();
         if (requestedIds is null && parcelId.Length == 0)
             parcelId = context.ActiveLayoutTarget ?? context.ActiveParcelLabel ?? string.Empty;
-        var scopeLabel = requestedIds is not null && context.LastToolName == "run_data_quality_audit"
+        var scopeLabel = cleanAudit
+            ? (context.Language == "ar" ? $"تدقيق الجودة — {requestedIds!.Length} قطعة سليمة"
+                : $"Data Quality Audit — {requestedIds!.Length} clean parcels")
+            : requestedIds is not null && (flaggedAudit || context.LastToolName == "run_data_quality_audit")
             ? (context.Language == "ar" ? $"تدقيق الجودة — {requestedIds.Length} قطعة بها نواقص"
                 : $"Data Quality Audit — {requestedIds.Length} flagged parcels")
             : GetString(args, "scope_label") ?? context.ActiveScopeLabel

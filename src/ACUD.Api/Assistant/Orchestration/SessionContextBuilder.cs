@@ -8,6 +8,8 @@ namespace ACUD.Api.Assistant.Orchestration;
 public sealed class ActiveSessionContextState
 {
     public List<Guid> ActiveFeatureIds { get; set; } = [];
+    public Guid[]? AuditCleanIds { get; set; }
+    public Guid[]? AuditFlaggedIds { get; set; }
     public string? ActiveScopeLabel { get; set; }
     public string? ActiveParcelLabel { get; set; }
     public string? ActiveDistrict { get; set; }
@@ -193,6 +195,8 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
             Language = state.PreferredLang,
             RawQuestion = question,
             ActiveFeatureIds = state.ActiveFeatureIds,
+            AuditCleanIds = state.AuditCleanIds,
+            AuditFlaggedIds = state.AuditFlaggedIds,
             ActiveScopeLabel = state.ActiveScopeLabel,
             ActiveParcelLabel = state.ActiveParcelLabel,
             LastDocumentIds = state.LastDocumentIds,
@@ -251,9 +255,11 @@ public sealed class SessionContextBuilder(ACUDDbContext db)
         // Tier 1: Persist entity IDs & active pointers into active_context_json
         var state = DeserializeContext(session.ActiveContextJson);
         state.LastToolName = result.ToolName;
+        if (result.ContextAuditCleanIds is { } clean) state.AuditCleanIds = clean;
+        if (result.ContextAuditFlaggedIds is { } flagged) state.AuditFlaggedIds = flagged;
         if (result.ContextLayoutTarget is { } layoutTarget) state.ActiveLayoutTarget = layoutTarget;
         if (result.ToolName == "search_documents")
-            state.LastDocumentIds = (result.Documents ?? []).Where(file => file.CanOpen).Select(file => file.DocumentId).Distinct().Take(12).ToArray();
+            state.LastDocumentIds = (result.Documents ?? []).Where(file => file.CanOpen).Select(file => file.DocumentId).Distinct().ToArray();
         if (result.ContextFeatureIds is { } ids)
         {
             state.ActiveFeatureIds = ids.Distinct().ToList();

@@ -3,7 +3,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { WorkspaceLayout } from "../workspace-view";
 import { ApiProblem, sessionWrite } from "../lib/session-client";
@@ -17,8 +17,9 @@ import { reviewCopy } from "./copy";
 import ReviewComparison from "./comparison";
 import PlanningReview from "./planning-review";
 import { RequestHistory } from "./history";
-import { idLabel, requestPath, type ReviewEvidence, type ReviewItem, type ReviewRecord, type ReviewSummary, type Status } from "./model";
+import { idLabel, requestPath, UUID, type ReviewEvidence, type ReviewItem, type ReviewRecord, type ReviewSummary, type Status } from "./model";
 import ParcelFile, { type FileTab } from "../office/parcel-file";
+import { FilePreview } from "../office/dialog";
 import type { FeatureDetails } from "../office/types";
 import "./review.css";
 
@@ -27,8 +28,20 @@ const empty: ReviewItem[] = [];
 const pageSize = 10;
 type Decision = "approve" | "reject";
 
-export default function ReviewWorkbench({ initialShare, initialRequest, initialFeature, initialTicket, profile }: {
-  initialShare: number; initialRequest?: string; initialFeature?: string; initialTicket?: string; profile: Profile;
+const requestTypes: Record<string, [string, string]> = {
+  geometry: ["Geometry edit", "تعديل هندسي"], reshape: ["Reshape", "إعادة تشكيل"],
+  split: ["Split", "تقسيم"], merge: ["Merge", "دمج"], attributes: ["Attribute update", "تعديل بيانات"],
+  document: ["Document upload", "رفع مستند"], planning: ["Planning source", "مصدر تخطيطي"],
+  archive: ["Archive", "أرشفة"], create: ["New feature", "إضافة معلم"], import: ["Import", "استيراد"],
+  vertex: ["Vertex edit", "تعديل الرؤوس"],
+};
+
+function requestType(code: string, locale: "ar" | "en") {
+  return requestTypes[code]?.[locale === "ar" ? 1 : 0] ?? code;
+}
+
+export default function ReviewWorkbench({ initialShare, initialRequest, initialFeature, initialTicket, initialQueue, profile }: {
+  initialShare: number; initialRequest?: string; initialFeature?: string; initialTicket?: string; initialQueue?: boolean; profile: Profile;
 }) {
   const { locale, copy } = usePreferences();
   const labels = reviewCopy(locale);
@@ -36,6 +49,8 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
   const [filter, setFilter] = useState<Status | "">("submitted");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(initialRequest);
+  const [sourcePreview, setSourcePreview] = useState<{ filename: string; type: string; path: string }>();
+  const [panelFocus, setPanelFocus] = useState<{ target: "queue" | "request" }>();
   const [inspectedFeatureId, setInspectedFeatureId] = useState<string | undefined>(initialFeature);
   const [inspectTab, setInspectTab] = useState<FileTab>("attributes");
   const [updated, setUpdated] = useState<ReviewRecord>();
@@ -71,19 +86,41 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
     && grant.layerId === batch.authorityLayerId && grant.scopeId === request?.scopeId);
   const scopeLabel = (scopeId: string) => profile.grants.find(grant => grant.scopeId === scopeId)?.scopeCode ?? idLabel(scopeId);
 
-  function open(id: string) {
+  function open(id: string, updateUrl = true) {
     setSelected(id);
+    setPanelFocus({ target: "request" });
     setInspectedFeatureId(undefined);
     setUpdated(undefined);
+    setSourcePreview(undefined);
     setCurrent(false);
     setFocused(null);
     setError("");
     setNotice("");
+    if (!updateUrl) return;
     const url = new URL(location.href);
     url.searchParams.set("request", id);
     url.searchParams.delete("feature");
     history.replaceState(null, "", url);
   }
+
+  useEffect(() => {
+    if (initialRequest) open(initialRequest, false);
+    else if (initialQueue) setPanelFocus({ target: "queue" });
+  }, [initialRequest, initialQueue]);
+
+  useEffect(() => {
+    const showQueue = () => { setFilter("submitted"); setPage(1); setPanelFocus({ target: "queue" }); };
+    const showRequest = (event: Event) => {
+      const id = (event as CustomEvent<{ requestId: string }>).detail?.requestId;
+      if (id && UUID.test(id)) open(id, false);
+    };
+    window.addEventListener("acud:open-review-queue", showQueue);
+    window.addEventListener("acud:open-review-request", showRequest);
+    return () => {
+      window.removeEventListener("acud:open-review-queue", showQueue);
+      window.removeEventListener("acud:open-review-request", showRequest);
+    };
+  }, []);
 
   function confirm(action: Decision) {
     setDecision(action);
@@ -151,7 +188,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
 
   const panel = <div className="pane-inner review-panel">
     <PlanningReview initialTicket={initialTicket} />
-    <section aria-labelledby={uid + "-queue"} className="review-queue-panel">
+    <section aria-labelledby={uid + "-queue"} className="review-queue-panel" data-workspace-focus="queue">
       <div className="review-row"><h2 id={uid + "-queue"}>{copy.reviewQueue}</h2>
         <label>{labels.statusFilter}<select value={filter} disabled={busy} onChange={event => {
           setFilter(event.target.value as Status | ""); setPage(1);
@@ -170,8 +207,17 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
         {queue.data?.map(item => <li key={item.requestId}>
           <button type="button" aria-pressed={selected === item.requestId} disabled={busy}
             onClick={() => open(item.requestId)}>
-            <strong><bdi dir="ltr" className="technical">{idLabel(item.requestId)}</bdi></strong>
+            <strong><bdi dir="auto">{item.parcelLabels.join(" · ") || idLabel(item.requestId)}</bdi>
+              {item.districts.length > 0 && <> · <bdi dir="auto">{item.districts.join(" · ")}</bdi></>}</strong>
+            {item.parcelLabels.length > 0 && <span className="sr-only">{idLabel(item.requestId)}</span>}
+            <span>{requestType(item.requestType, locale)} · <bdi dir="auto">{item.submittedBy}</bdi></span>
             <time dateTime={item.submittedAt ?? item.createdAt}>{dateLabel(item.submittedAt ?? item.createdAt, locale, true)}</time>
+            <span className="review-subtle">
+              {item.sourceFilename && <bdi>{item.sourceFilename} · v{item.sourceVersion}</bdi>}
+              {item.changedFields.length > 0 && <bdi>{item.changedFields.join(", ")}</bdi>}
+              {item.areaDeltaSqM !== null && <> · <bdi>{new Intl.NumberFormat(locale, { maximumFractionDigits: 2, signDisplay: "exceptZero" }).format(item.areaDeltaSqM)} m²</bdi></>}
+              {!item.sourceFilename && !item.changedFields.length && item.areaDeltaSqM === null && scopeLabel(item.scopeId)}
+            </span>
             <span className="review-badge">{labels[item.status]}</span>
           </button>
         </li>)}
@@ -183,7 +229,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
           {labels.next}</button>
       </div>}
     </section>
-    <section ref={detailTopRef} className="review-detail">
+    <section ref={detailTopRef} className="review-detail" data-workspace-focus="request">
       {!selected && !inspectedFeatureId && <p className="review-subtle">{labels.none}</p>}
       {!selected && inspectedFeatureId && (
         <div className="review-inspected-parcel" style={{ display: "grid", gap: "10px" }}>
@@ -259,12 +305,21 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
             onClick={() => current ? setCurrent(false) : void refreshComparison()}>{current ? labels.showBefore : labels.showCurrent}</button>}
           {focused && <button type="button" className="ui-button secondary" onClick={() => setFocused(null)}>{labels.viewAll}</button>}
         </div>
-        {evidence.data?.officialSources?.map(source => <p key={source.documentId + source.versionNo}>
-          <a href={`/api/v1/tickets/${source.ticketId}/sources/${source.documentId}/versions/${source.versionNo}/download`} download>
+        {evidence.data?.officialSources?.map(source => {
+          const path = `/api/v1/tickets/${source.ticketId}/sources/${source.documentId}/versions/${source.versionNo}`;
+          return <p key={source.documentId + source.versionNo}>
+          <a href={path + "/download"} download>
             <bdi>{source.filename} · v{source.versionNo}</bdi>
           </a>
+          {" "}<button type="button" className="ui-button secondary"
+            onClick={() => setSourcePreview({ filename: source.filename, type: source.contentType, path })}>
+            {locale === "ar" ? "معاينة" : "Preview"}</button>
           {!source.sourceIsCurrent && <span role="status">{locale === "ar" ? " · يوجد إصدار أحدث" : " · Newer source available"}</span>}
-        </p>)}
+        </p>; })}
+        {sourcePreview && <FilePreview title={sourcePreview.filename} name={sourcePreview.filename} type={sourcePreview.type}
+          source={sourcePreview.path + "/preview"} download={sourcePreview.path + "/download"}
+          inspectPath={sourcePreview.type?.startsWith("image/") ? undefined : sourcePreview.path + "/inspect"}
+          onClose={() => setSourcePreview(undefined)} />}
         <ReviewComparison
           request={request}
           evidence={batch ? undefined : evidence.data}
@@ -275,7 +330,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
         />
         {evidence.error && <p role="alert">{copy.unavailable} <button type="button" className="ui-button secondary"
           onClick={evidence.retry}>{copy.refresh}</button></p>}
-        <RequestHistory request={request} openPrevious={open} />
+        <RequestHistory request={request} openPrevious={id => open(id)} />
         {canDecide && <div className="review-actions">
           <button type="button" className="ui-button primary" disabled={busy || stale || !canPublish}
             onClick={() => confirm("approve")}>{labels.approve}</button>
@@ -311,6 +366,7 @@ export default function ReviewWorkbench({ initialShare, initialRequest, initialF
     <WorkspaceLayout
       role="review"
       initialShare={initialShare}
+      panelFocus={panelFocus}
       panel={panel}
       map={
         <ReviewMap

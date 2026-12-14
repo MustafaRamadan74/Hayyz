@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { usePreferences, savePreference } from "./preferences";
 import { Icon } from "./icons";
 import {
@@ -12,8 +12,9 @@ const titleKeys = {
   planning: "planning", board: "board",
 } as const;
 
-export function WorkspaceLayout({ role, initialShare, map, panel }: {
+export function WorkspaceLayout({ role, initialShare, map, panel, panelFocus }: {
   role: WorkspaceRole; initialShare: number; map: ReactNode; panel: ReactNode;
+  panelFocus?: { target: "queue" | "request" | "parcel" | "ticket" };
 }) {
   const { copy, locale } = usePreferences();
   const [share, setShare] = useState(initialShare);
@@ -24,7 +25,24 @@ export function WorkspaceLayout({ role, initialShare, map, panel }: {
   const previous = useRef<number | null>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  const view = useRef<HTMLDivElement>(null);
   const direction = (role === "editor" ? 1 : -1) * (locale === "ar" ? -1 : 1);
+
+  useEffect(() => {
+    if (!panelFocus) return;
+    if (toggle.current?.offsetWidth && drawer.current && !drawer.current.open) {
+      drawer.current.showModal();
+      setDrawerOpen(true);
+    }
+  }, [panelFocus]);
+
+  useEffect(() => {
+    if (!panelFocus) return;
+    const frame = requestAnimationFrame(() => {
+      view.current?.querySelector(`[data-workspace-focus="${panelFocus.target}"]`)?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [panelFocus, drawerOpen]);
 
   function setWidth(value: number, persist: boolean) {
     const next = clampShare(value);
@@ -72,7 +90,7 @@ export function WorkspaceLayout({ role, initialShare, map, panel }: {
     }
   }
 
-  return <div className="role-view">
+  return <div className="role-view" ref={view}>
     <header className="role-heading">
       <h1>{copy[titleKeys[role]]}</h1>
       <div className="ui-actions">

@@ -8,7 +8,6 @@ import { PreferenceControls, usePreferences } from "./preferences";
 import {
   canOpenDashboard,
   canUseAssistant,
-  primaryParcelRole,
   rolePath,
   workspaceRoles,
   type Profile,
@@ -36,7 +35,7 @@ export function Brand({ href = "/" }: { href?: string }) {
   );
 }
 
-function NotificationBell({ roles }: { roles: WorkspaceRole[] }) {
+function NotificationBell() {
   const { copy, locale } = usePreferences();
   const router = useRouter();
   const pathname = usePathname();
@@ -52,30 +51,30 @@ function NotificationBell({ roles }: { roles: WorkspaceRole[] }) {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, []);
 
-  async function openEntry(entry: NotificationEntry) {
+  function openEntry(entry: NotificationEntry) {
     setOpen(false);
-    await markRead(entry);
-    const path = entry.targetPath && !entry.targetPath.startsWith("/workspace/work") ? entry.targetPath : null;
-    if (path && /^\/workspace\/(review|editor|imports|removals|messages|dashboard|assistant)/.test(path)) {
-      router.push(path);
-      return;
+    void markRead(entry).catch(() => {});
+    const path = entry.targetPath ?? (entry.ticketId ? `/workspace/planning?ticket=${entry.ticketId}`
+      : entry.featureId ? `/workspace/office?feature=${entry.featureId}&tab=documents` : null);
+    if (!path || !/^\/workspace(?:\/|\?|$)/.test(path)) return;
+    const target = new URL(path, location.origin);
+    if (target.origin !== location.origin) return;
+    if (target.pathname === pathname) {
+      const requestId = target.searchParams.get("request");
+      const featureId = target.searchParams.get("feature");
+      const ticketId = target.searchParams.get("ticket");
+      const userId = target.searchParams.get("user");
+      const conversationId = target.searchParams.get("conversation");
+      if (pathname === "/workspace/review" && requestId)
+        window.dispatchEvent(new CustomEvent("acud:open-review-request", { detail: { requestId } }));
+      if (pathname === "/workspace/office" && featureId)
+        window.dispatchEvent(new CustomEvent("acud:select-parcel", { detail: { featureId, tab: target.searchParams.get("tab") } }));
+      if (pathname === "/workspace/planning" && ticketId)
+        window.dispatchEvent(new CustomEvent("acud:open-planning-ticket", { detail: { ticketId } }));
+      if (pathname === "/workspace/messages" && (userId || conversationId))
+        window.dispatchEvent(new CustomEvent("acud:open-chat-thread", { detail: { userId, conversationId } }));
     }
-    if (entry.featureId) {
-      const targetRole = primaryParcelRole(roles);
-      const tabMatch = path?.match(/[?&]tab=([^&]+)/);
-      const tab = tabMatch ? decodeURIComponent(tabMatch[1]) : undefined;
-      const targetUrl = rolePath(targetRole) + "?feature=" + encodeURIComponent(entry.featureId)
-        + (tab ? "&tab=" + encodeURIComponent(tab) : "");
-      if (pathname.startsWith(rolePath(targetRole))) {
-        window.dispatchEvent(new CustomEvent("acud:select-parcel", { detail: { featureId: entry.featureId, tab } }));
-      } else {
-        router.push(targetUrl);
-      }
-      return;
-    }
-    if (path) {
-      router.push(path);
-    }
+    router.push(target.pathname + target.search);
   }
 
   return (
@@ -155,14 +154,19 @@ function MessagesQuickButton() {
 }
 
 function PendingReviewsQuickButton() {
-  const { locale, copy } = usePreferences();
+  const { copy } = usePreferences();
+  const pathname = usePathname();
   const { pendingReviewCount } = useLiveNotifications();
-  const label = locale === "ar"
-    ? `${copy.reviewQueue} (${pendingReviewCount})`
-    : `${copy.reviewQueue} (${pendingReviewCount})`;
+  const label = `${copy.reviewQueue} (${pendingReviewCount})`;
   return (
     <Link
-      href="/workspace/review"
+      href="/workspace/review?panel=queue"
+      onClick={event => {
+        if (pathname === "/workspace/review" && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          window.dispatchEvent(new Event("acud:open-review-queue"));
+        }
+      }}
       className="icon-button review-pending-badge"
       aria-label={label}
       title={label}
@@ -373,7 +377,7 @@ function ShellInner({ profile, roles, children }: {
         {roles.some(r => r !== "admin") && pathname !== "/workspace/assistant" ? <GlobalSearch roles={roles} /> : <div aria-hidden="true" />}
 
         <div className="workbar-end">
-          <NotificationBell roles={roles} />
+          <NotificationBell />
           {roles.includes("review") && <PendingReviewsQuickButton />}
           <MessagesQuickButton />
           <PreferenceControls />

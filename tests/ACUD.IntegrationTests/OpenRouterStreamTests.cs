@@ -80,7 +80,7 @@ public sealed class OpenRouterStreamTests
     }
 
     [Theory]
-    [InlineData("search_documents", "{\"query\":\"allocation.pdf\",\"parcel_id\":\"NAC-A-01\",\"file_type\":\"pdf\",\"include_unapproved\":false,\"read_content\":true}", true)]
+    [InlineData("search_documents", "{\"query\":\"allocation.pdf\",\"parcel_id\":\"NAC-A-01\",\"file_type\":\"pdf\",\"include_unapproved\":false,\"read_content\":true,\"filename_terms\":[\"allocation.pdf\"]}", true)]
     [InlineData("generate_parcel_layout", "{\"parcel_id\":\"district:CBD\",\"format\":\"pdf\",\"template_name\":null,\"by_area\":true}", true)]
     [InlineData("clarify_request", "{\"reason\":\"unsupported_scope\"}", true)]
     [InlineData("clarify_request", "{\"reason\":\"execute_sql\"}", false)]

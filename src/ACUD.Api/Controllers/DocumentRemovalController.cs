@@ -35,7 +35,7 @@ public sealed class DocumentRemovalController(ACUDDbContext database, WorkSignal
             await signals.NotifyActivityAsync(new(Actor, "document_removal_requested",
                 "Document removal request submitted for approval",
                 "تم تقديم طلب إزالة مستند للمراجعة والاعتماد",
-                "/workspace/removals", "cp_parcel", null, null, null, nameof(AccessAction.DecideRemoval)));
+                "/workspace/admin?tab=removals", "cp_parcel", null, null, null, nameof(AccessAction.DecideRemoval)));
             return StatusCode(201, new { removalId = requestId });
         }
         catch (PostgresException error) when (error.SqlState==PostgresErrorCodes.SerializationFailure)

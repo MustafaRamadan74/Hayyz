@@ -10,6 +10,7 @@ import type { WorkspaceMapCatalog } from "./office/types";
 import { sessionPost, sessionUpload } from "./lib/session-client";
 import type { Profile } from "./lib/workspace";
 import { chooseDirectory, saveLocalCopy, useDirectoryPickerSupport } from "./lib/local-copy";
+import { FilePreview } from "./office/dialog";
 
 type Ticket = {
   ticketId: string; ticketNumber: number; title: string; status: string; createdBy: string;
@@ -18,6 +19,7 @@ type Ticket = {
 };
 type Source = {
   documentId: string; versionNo: number; originalFilename: string; uploadedBy: string; uploadedAt: string;
+  contentType: string;
   relativePath: string | null; mirrorStatus: string; sha256Hex: string; lastCheckedAt: string | null;
 };
 type TicketDetail = {
@@ -39,6 +41,7 @@ export default function WorkTickets({ profile, selected, catalog }: {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [previous, setPrevious] = useState<Source | null>(null);
+  const [preview, setPreview] = useState<{ source: Source; path: string }>();
   const [decisionReason, setDecisionReason] = useState("");
   const [discussion, setDiscussion] = useState("");
   const [intakeGrant, setIntakeGrant] = useState(0);
@@ -49,6 +52,14 @@ export default function WorkTickets({ profile, selected, catalog }: {
   const key = useRef<string | null>(null);
   const tickets = useOfficeRead<Ticket[]>("tickets?page=" + page, String(refresh));
   const detail = useOfficeRead<TicketDetail>(selected ? "tickets/" + selected : null, String(refresh));
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const openedTicket = useRef<string>(undefined);
+  useEffect(() => {
+    if (selected && detail.data?.ticket.ticketId === selected && openedTicket.current !== selected) {
+      openedTicket.current = selected;
+      detailHeading.current?.scrollIntoView({ block: "start" });
+    }
+  }, [selected, detail.data]);
   const notifications = useOfficeRead<Notification[]>("work/notifications", String(refresh));
   const grants = profile.grants.filter(grant => grant.action === "UploadPlanningSource"
     && profile.grants.some(view => view.action === "View" && view.scopeId === grant.scopeId && view.layerId === grant.layerId));
@@ -274,7 +285,7 @@ export default function WorkTickets({ profile, selected, catalog }: {
     {notifications.data && notifications.data.length > 0 && <details>
       <summary>{ar ? "إشعارات العمل" : "Work notifications"} · {notifications.data.filter(item => !item.readAt).length}</summary>
       <ul className="office-results">{notifications.data.map(item => <li key={item.eventId}>
-        <Link href={"/workspace/work?ticket=" + item.ticketId} onClick={() => void markRead(item.eventId)}>
+        <Link href={"/workspace/planning?ticket=" + item.ticketId} onClick={() => void markRead(item.eventId)}>
           {events[item.action] ?? item.action} · {new Date(item.happenedAt).toLocaleString(locale)}
         </Link>
       </li>)}</ul>
@@ -318,7 +329,7 @@ export default function WorkTickets({ profile, selected, catalog }: {
       {ar ? "تحديث" : "Refresh"}</button>
     {tickets.data?.length === 0 && <p>{ar ? "لا توجد تذاكر متاحة." : "No tickets are available."}</p>}
     <ul className="office-results">{tickets.data?.map(ticket => <li key={ticket.ticketId}>
-      <Link href={"/workspace/work?ticket=" + ticket.ticketId} aria-current={selected === ticket.ticketId ? "page" : undefined}>
+      <Link href={"/workspace/planning?ticket=" + ticket.ticketId} aria-current={selected === ticket.ticketId ? "page" : undefined}>
         <bdi>T{ticket.ticketNumber} {ticket.title}</bdi> · {workStatus[ticket.status] ?? ticket.status}
       </Link>
     </li>)}</ul>
@@ -329,7 +340,7 @@ export default function WorkTickets({ profile, selected, catalog }: {
         {ar ? "التالي" : "Next"}</button>
     </div>
     {detail.data && <section>
-      <h2><bdi>T{detail.data.ticket.ticketNumber} {detail.data.ticket.title}</bdi></h2>
+      <h2 ref={detailHeading}><bdi>T{detail.data.ticket.ticketNumber} {detail.data.ticket.title}</bdi></h2>
       <p>{[workStatus[detail.data.ticket.status], detail.data.ticket.createdBy, detail.data.ticket.assignedTo].filter(Boolean).join(" · ")}</p>
       {detail.data.ticket.canClaim && <button className="ui-button primary" disabled={busy} type="button"
         onClick={() => void claim(detail.data!.ticket.ticketId)}>{ar ? "استلام المهمة" : "Claim task"}</button>}
@@ -369,6 +380,9 @@ export default function WorkTickets({ profile, selected, catalog }: {
             {source.relativePath && <p><bdi>{source.relativePath}</bdi></p>}
           </div>
           <div className="office-inline-actions">
+            {/\.(pdf|png|jpe?g|webp|xlsx?|csv|docx|txt)$/i.test(source.originalFilename) &&
+              <button className="ui-button secondary" type="button" onClick={() => setPreview({ source, path })}>
+                {ar ? "معاينة" : "Preview"}</button>}
             <a className="ui-button secondary" href={path + "/download"} download>{ar ? "تنزيل الأصل" : "Download original"}</a>
             {source.relativePath && <a className="ui-button secondary" href={path + "/zip"} download>
               {ar ? "تنزيل ZIP مرتّب" : "Download structured ZIP"}</a>}
@@ -384,6 +398,10 @@ export default function WorkTickets({ profile, selected, catalog }: {
           </div>
         </li>;
       })}</ul>
+      {preview && <FilePreview title={preview.source.originalFilename} name={preview.source.originalFilename}
+        type={preview.source.contentType} source={preview.path + "/preview"} download={preview.path + "/download"}
+        inspectPath={preview.source.contentType?.startsWith("image/") ? undefined : preview.path + "/inspect"}
+        onClose={() => setPreview(undefined)} />}
       <ul className="office-results">{detail.data.events.map(event => <li key={event.eventId}>
         {events[event.action] ?? event.action} · <bdi>{event.actorName}</bdi> · {new Date(event.happenedAt).toLocaleString(locale)}
         {event.reason && <p dir="auto">{event.reason}</p>}

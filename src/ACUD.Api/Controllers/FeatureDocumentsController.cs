@@ -260,7 +260,7 @@ public sealed class FeatureDocumentsController(DocumentStore documents, ParcelRe
         await signals.NotifyActivityAsync(new(actor, "document_uploaded",
             $"New document uploaded: {title}",
             $"تم رفع مستند جديد على القطعة: {title}",
-            $"/workspace?feature={featureId}&tab=documents", null, null, featureId));
+            $"/workspace/office?feature={featureId}&tab=documents", null, null, featureId));
         var metadata = await documents.ReadMetadataAsync(featureId, receipt.DocumentId, receipt.VersionNo, actor, token);
         return metadata is null ? NotFound() : CreatedAtRoute(nameof(Version),
             new { featureId, documentId = receipt.DocumentId, version = receipt.VersionNo },

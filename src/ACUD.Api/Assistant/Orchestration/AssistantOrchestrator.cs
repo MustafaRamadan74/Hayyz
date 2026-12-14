@@ -85,6 +85,7 @@ public sealed partial class AssistantOrchestrator(
             request.ActorId, request.SessionId, request.Question, lang, token);
 
         var explicitParcel = request.Parcel ?? request.FeatureId?.ToString("D");
+        execContext.RequestedParcel = explicitParcel;
         var fastRoute = FastPathDetector.TryAction(request.ActionOverride, execContext);
 
         string toolName;
@@ -136,6 +137,28 @@ public sealed partial class AssistantOrchestrator(
             }
         }
 
+        if (!isFastPath && LayoutRegex().IsMatch(request.Question) && explicitParcel is null &&
+            !ParcelHintRegex().IsMatch(request.Question) && ExtractDistrict(request.Question) is null &&
+            (execContext.AuditCleanIds is not null || execContext.LastToolName == "run_data_quality_audit") &&
+            (CleanAuditRegex().IsMatch(request.Question) ||
+                (execContext.LastToolName == "run_data_quality_audit" && ReferencesPreviousResults(request.Question))))
+        {
+            var auditTarget = CleanAuditRegex().IsMatch(request.Question) ? "audit:clean" : "audit:flagged";
+            var values = toolName == "generate_parcel_layout"
+                ? toolArgs.Deserialize<Dictionary<string, JsonElement>>()!
+                : new Dictionary<string, JsonElement>();
+            values["parcel_id"] = JsonSerializer.SerializeToElement(auditTarget);
+            toolName = "generate_parcel_layout";
+            toolArgs = JsonSerializer.SerializeToElement(values);
+        }
+        if (!isFastPath && toolName != "search_documents" && SearchDocumentsTool.AsksForVersions(request.Question)
+            && (DocRegex().IsMatch(request.Question) || execContext.LastToolName == "search_documents"))
+        {
+            var versionRoute = DocumentRoute(request.Question, explicitParcel, readContent: false);
+            toolName = versionRoute.ToolName;
+            toolArgs = versionRoute.Arguments;
+        }
+
         if (emitSse is not null)
         {
             await emitSse("status", new
@@ -167,7 +190,7 @@ public sealed partial class AssistantOrchestrator(
 
         var narrateDocuments = result.AllowDocumentNarration && openRouter.DocumentAnalysisEnabled;
         if (openRouter.IsConfigured && result.Status == "Answered" &&
-            (narrateDocuments || (!isFastPath && result.Mode != "document_content")))
+            (narrateDocuments || (!isFastPath && result.Mode is not ("document_content" or "documents"))))
         {
             if (emitSse is not null)
             {
@@ -264,6 +287,8 @@ public sealed partial class AssistantOrchestrator(
             Followups = result.Followups,
             Matches = result.Matches,
             ContextFeatureIds = result.ContextFeatureIds,
+            ContextAuditCleanIds = result.ContextAuditCleanIds,
+            ContextAuditFlaggedIds = result.ContextAuditFlaggedIds,
             ContextScopeLabel = result.ContextScopeLabel,
             ContextLayoutTarget = result.ContextLayoutTarget,
             ContextParcelLabel = result.ContextParcelLabel,
@@ -581,6 +606,7 @@ public sealed partial class AssistantOrchestrator(
     [GeneratedRegex(@"(?:history|timeline|geometry diff|audit trail|(?:سجل|تاريخ)\s+(?:ال)?(?:تعديلات|تغييرات|تحرير|تغيّر)|تعديلات|تغييرات|\bتغيّ?ر\b)", RegexOptions.IgnoreCase)] private static partial Regex HistoryRegex();
     [GeneratedRegex(@"(?:documents?|files?|pdf|cad|dwg|dxf|shapefile|مستند|ملف|عقد|مرفق)", RegexOptions.IgnoreCase)] private static partial Regex DocRegex();
     [GeneratedRegex(@"\b(?:pdf|cad|dwg|dxf|shapefile|gdb|excel|xlsx|csv)\b", RegexOptions.IgnoreCase)] private static partial Regex DocumentFormatRegex();
+    [GeneratedRegex(@"(?:سليم[هة]|كامل[هة]|مفيهاش\s+نواقص|بدون\s+نواقص|بلا\s+نواقص|\b(?:clean|no gaps|without gaps|complete parcels)\b)", RegexOptions.IgnoreCase)] private static partial Regex CleanAuditRegex();
     [GeneratedRegex(@"(?:quality|audit|missing|overdue|ينقصها|نواقص|جودة|تدقيق|الفجوات|المتأخرة)", RegexOptions.IgnoreCase)] private static partial Regex AuditRegex();
     [GeneratedRegex(@"(?:dashboard|metrics|kpi|statistics|داشبورد|مؤشرات|نسب الإنجاز|المراجعة المعلقة)", RegexOptions.IgnoreCase)] private static partial Regex MetricsRegex();
     [GeneratedRegex(@"(?:brief|executive|موجز|تنفيذي|ملخص قيادي)", RegexOptions.IgnoreCase)] private static partial Regex BriefRegex();

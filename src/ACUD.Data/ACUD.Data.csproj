@@ -27,6 +27,7 @@
     <EmbeddedResource Include="Schema/round7-fixes.sql" />
     <EmbeddedResource Include="Schema/round8-document-index.sql" />
     <EmbeddedResource Include="Schema/round9-fixes.sql" />
+    <EmbeddedResource Include="Schema/round11-audit.sql" />
     <EmbeddedResource Include="Schema/round7-nac-footprints.json" />
     <EmbeddedResource Include="Schema/assistant-intelligence.sql" />
     <EmbeddedResource Include="Schema/builtin-layout-templates.sql" />
